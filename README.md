@@ -24,7 +24,7 @@
 ## Included Patches
 
 <!-- PATCHES_START EXPANDED -->
-> **Bundle [`v1.1.0`](https://github.com/longthree1/morphe-patches/releases/tag/v1.1.0)** · **Target:** SoundCloud `2026.11.27-release` (`383020`, `APKM`, Android 10+) · **9 patches** (7 default, 2 opt-in)
+> **Bundle [`v1.2.0`](https://github.com/longthree1/morphe-patches/releases/tag/v1.2.0)** · **Target:** SoundCloud `2026.11.27-release` (`383020`, `APKM`, Android 10+) · **9 patches** (7 default, 2 opt-in)
 
 | Patch | Description | Default |
 | --- | --- | :---: |
