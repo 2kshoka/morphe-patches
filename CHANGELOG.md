@@ -1,3 +1,11 @@
+## [1.6.0-experimental.1](https://github.com/2kshoka/morphe-patches/compare/v1.5.5...v1.6.0-experimental.1) (2026-12-02)
+
+### ✨ New Features
+
+* Add 'Liquid glass tab bar' to expected patch list ([a8ae744](https://github.com/2kshoka/morphe-patches/commit/a8ae744f3f25348d52f2aceca02a75c15562bd71))
+* glass test ([1a85b0b](https://github.com/2kshoka/morphe-patches/commit/1a85b0b3393f483b6cb2175a3e89a0f26990a05f))
+* glassify ([8b823b5](https://github.com/2kshoka/morphe-patches/commit/8b823b59f104e27381470a0d6b284c1993aa909b))
+
 ## [1.5.5](https://github.com/2kshoka/morphe-patches/compare/v1.5.4...v1.5.5) (2026-11-26)
 
 ### 🐛 Bug Fixes

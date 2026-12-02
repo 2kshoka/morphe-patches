@@ -27,9 +27,9 @@ Or add the repository URL manually in **Morphe Manager → Settings → Sources*
 ## Included Patches (`10` Patches — `8` Enabled by Default, `2` Opt-in)
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.5.5](https://github.com/2kshoka/morphe-patches/releases/tag/v1.5.5)**&nbsp;&nbsp;•&nbsp;&nbsp;`main`&nbsp;&nbsp;•&nbsp;&nbsp;10 patches total
+> **[v1.6.0-experimental.1](https://github.com/2kshoka/morphe-patches/releases/tag/v1.6.0-experimental.1)**&nbsp;&nbsp;•&nbsp;&nbsp;`Experimental`&nbsp;&nbsp;•&nbsp;&nbsp;11 patches total
 <details open>
-<summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;10 patches</summary>
+<summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;11 patches</summary>
 <br>
 
 **🎯 Supported versions:**
@@ -46,6 +46,7 @@ Or add the repository URL manually in **Morphe Manager → Settings → Sources*
 | [Hide Cast icon](#hide-cast-icon) | Hides SoundCloud's Cast button in both the toolbar menu and standalone media route views. | OFF |  |
 | [Hide Message icon](#hide-message-icon) | Hides SoundCloud's direct message / inbox icon on user profile headers and the top toolbar. | OFF |  |
 | [Home in Android Auto](#home-in-android-auto) | Fills the car Home tab with regular cover tiles from the phone's Home, using the app's existing account. Tracks, mixes and artists play; playlists and albums open. Publishes the real playback queue for Up next, with queue item selection. Falls back to SoundCloud's original car Home if the phone Home cannot load. | ON |  |
+| [Liquid glass tab bar](#liquid-glass-tab-bar) | Replaces SoundCloud's bottom navigation bar and mini-player with floating iOS-style Liquid Glass pills featuring real-time backdrop refraction, 7-band chromatic dispersion, separated Search/Menu circle, Author tab, stacked scroll mode, and in-app TabBar settings. | ON |  |
 | [Remove ads and upsells](#remove-ads-and-upsells) | Stops SoundCloud from requesting audio/display ads and hides Go upsell prompts. Does not change the account's plan, features or entitlements. | ON |  |
 | [Russian language](#russian-language) | Adds Russian UI resources and known server-provided interface labels, preserves content titles, and enables russian in app locale selection. | ON |  |
 | [Sleep timer in track menu](#sleep-timer-in-track-menu) | Adds a customizable sleep timer to SoundCloud with a circular time selector, saved presets, and one-tap controls to start, stop, or extend playback time. | ON |  |
