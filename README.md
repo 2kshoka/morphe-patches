@@ -18,9 +18,9 @@ Or add the repository URL manually in **Morphe Manager → Settings → Sources*
 
 | App | Package Name | Format | Target Version | Version Code | Min SDK |
 |---|---|---|---|---|---|
-| SoundCloud | `com.soundcloud.android` | `APKM` | `2026.11.16-release` | `381070` | `29` (Android 10+) |
+| SoundCloud | `com.soundcloud.android` | `APKM` | `2026.11.16-release` | `383020` | `29` (Android 10+) |
 
-*(Note: Official SoundCloud APKM builds sharing version `2026.11.16-release` / build `381070` and signing certificate `aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2` are accepted.)*
+*(Note: Official SoundCloud APKM builds sharing version `2026.11.27-release` / build `383020` and signing certificate `aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2` are accepted.)*
 
 ---
 
