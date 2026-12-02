@@ -1,3 +1,9 @@
+## [1.6.0-experimental.2](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.1...v1.6.0-experimental.2) (2026-12-02)
+
+### 🐛 Bug Fixes
+
+* update soundcloud to 11.27 ([feb12e0](https://github.com/2kshoka/morphe-patches/commit/feb12e000c88b4996b4ecc4d43414255ae8e14d9))
+
 ## [1.6.0-experimental.1](https://github.com/2kshoka/morphe-patches/compare/v1.5.5...v1.6.0-experimental.1) (2026-12-02)
 
 ### ✨ New Features

@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-02T12:29:33",
-  "description": "## [1.6.0-experimental.1](https://github.com/2kshoka/morphe-patches/compare/v1.5.5...v1.6.0-experimental.1) (2026-12-02)\n\n### ✨ New Features\n\n* Add 'Liquid glass tab bar' to expected patch list ([a8ae744](https://github.com/2kshoka/morphe-patches/commit/a8ae744f3f25348d52f2aceca02a75c15562bd71))\n* glass test ([1a85b0b](https://github.com/2kshoka/morphe-patches/commit/1a85b0b3393f483b6cb2175a3e89a0f26990a05f))\n* glassify ([8b823b5](https://github.com/2kshoka/morphe-patches/commit/8b823b59f104e27381470a0d6b284c1993aa909b))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.6.0-experimental.1/patches-1.6.0-experimental.1.mpp",
+  "created_at": "2026-12-02T19:18:38",
+  "description": "## [1.6.0-experimental.2](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.1...v1.6.0-experimental.2) (2026-12-02)\n\n### 🐛 Bug Fixes\n\n* update soundcloud to 11.27 ([feb12e0](https://github.com/2kshoka/morphe-patches/commit/feb12e000c88b4996b4ecc4d43414255ae8e14d9))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.6.0-experimental.2/patches-1.6.0-experimental.2.mpp",
   "signature_download_url": "",
-  "version": "1.6.0-experimental.1"
+  "version": "1.6.0-experimental.2"
 }
