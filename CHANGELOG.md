@@ -1,3 +1,9 @@
+## [1.6.0-experimental.3](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.2...v1.6.0-experimental.3) (2026-12-02)
+
+### 🐛 Bug Fixes
+
+* update logic ([bccf8a7](https://github.com/2kshoka/morphe-patches/commit/bccf8a7a9d2606f17fb040fb7cfb6ca2f7068baf))
+
 ## [1.6.0-experimental.2](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.1...v1.6.0-experimental.2) (2026-12-02)
 
 ### 🐛 Bug Fixes
