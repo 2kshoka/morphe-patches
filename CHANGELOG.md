@@ -1,3 +1,9 @@
+## [1.6.0-experimental.5](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.4...v1.6.0-experimental.5) (2026-12-03)
+
+### 🐛 Bug Fixes
+
+* glassbar update bugfixes ([6f8d1e9](https://github.com/2kshoka/morphe-patches/commit/6f8d1e9bed151a9c47d6d674654d5bb19f68e87f))
+
 ## [1.6.0-experimental.4](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.3...v1.6.0-experimental.4) (2026-12-03)
 
 ### ✨ New Features
