@@ -1,3 +1,10 @@
+## [1.6.0-experimental.4](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.3...v1.6.0-experimental.4) (2026-12-03)
+
+### ✨ New Features
+
+* update liqud glass and bugfixes ([150d8cc](https://github.com/2kshoka/morphe-patches/commit/150d8ccf884be53a56e494b120e3cadbaf240827))
+* update liquid glass and fix bugs ([d67da49](https://github.com/2kshoka/morphe-patches/commit/d67da49da64f2bf5a8739a021ad6ffb6d73d5fa4))
+
 ## [1.6.0-experimental.3](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.2...v1.6.0-experimental.3) (2026-12-02)
 
 ### 🐛 Bug Fixes

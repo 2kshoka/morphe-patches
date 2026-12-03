@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.6.0-experimental.3",
+  "version": "1.6.0-experimental.4",
   "patches": [
     {
       "name": "AMOLED dark theme",
@@ -242,7 +242,7 @@
     },
     {
       "name": "Liquid glass tab bar",
-      "description": "Replaces SoundCloud's bottom navigation bar and mini-player with floating iOS-style Liquid Glass pills featuring real-time backdrop refraction, 7-band chromatic dispersion, separated Search/Menu circle, Author tab, stacked scroll mode, and in-app TabBar settings.",
+      "description": "Replaces SoundCloud's bottom navigation bar and mini-player with a full-width Liquid Glass bar featuring real-time backdrop blur, refraction and RGB dispersion.",
       "default": true,
       "category": null,
       "compatiblePackages": [
