@@ -1,3 +1,9 @@
+## [1.6.0-experimental.9](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.8...v1.6.0-experimental.9) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* update to sc 12.03 ([8d97506](https://github.com/2kshoka/morphe-patches/commit/8d975069574ea8e897c281b3f2a47262c703cc8e))
+
 ## [1.6.0-experimental.8](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.7...v1.6.0-experimental.8) (2026-12-04)
 
 ### 🐛 Bug Fixes

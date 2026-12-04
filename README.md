@@ -27,14 +27,14 @@ Or add the repository URL manually in **Morphe Manager → Settings → Sources*
 ## Included Patches (`10` Patches — `8` Enabled by Default, `2` Opt-in)
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.6.0-experimental.8](https://github.com/2kshoka/morphe-patches/releases/tag/v1.6.0-experimental.8)**&nbsp;&nbsp;•&nbsp;&nbsp;`Experimental`&nbsp;&nbsp;•&nbsp;&nbsp;11 patches total
+> **[v1.6.0-experimental.9](https://github.com/2kshoka/morphe-patches/releases/tag/v1.6.0-experimental.9)**&nbsp;&nbsp;•&nbsp;&nbsp;`Experimental`&nbsp;&nbsp;•&nbsp;&nbsp;11 patches total
 <details open>
 <summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;11 patches</summary>
 <br>
 
 **🎯 Supported versions:**
 
-| 2026.11.27-release |
+| 2026.12.03-release |
 | :---: |
 
 | 💊&nbsp;Patch | 📜&nbsp;Description | ✅&nbsp;Default | ⚙️&nbsp;Options |
