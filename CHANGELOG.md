@@ -1,3 +1,9 @@
+## [1.6.0-experimental.8](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.7...v1.6.0-experimental.8) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* bugs ([075fe84](https://github.com/2kshoka/morphe-patches/commit/075fe84c063fca2e5a406eb334af98e9c3c4b12e))
+
 ## [1.6.0-experimental.7](https://github.com/2kshoka/morphe-patches/compare/v1.6.0-experimental.6...v1.6.0-experimental.7) (2026-12-04)
 
 ### 🐛 Bug Fixes
