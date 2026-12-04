@@ -68,9 +68,12 @@ public final class LiquidGlassTabBar {
 
     private static final float TRANSPARENCY_PCT = 75f;
     private static final float CAPSULE_MARGIN_DP = 14f;
+    // logcat showed the stock tab row flipping between 56dp and 66dp (an animated Material transition that
+    // runs when a tab is selected); the 56dp state is the correct one, so the row is pinned to it
+    private static final float MENU_HEIGHT_DP = 56f;
     private static final float REFRACTION_DP = 30f;
     private static final float BLUR_DP = 4f;
-    private static final float DISPERSION = 1.0f;
+    private static final float DISPERSION = 1.2f;
 
     // Only marks views that already have a controller. The controller is kept alive by the listeners
     // it registers on the bar itself, so this map must not reference it.
@@ -262,6 +265,7 @@ public final class LiquidGlassTabBar {
         private ViewGroup miniPager;
         private View miniPageRoot;
         private long lastPageScanMs = 0L;
+        private boolean bgReplacedLogged = false;
         private final int[] tmpLoc = new int[2];
         private final int[] tmpLoc2 = new int[2];
 
@@ -632,15 +636,50 @@ public final class LiquidGlassTabBar {
             return false;
         }
 
+        private static boolean isSearchToken(String s) {
+            return s.contains("search") || s.contains("поиск") || s.contains("tìm kiếm") || s.contains("tim kiem");
+        }
+
+        private boolean containsSearchText(View v) {
+            if (v instanceof TextView) {
+                CharSequence t = ((TextView) v).getText();
+                if (t != null && isSearchToken(t.toString().toLowerCase(Locale.ROOT))) return true;
+            } else if (v instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) v;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    if (containsSearchText(vg.getChildAt(i))) return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean isSearchTabView(View child) {
+            if (child == null) return false;
+            int itemId = getTabItemId(child);
+            if (itemId != View.NO_ID && itemId != 0) {
+                try {
+                    String entry = child.getResources().getResourceEntryName(itemId).toLowerCase(Locale.ROOT);
+                    if (isSearchToken(entry)) return true;
+                } catch (Throwable ignored) {
+                }
+            }
+            CharSequence cd = child.getContentDescription();
+            if (cd != null && isSearchToken(cd.toString().toLowerCase(Locale.ROOT))) return true;
+            return containsSearchText(child);
+        }
+
         private void dispatchTabClick(int visibleIndex) {
             if (visibleIndex < 0 || visibleIndex >= visibleTabs.size()) return;
-            View tabView = visibleTabs.get(visibleIndex);
+            final View tabView = visibleTabs.get(visibleIndex);
             boolean beforeSelected = isTabViewSelected(tabView);
+            boolean handled = false;
             try {
-                tabView.performClick();
+                handled = tabView.performClick();
             } catch (Throwable ignored) {
             }
-            if (!beforeSelected && !isTabViewSelected(tabView)) {
+            // The tab already reacted to the click (the "+" tab opens its menu this way): do not push
+            // the selection through a second time, that opened the menu twice.
+            if (!handled && tabView != plusTabView && !beforeSelected && !isTabViewSelected(tabView)) {
                 int itemId = getTabItemId(tabView);
                 if (itemId != View.NO_ID && itemId != 0) {
                     try {
@@ -649,6 +688,37 @@ public final class LiquidGlassTabBar {
                     } catch (Throwable ignored) {
                     }
                 }
+            }
+            // Search: tap it a second time right after the screen has switched, so the search field
+            // opens immediately instead of needing a second tap from the user.
+                        if (!beforeSelected && tabView != plusTabView && isSearchTabView(tabView)) {
+                final long startMs = SystemClock.uptimeMillis();
+                final long[] lastLayout = {startMs};
+                final View root = bar.getRootView();
+                final ViewTreeObserver.OnGlobalLayoutListener layoutListener =
+                        () -> lastLayout[0] = SystemClock.uptimeMillis();
+                root.getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
+                bar.postOnAnimation(new Runnable() {
+                    @Override
+                    public void run() {
+                        long now = SystemClock.uptimeMillis();
+                        boolean timeout = now - startMs > 600L;
+                        boolean settled = now - startMs >= 120L && now - lastLayout[0] >= 60L;
+                        boolean alive = attached && tabView.isAttachedToWindow();
+                        if (!alive || timeout || settled) {
+                            ViewTreeObserver vto = root.getViewTreeObserver();
+                            if (vto.isAlive()) vto.removeOnGlobalLayoutListener(layoutListener);
+                            if (alive) {
+                                try {
+                                    tabView.performClick();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            return;
+                        }
+                        bar.postOnAnimation(this);
+                    }
+                });
             }
         }
 
@@ -814,12 +884,15 @@ public final class LiquidGlassTabBar {
             }
             int margin = dp(CAPSULE_MARGIN_DP);
             int targetW = Math.max(dp(120f), barW - 2 * margin);
+            int targetH = dp(MENU_HEIGHT_DP);
             ViewGroup.LayoutParams raw = menu.getLayoutParams();
             if (raw instanceof FrameLayout.LayoutParams) {
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
                 int gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
-                if (lp.width != targetW || lp.leftMargin != margin || lp.rightMargin != 0 || lp.gravity != gravity) {
+                if (lp.width != targetW || lp.height != targetH || lp.leftMargin != margin
+                        || lp.rightMargin != 0 || lp.gravity != gravity) {
                     lp.width = targetW;
+                    lp.height = targetH;
                     lp.leftMargin = margin;
                     lp.rightMargin = 0;
                     lp.gravity = gravity;
@@ -827,8 +900,10 @@ public final class LiquidGlassTabBar {
                 }
             } else if (raw instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) raw;
-                if (lp.width != targetW || lp.leftMargin != margin || lp.rightMargin != margin) {
+                if (lp.width != targetW || lp.height != targetH || lp.leftMargin != margin
+                        || lp.rightMargin != margin) {
                     lp.width = targetW;
+                    lp.height = targetH;
                     lp.leftMargin = margin;
                     lp.rightMargin = margin;
                     menu.setLayoutParams(lp);
@@ -1001,16 +1076,15 @@ public final class LiquidGlassTabBar {
 
         // ------------------------------------------------------------------ mini-player capsule
 
+        // True while some capsule page is on screen and the full-screen player is not open. Looks at every
+        // styled page, not only the one the pill reference points to: that one can be the off-screen
+        // neighbour, which made every other track skip its backdrop update.
         private boolean isMiniPlayerCollapsedAndVisible() {
-            if (miniPlayerPill == null || !miniPlayerPill.isShown() || miniPlayerPill.getWidth() <= 0) {
-                return false;
+            if (isPlayerExpanded()) return false;
+            for (View v : miniDrawables.keySet()) {
+                if (v != null && v.isAttachedToWindow() && v.isShown() && v.getWidth() > 0) return true;
             }
-            if (miniPlayerSheet != null && miniPlayerSheet.isShown()) {
-                View root = bar.getRootView();
-                int rootH = root != null ? root.getHeight() : 0;
-                if (rootH > 0 && miniPlayerSheet.getTop() < rootH / 2) return false;
-            }
-            return true;
+            return miniPlayerPill != null && miniPlayerPill.isShown() && miniPlayerPill.getWidth() > 0;
         }
 
         private boolean isPlayerExpanded() {
@@ -1027,8 +1101,15 @@ public final class LiquidGlassTabBar {
                 d = new MiniPlayerGlassDrawable();
                 miniDrawables.put(page, d);
             }
-            if (page.getBackground() != d) {
-                miniOriginalBg.put(page, page.getBackground());
+            Drawable current = page.getBackground();
+            if (current != d) {
+                if (!bgReplacedLogged && miniOriginalBg.containsKey(page)) {
+                    bgReplacedLogged = true;
+                    Log.i(TAG, "capsule page background was replaced by the app: "
+                            + page.getClass().getName() + " -> "
+                            + (current != null ? current.getClass().getName() : "null"));
+                }
+                miniOriginalBg.put(page, current);
                 page.setBackground(d);
             }
             page.setWillNotDraw(false);
@@ -1121,6 +1202,12 @@ public final class LiquidGlassTabBar {
         private void styleMiniPages() {
             View pill = miniPlayerPill;
             if (pill == null) return;
+            // Pages that already have glass are re-styled every frame whatever their size is: while the
+            // capsule morphs into the full-screen player its size changes and the app may swap its
+            // background, and a look-alike test would skip exactly that page (it stayed dark).
+            for (View known : miniDrawables.keySet()) {
+                if (known != null && known != pill && known.isAttachedToWindow()) applyMiniStyle(known);
+            }
             boolean valid = miniPager != null && miniPageRoot != null && miniPager.isAttachedToWindow()
                     && miniPageRoot.getParent() == miniPager;
             if (!valid) discoverPager(pill);
