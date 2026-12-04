@@ -18,9 +18,9 @@ Or add the repository URL manually in **Morphe Manager → Settings → Sources*
 
 | App | Package Name | Format | Target Version | Version Code | Min SDK |
 |---|---|---|---|---|---|
-| SoundCloud | `com.soundcloud.android` | `APKM` | `2026.11.16-release` | `383020` | `29` (Android 10+) |
+| SoundCloud | `com.soundcloud.android` | `APKM` | `2026.12.03-release` | `384050` | `29` (Android 10+) |
 
-*(Note: Official SoundCloud APKM builds sharing version `2026.11.27-release` / build `383020` and signing certificate `aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2` are accepted.)*
+*(Note: Official SoundCloud APKM builds sharing version `2026.12.03-release` / build `384050` and signing certificate `aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2` are accepted.)*
 
 ---
 
@@ -124,6 +124,7 @@ Releases, Git tags, `patches-bundle.json`, `patches-list.json`, and `CHANGELOG.m
 
 This combined patch bundle integrates and builds upon open-source work from:
 - [JohninNL/nl-morphe-patches](https://gitlab.com/johninnld/nl-morphe-patches) — *Home in Android Auto*, *Disable analytics*, *Disable consent popup*, *Remove ads and upsells*, and extension bridge architecture
+- [qwocdat/soundcloud](https://github.com/qwocdat/soundcloud) — *Liqud Glass physics*
 - [lootdev78/psylos-morphe-patches](https://github.com/lootdev78/psylos-morphe-patches) — *Hide Cast icon*
 - [V4n1X/morphe-patches](https://github.com/V4n1X/morphe-patches) — *AMOLED dark theme* and *Enable SoundCloud Go+* baseline overrides
 - **Hoo-dles** & **kondratjev** — Original SoundCloud patch logic inherited via upstream repositories
