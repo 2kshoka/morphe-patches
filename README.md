@@ -2,8 +2,9 @@
 
 # SoundCloud Russian
 
-Patches for SoundCloud (`com.soundcloud.android`), built for [Morphe](https://morphe.software).
-Russian localization, Android Auto Home, ad and tracking removal, AMOLED theme, Liquid Glass tab bar, sleep timer and client-side Go caching.
+Patches for SoundCloud (`com.soundcloud.android`): Russian localization, Android Auto Home, ad and tracking removal, AMOLED theme, Liquid Glass tab bar, sleep timer and client-side Go caching.
+
+Built for [Morphe](https://morphe.software) (Morphe Manager & Morphe CLI) and cryptographically signed with MorpheSig1 (Ed25519).
 
 [![Add to Morphe](https://img.shields.io/badge/Add%20to%20Morphe-add%20source-FF5500?style=for-the-badge)](https://morphe.software/add-source?github=2kshoka/morphe-patches)
 
@@ -15,9 +16,10 @@ Russian localization, Android Auto Home, ad and tracking removal, AMOLED theme, 
 [![SoundCloud](https://img.shields.io/badge/SoundCloud-2026.12.03-FF5500?style=for-the-badge&logo=soundcloud&logoColor=white)](#target-app)
 [![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#target-app)
 [![License](https://img.shields.io/github/license/2kshoka/morphe-patches?style=for-the-badge)](LICENSE)
+[![Signed](https://img.shields.io/badge/releases-Ed25519%20signed-2EA44F?style=for-the-badge)](morphe-signing.pub)
 [![Issues](https://img.shields.io/github/issues/2kshoka/morphe-patches?style=for-the-badge)](https://github.com/2kshoka/morphe-patches/issues)
 
-[Install](#install) · [Target app](#target-app) · [Patches](#patches) · [Details](#patch-details) · [Build](#building-from-source) · [Credits](#credits)
+[Install](#install) · [Target app](#target-app) · [Patches](#patches) · [Details](#patch-details) · [Build](#building-from-source) · [Credits](#credits) · [Русский](README.ru.md)
 
 </div>
 
