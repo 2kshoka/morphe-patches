@@ -38,6 +38,7 @@ expected = sorted([
     "Enable SoundCloud Go",
     "Hide Cast icon",
     "Hide Message icon",
+    "Glass player widget",
     "Home in Android Auto",
     "Remove ads and upsells",
     "Liquid glass tab bar",
