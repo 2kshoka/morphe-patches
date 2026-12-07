@@ -471,7 +471,10 @@ val glassPlayerWidgetPatch = bytecodePatch(
                 :morphe_item_key
                 ${getUrnInvoke} {v0}, ${WIDGET_ITEM}->getUrn()Lcom/soundcloud/android/foundation/domain/Urn;
                 move-result-object v0
-                if-eqz v0, :morphe_set_track
+                if-nez v0, :morphe_urn_present
+                const/4 v0, 0x0
+                goto :morphe_set_track
+                :morphe_urn_present
                 invoke-virtual {v0}, Ljava/lang/Object;->toString()Ljava/lang/String;
                 move-result-object v0
                 goto :morphe_set_track
