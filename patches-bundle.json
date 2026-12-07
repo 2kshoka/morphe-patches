@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-07T12:42:50",
-  "description": "## [1.6.1-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.6.0...v1.6.1-dev.1) (2026-12-07)\n\n### 🐛 Bug Fixes\n\n* Add 'Glass player widget' option to verify_mpp.sh ([0b77f91](https://github.com/2kshoka/morphe-patches/commit/0b77f911148286e23b3c42a957dd6089fc75bbae))\n* redesign soundcloud widget patch ([624d8bd](https://github.com/2kshoka/morphe-patches/commit/624d8bdfc567873b417f6aeac9005158a16f25a3))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.6.1-dev.1/patches-1.6.1-dev.1.mpp",
+  "created_at": "2026-12-07T13:25:49",
+  "description": "## [1.6.1-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.1...v1.6.1-dev.2) (2026-12-07)\n\n### 🐛 Bug Fixes\n\n* Application crash ([57268a6](https://github.com/2kshoka/morphe-patches/commit/57268a62bd2cdb7b153a40ea1443e1b3cc6b7686))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.6.1-dev.2/patches-1.6.1-dev.2.mpp",
   "signature_download_url": "",
-  "version": "1.6.1-dev.1"
+  "version": "1.6.1-dev.2"
 }

@@ -1,3 +1,9 @@
+## [1.6.1-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.1...v1.6.1-dev.2) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* Application crash ([57268a6](https://github.com/2kshoka/morphe-patches/commit/57268a62bd2cdb7b153a40ea1443e1b3cc6b7686))
+
 ## [1.6.1-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.6.0...v1.6.1-dev.1) (2026-12-07)
 
 ### 🐛 Bug Fixes
