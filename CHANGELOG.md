@@ -1,3 +1,10 @@
+## [1.6.1-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.6.0...v1.6.1-dev.1) (2026-12-07)
+
+### 🐛 Bug Fixes
+
+* Add 'Glass player widget' option to verify_mpp.sh ([0b77f91](https://github.com/2kshoka/morphe-patches/commit/0b77f911148286e23b3c42a957dd6089fc75bbae))
+* redesign soundcloud widget patch ([624d8bd](https://github.com/2kshoka/morphe-patches/commit/624d8bdfc567873b417f6aeac9005158a16f25a3))
+
 ## [1.6.0](https://github.com/2kshoka/morphe-patches/compare/v1.5.5...v1.6.0) (2026-12-04)
 
 ### 🐛 Bug Fixes
