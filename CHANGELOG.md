@@ -1,3 +1,9 @@
+## [1.6.1-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.3...v1.6.1-dev.4) (2026-12-08)
+
+### 🐛 Bug Fixes
+
+* directory animations ([6846e4b](https://github.com/2kshoka/morphe-patches/commit/6846e4bfdb013b091f9dbcde254760bbd9399c48))
+
 ## [1.6.1-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.2...v1.6.1-dev.3) (2026-12-08)
 
 ### 🐛 Bug Fixes

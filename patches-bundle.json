@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-08T09:53:04",
-  "description": "## [1.6.1-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.2...v1.6.1-dev.3) (2026-12-08)\n\n### 🐛 Bug Fixes\n\n* update design ([0c07c0b](https://github.com/2kshoka/morphe-patches/commit/0c07c0bd657ab5a93caff86d27602049c7fb6c17))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.6.1-dev.3/patches-1.6.1-dev.3.mpp",
+  "created_at": "2026-12-08T09:59:31",
+  "description": "## [1.6.1-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.3...v1.6.1-dev.4) (2026-12-08)\n\n### 🐛 Bug Fixes\n\n* directory animations ([6846e4b](https://github.com/2kshoka/morphe-patches/commit/6846e4bfdb013b091f9dbcde254760bbd9399c48))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.6.1-dev.4/patches-1.6.1-dev.4.mpp",
   "signature_download_url": "",
-  "version": "1.6.1-dev.3"
+  "version": "1.6.1-dev.4"
 }
