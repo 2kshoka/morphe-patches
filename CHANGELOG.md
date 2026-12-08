@@ -1,3 +1,9 @@
+## [1.6.1-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.5...v1.6.1-dev.6) (2026-12-08)
+
+### 🐛 Bug Fixes
+
+* upd widget ([39949db](https://github.com/2kshoka/morphe-patches/commit/39949db1d819de297bef696b2104ce028bfff20f))
+
 ## [1.6.1-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.4...v1.6.1-dev.5) (2026-12-08)
 
 ### 🐛 Bug Fixes
