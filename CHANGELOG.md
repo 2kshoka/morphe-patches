@@ -1,3 +1,9 @@
+## [1.6.1-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.4...v1.6.1-dev.5) (2026-12-08)
+
+### 🐛 Bug Fixes
+
+* bugs and design fix ([db8c0f9](https://github.com/2kshoka/morphe-patches/commit/db8c0f97cbc035d3734a2425a344d7642d195588))
+
 ## [1.6.1-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.3...v1.6.1-dev.4) (2026-12-08)
 
 ### 🐛 Bug Fixes
