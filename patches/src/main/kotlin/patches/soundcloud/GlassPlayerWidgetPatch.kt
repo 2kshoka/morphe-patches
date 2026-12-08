@@ -28,6 +28,7 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
     android:theme="@style/Theme.AppWidget.AppWidgetContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipChildren="false"
     android:contentDescription="@string/widget_touch_to_open">
 
     <ImageView
@@ -41,6 +42,8 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="12dp"
@@ -53,16 +56,19 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
             android:layout_width="@dimen/placeholder_64"
             android:layout_height="@dimen/placeholder_64"
             android:layout_marginEnd="12dp"
+            android:clipChildren="false"
             android:inAnimation="@anim/morphe_appear_art">
 
             <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="match_parent">
+                android:layout_height="match_parent"
+                android:clipChildren="false">
 
                 <ViewFlipper
                     android:id="@+id/morphe_art_next"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
+                    android:clipChildren="false"
                     android:inAnimation="@anim/morphe_art_next_in"
                     android:outAnimation="@anim/morphe_art_next_out">
 
@@ -87,6 +93,7 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
                     android:id="@+id/morphe_art_prev"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
+                    android:clipChildren="false"
                     android:inAnimation="@anim/morphe_art_prev_in"
                     android:outAnimation="@anim/morphe_art_prev_out"
                     android:visibility="gone">
@@ -140,13 +147,13 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
 
                     <TextView
                         android:id="@id/title_txt"
-                        android:layout_width="0dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
                         android:ellipsize="end"
                         android:focusable="true"
                         android:fontFamily="sans-serif-medium"
                         android:maxLines="1"
+                        android:maxWidth="150dp"
                         android:singleLine="true"
                         android:textColor="#FFF7F9FC"
                         android:textSize="13.5sp" />
@@ -164,13 +171,13 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
 
                     <TextView
                         android:id="@id/user_txt"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_weight="1"
                         android:ellipsize="end"
                         android:focusable="true"
                         android:fontFamily="sans-serif"
                         android:maxLines="1"
-                        android:maxWidth="110dp"
                         android:singleLine="true"
                         android:textColor="#FFC3CCDA"
                         android:textSize="13sp"
@@ -607,14 +614,15 @@ private val RES_FILES: Map<String, String> = mapOf(
 <set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
     <translate
-        android:fromXDelta="100%"
+        android:fromXDelta="35%"
         android:toXDelta="0%"
         android:duration="380"
         android:interpolator="@android:interpolator/decelerate_cubic" />
     <alpha
         android:fromAlpha="0.0"
         android:toAlpha="1.0"
-        android:duration="320"
+        android:duration="300"
+        android:startOffset="40"
         android:interpolator="@android:interpolator/decelerate_quad" />
 </set>
 """.trimIndent(),
@@ -623,28 +631,29 @@ private val RES_FILES: Map<String, String> = mapOf(
     android:shareInterpolator="false">
     <translate
         android:fromXDelta="0%"
-        android:toXDelta="-100%"
-        android:duration="380"
+        android:toXDelta="-35%"
+        android:duration="320"
         android:interpolator="@android:interpolator/accelerate_decelerate" />
     <alpha
         android:fromAlpha="1.0"
         android:toAlpha="0.0"
-        android:duration="300"
-        android:interpolator="@android:interpolator/accelerate_cubic" />
+        android:duration="220"
+        android:interpolator="@android:interpolator/accelerate_quad" />
 </set>
 """.trimIndent(),
     "anim/morphe_art_prev_in.xml" to """<?xml version="1.0" encoding="utf-8"?>
 <set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
     <translate
-        android:fromXDelta="-100%"
+        android:fromXDelta="-35%"
         android:toXDelta="0%"
         android:duration="380"
         android:interpolator="@android:interpolator/decelerate_cubic" />
     <alpha
         android:fromAlpha="0.0"
         android:toAlpha="1.0"
-        android:duration="320"
+        android:duration="300"
+        android:startOffset="40"
         android:interpolator="@android:interpolator/decelerate_quad" />
 </set>
 """.trimIndent(),
@@ -653,33 +662,14 @@ private val RES_FILES: Map<String, String> = mapOf(
     android:shareInterpolator="false">
     <translate
         android:fromXDelta="0%"
-        android:toXDelta="100%"
-        android:duration="380"
+        android:toXDelta="35%"
+        android:duration="320"
         android:interpolator="@android:interpolator/accelerate_decelerate" />
     <alpha
         android:fromAlpha="1.0"
         android:toAlpha="0.0"
-        android:duration="300"
-        android:interpolator="@android:interpolator/accelerate_cubic" />
-</set>
-""".trimIndent(),
-    "anim/morphe_icon_in.xml" to """<?xml version="1.0" encoding="utf-8"?>
-<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shareInterpolator="false">
-    <alpha
-        android:fromAlpha="0.0"
-        android:toAlpha="1.0"
         android:duration="220"
-        android:interpolator="@android:interpolator/decelerate_quad" />
-    <scale
-        android:fromXScale="0.78"
-        android:toXScale="1.0"
-        android:fromYScale="0.78"
-        android:toYScale="1.0"
-        android:pivotX="50%"
-        android:pivotY="50%"
-        android:duration="260"
-        android:interpolator="@android:interpolator/decelerate_cubic" />
+        android:interpolator="@android:interpolator/accelerate_quad" />
 </set>
 """.trimIndent(),
     "anim/morphe_icon_out.xml" to """<?xml version="1.0" encoding="utf-8"?>
@@ -688,8 +678,57 @@ private val RES_FILES: Map<String, String> = mapOf(
     <alpha
         android:fromAlpha="1.0"
         android:toAlpha="0.0"
-        android:duration="170"
-        android:interpolator="@android:interpolator/accelerate_cubic" />
+        android:duration="120"
+        android:interpolator="@android:interpolator/accelerate_quad" />
+    <scale
+        android:fromXScale="1.0"
+        android:toXScale="0.82"
+        android:fromYScale="1.0"
+        android:toYScale="0.82"
+        android:pivotX="50%"
+        android:pivotY="50%"
+        android:duration="120"
+        android:interpolator="@android:interpolator/accelerate_quad" />
+</set>
+""".trimIndent(),
+    "anim/morphe_icon_in.xml" to """<?xml version="1.0" encoding="utf-8"?>
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+    <alpha
+        android:fromAlpha="0.0"
+        android:toAlpha="1.0"
+        android:duration="200"
+        android:startOffset="100"
+        android:interpolator="@android:interpolator/decelerate_quad" />
+    <scale
+        android:fromXScale="0.82"
+        android:toXScale="1.0"
+        android:fromYScale="0.82"
+        android:toYScale="1.0"
+        android:pivotX="50%"
+        android:pivotY="50%"
+        android:duration="240"
+        android:startOffset="100"
+        android:interpolator="@android:interpolator/decelerate_cubic" />
+</set>
+""".trimIndent(),
+    "anim/morphe_heart_out.xml" to """<?xml version="1.0" encoding="utf-8"?>
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+    <alpha
+        android:fromAlpha="1.0"
+        android:toAlpha="0.0"
+        android:duration="120"
+        android:interpolator="@android:interpolator/accelerate_quad" />
+    <scale
+        android:fromXScale="1.0"
+        android:toXScale="0.7"
+        android:fromYScale="1.0"
+        android:toYScale="0.7"
+        android:pivotX="50%"
+        android:pivotY="50%"
+        android:duration="120"
+        android:interpolator="@android:interpolator/accelerate_quad" />
 </set>
 """.trimIndent(),
     "anim/morphe_heart_in.xml" to """<?xml version="1.0" encoding="utf-8"?>
@@ -699,35 +738,18 @@ private val RES_FILES: Map<String, String> = mapOf(
         android:fromAlpha="0.0"
         android:toAlpha="1.0"
         android:duration="200"
+        android:startOffset="90"
         android:interpolator="@android:interpolator/decelerate_quad" />
     <scale
-        android:fromXScale="0.4"
+        android:fromXScale="0.5"
         android:toXScale="1.0"
-        android:fromYScale="0.4"
+        android:fromYScale="0.5"
         android:toYScale="1.0"
         android:pivotX="50%"
         android:pivotY="50%"
-        android:duration="340"
+        android:duration="320"
+        android:startOffset="90"
         android:interpolator="@android:interpolator/overshoot" />
-</set>
-""".trimIndent(),
-    "anim/morphe_heart_out.xml" to """<?xml version="1.0" encoding="utf-8"?>
-<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shareInterpolator="false">
-    <alpha
-        android:fromAlpha="1.0"
-        android:toAlpha="0.0"
-        android:duration="170"
-        android:interpolator="@android:interpolator/accelerate_cubic" />
-    <scale
-        android:fromXScale="1.0"
-        android:toXScale="0.85"
-        android:fromYScale="1.0"
-        android:toYScale="0.85"
-        android:pivotX="50%"
-        android:pivotY="50%"
-        android:duration="170"
-        android:interpolator="@android:interpolator/accelerate_cubic" />
 </set>
 """.trimIndent(),
     "anim/morphe_appear_art.xml" to """<?xml version="1.0" encoding="utf-8"?>
