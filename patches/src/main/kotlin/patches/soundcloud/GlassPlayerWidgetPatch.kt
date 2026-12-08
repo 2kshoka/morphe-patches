@@ -391,7 +391,7 @@ private val RES_FILES: Map<String, String> = mapOf(
 """.trimIndent(),
     "drawable/morphe_widget_art_fallback.xml" to """<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <corners android:radius="26dp" />
+    <corners android:radius="14dp" />
     <solid android:color="#CC1D2230" />
     <stroke android:width="0.8dp" android:color="#2EFFFFFF" />
 </shape>
@@ -414,7 +414,7 @@ private val RES_FILES: Map<String, String> = mapOf(
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M12.06,6.57A2.7,2.7 0 0 0 7.9,8.85L7.9,15.15A2.7,2.7 0 0 0 12.06,17.43L16.97,14.27A2.7,2.7 0 0 0 16.97,9.73Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M9.16,5.54A1.3,1.3 0 0 0 7.2,6.67L7.2,17.33A1.3,1.3 0 0 0 9.16,18.46L18.28,13.12A1.3,1.3 0 0 0 18.28,10.88Z" />
 </vector>
 """.trimIndent(),
     "drawable/morphe_ic_play_glow.xml" to """<?xml version="1.0" encoding="utf-8"?>
@@ -427,22 +427,22 @@ private val RES_FILES: Map<String, String> = mapOf(
         android:strokeWidth="5.0"
         android:strokeLineJoin="round"
         android:strokeLineCap="round"
-        android:pathData="M12.06,6.57A2.7,2.7 0 0 0 7.9,8.85L7.9,15.15A2.7,2.7 0 0 0 12.06,17.43L16.97,14.27A2.7,2.7 0 0 0 16.97,9.73Z" />
+        android:pathData="M9.16,5.54A1.3,1.3 0 0 0 7.2,6.67L7.2,17.33A1.3,1.3 0 0 0 9.16,18.46L18.28,13.12A1.3,1.3 0 0 0 18.28,10.88Z" />
     <path
         android:fillColor="#40FFFFFF"
         android:strokeColor="#40FFFFFF"
         android:strokeWidth="3.0"
         android:strokeLineJoin="round"
         android:strokeLineCap="round"
-        android:pathData="M12.06,6.57A2.7,2.7 0 0 0 7.9,8.85L7.9,15.15A2.7,2.7 0 0 0 12.06,17.43L16.97,14.27A2.7,2.7 0 0 0 16.97,9.73Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M12.06,6.57A2.7,2.7 0 0 0 7.9,8.85L7.9,15.15A2.7,2.7 0 0 0 12.06,17.43L16.97,14.27A2.7,2.7 0 0 0 16.97,9.73Z" />
+        android:pathData="M9.16,5.54A1.3,1.3 0 0 0 7.2,6.67L7.2,17.33A1.3,1.3 0 0 0 9.16,18.46L18.28,13.12A1.3,1.3 0 0 0 18.28,10.88Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M9.16,5.54A1.3,1.3 0 0 0 7.2,6.67L7.2,17.33A1.3,1.3 0 0 0 9.16,18.46L18.28,13.12A1.3,1.3 0 0 0 18.28,10.88Z" />
 </vector>
 """.trimIndent(),
     "drawable/morphe_ic_pause.xml" to """<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M5.2,6.75A2.35,2.35 0 0 1 7.55,4.4L7.55,4.4A2.35,2.35 0 0 1 9.9,6.75L9.9,17.25A2.35,2.35 0 0 1 7.55,19.6L7.55,19.6A2.35,2.35 0 0 1 5.2,17.25ZM14.1,6.75A2.35,2.35 0 0 1 16.45,4.4L16.45,4.4A2.35,2.35 0 0 1 18.8,6.75L18.8,17.25A2.35,2.35 0 0 1 16.45,19.6L16.45,19.6A2.35,2.35 0 0 1 14.1,17.25Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M5.8,6A1.2,1.2 0 0 1 7,4.8L8.8,4.8A1.2,1.2 0 0 1 10,6L10,18A1.2,1.2 0 0 1 8.8,19.2L7,19.2A1.2,1.2 0 0 1 5.8,18ZM14,6A1.2,1.2 0 0 1 15.2,4.8L17,4.8A1.2,1.2 0 0 1 18.2,6L18.2,18A1.2,1.2 0 0 1 17,19.2L15.2,19.2A1.2,1.2 0 0 1 14,18Z" />
 </vector>
 """.trimIndent(),
     "drawable/morphe_ic_pause_glow.xml" to """<?xml version="1.0" encoding="utf-8"?>
@@ -455,22 +455,22 @@ private val RES_FILES: Map<String, String> = mapOf(
         android:strokeWidth="5.0"
         android:strokeLineJoin="round"
         android:strokeLineCap="round"
-        android:pathData="M5.2,6.75A2.35,2.35 0 0 1 7.55,4.4L7.55,4.4A2.35,2.35 0 0 1 9.9,6.75L9.9,17.25A2.35,2.35 0 0 1 7.55,19.6L7.55,19.6A2.35,2.35 0 0 1 5.2,17.25ZM14.1,6.75A2.35,2.35 0 0 1 16.45,4.4L16.45,4.4A2.35,2.35 0 0 1 18.8,6.75L18.8,17.25A2.35,2.35 0 0 1 16.45,19.6L16.45,19.6A2.35,2.35 0 0 1 14.1,17.25Z" />
+        android:pathData="M5.8,6A1.2,1.2 0 0 1 7,4.8L8.8,4.8A1.2,1.2 0 0 1 10,6L10,18A1.2,1.2 0 0 1 8.8,19.2L7,19.2A1.2,1.2 0 0 1 5.8,18ZM14,6A1.2,1.2 0 0 1 15.2,4.8L17,4.8A1.2,1.2 0 0 1 18.2,6L18.2,18A1.2,1.2 0 0 1 17,19.2L15.2,19.2A1.2,1.2 0 0 1 14,18Z" />
     <path
         android:fillColor="#40FFFFFF"
         android:strokeColor="#40FFFFFF"
         android:strokeWidth="3.0"
         android:strokeLineJoin="round"
         android:strokeLineCap="round"
-        android:pathData="M5.2,6.75A2.35,2.35 0 0 1 7.55,4.4L7.55,4.4A2.35,2.35 0 0 1 9.9,6.75L9.9,17.25A2.35,2.35 0 0 1 7.55,19.6L7.55,19.6A2.35,2.35 0 0 1 5.2,17.25ZM14.1,6.75A2.35,2.35 0 0 1 16.45,4.4L16.45,4.4A2.35,2.35 0 0 1 18.8,6.75L18.8,17.25A2.35,2.35 0 0 1 16.45,19.6L16.45,19.6A2.35,2.35 0 0 1 14.1,17.25Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M5.2,6.75A2.35,2.35 0 0 1 7.55,4.4L7.55,4.4A2.35,2.35 0 0 1 9.9,6.75L9.9,17.25A2.35,2.35 0 0 1 7.55,19.6L7.55,19.6A2.35,2.35 0 0 1 5.2,17.25ZM14.1,6.75A2.35,2.35 0 0 1 16.45,4.4L16.45,4.4A2.35,2.35 0 0 1 18.8,6.75L18.8,17.25A2.35,2.35 0 0 1 16.45,19.6L16.45,19.6A2.35,2.35 0 0 1 14.1,17.25Z" />
+        android:pathData="M5.8,6A1.2,1.2 0 0 1 7,4.8L8.8,4.8A1.2,1.2 0 0 1 10,6L10,18A1.2,1.2 0 0 1 8.8,19.2L7,19.2A1.2,1.2 0 0 1 5.8,18ZM14,6A1.2,1.2 0 0 1 15.2,4.8L17,4.8A1.2,1.2 0 0 1 18.2,6L18.2,18A1.2,1.2 0 0 1 17,19.2L15.2,19.2A1.2,1.2 0 0 1 14,18Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M5.8,6A1.2,1.2 0 0 1 7,4.8L8.8,4.8A1.2,1.2 0 0 1 10,6L10,18A1.2,1.2 0 0 1 8.8,19.2L7,19.2A1.2,1.2 0 0 1 5.8,18ZM14,6A1.2,1.2 0 0 1 15.2,4.8L17,4.8A1.2,1.2 0 0 1 18.2,6L18.2,18A1.2,1.2 0 0 1 17,19.2L15.2,19.2A1.2,1.2 0 0 1 14,18Z" />
 </vector>
 """.trimIndent(),
     "drawable/morphe_ic_prev.xml" to """<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M4.3,6.45A1.45,1.45 0 0 1 5.75,5L5.75,5A1.45,1.45 0 0 1 7.2,6.45L7.2,17.55A1.45,1.45 0 0 1 5.75,19L5.75,19A1.45,1.45 0 0 1 4.3,17.55ZM15.81,7.33A2.3,2.3 0 0 1 19.4,9.23L19.4,14.77A2.3,2.3 0 0 1 15.81,16.67L11.72,13.91A2.3,2.3 0 0 1 11.72,10.09Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M4.8,5.9A0.9,0.9 0 0 1 5.7,5L6.3,5A0.9,0.9 0 0 1 7.2,5.9L7.2,18.1A0.9,0.9 0 0 1 6.3,19L5.7,19A0.9,0.9 0 0 1 4.8,18.1ZM17.34,6.23A1.2,1.2 0 0 1 19.2,7.23L19.2,16.77A1.2,1.2 0 0 1 17.34,17.77L10.12,13A1.2,1.2 0 0 1 10.12,11Z" />
 </vector>
 """.trimIndent(),
     "drawable/morphe_ic_prev_glow.xml" to """<?xml version="1.0" encoding="utf-8"?>
@@ -483,22 +483,22 @@ private val RES_FILES: Map<String, String> = mapOf(
         android:strokeWidth="5.0"
         android:strokeLineJoin="round"
         android:strokeLineCap="round"
-        android:pathData="M4.3,6.45A1.45,1.45 0 0 1 5.75,5L5.75,5A1.45,1.45 0 0 1 7.2,6.45L7.2,17.55A1.45,1.45 0 0 1 5.75,19L5.75,19A1.45,1.45 0 0 1 4.3,17.55ZM15.81,7.33A2.3,2.3 0 0 1 19.4,9.23L19.4,14.77A2.3,2.3 0 0 1 15.81,16.67L11.72,13.91A2.3,2.3 0 0 1 11.72,10.09Z" />
+        android:pathData="M4.8,5.9A0.9,0.9 0 0 1 5.7,5L6.3,5A0.9,0.9 0 0 1 7.2,5.9L7.2,18.1A0.9,0.9 0 0 1 6.3,19L5.7,19A0.9,0.9 0 0 1 4.8,18.1ZM17.34,6.23A1.2,1.2 0 0 1 19.2,7.23L19.2,16.77A1.2,1.2 0 0 1 17.34,17.77L10.12,13A1.2,1.2 0 0 1 10.12,11Z" />
     <path
         android:fillColor="#40FFFFFF"
         android:strokeColor="#40FFFFFF"
         android:strokeWidth="3.0"
         android:strokeLineJoin="round"
         android:strokeLineCap="round"
-        android:pathData="M4.3,6.45A1.45,1.45 0 0 1 5.75,5L5.75,5A1.45,1.45 0 0 1 7.2,6.45L7.2,17.55A1.45,1.45 0 0 1 5.75,19L5.75,19A1.45,1.45 0 0 1 4.3,17.55ZM15.81,7.33A2.3,2.3 0 0 1 19.4,9.23L19.4,14.77A2.3,2.3 0 0 1 15.81,16.67L11.72,13.91A2.3,2.3 0 0 1 11.72,10.09Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M4.3,6.45A1.45,1.45 0 0 1 5.75,5L5.75,5A1.45,1.45 0 0 1 7.2,6.45L7.2,17.55A1.45,1.45 0 0 1 5.75,19L5.75,19A1.45,1.45 0 0 1 4.3,17.55ZM15.81,7.33A2.3,2.3 0 0 1 19.4,9.23L19.4,14.77A2.3,2.3 0 0 1 15.81,16.67L11.72,13.91A2.3,2.3 0 0 1 11.72,10.09Z" />
+        android:pathData="M4.8,5.9A0.9,0.9 0 0 1 5.7,5L6.3,5A0.9,0.9 0 0 1 7.2,5.9L7.2,18.1A0.9,0.9 0 0 1 6.3,19L5.7,19A0.9,0.9 0 0 1 4.8,18.1ZM17.34,6.23A1.2,1.2 0 0 1 19.2,7.23L19.2,16.77A1.2,1.2 0 0 1 17.34,17.77L10.12,13A1.2,1.2 0 0 1 10.12,11Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M4.8,5.9A0.9,0.9 0 0 1 5.7,5L6.3,5A0.9,0.9 0 0 1 7.2,5.9L7.2,18.1A0.9,0.9 0 0 1 6.3,19L5.7,19A0.9,0.9 0 0 1 4.8,18.1ZM17.34,6.23A1.2,1.2 0 0 1 19.2,7.23L19.2,16.77A1.2,1.2 0 0 1 17.34,17.77L10.12,13A1.2,1.2 0 0 1 10.12,11Z" />
 </vector>
 """.trimIndent(),
     "drawable/morphe_ic_next.xml" to """<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M16.8,6.45A1.45,1.45 0 0 1 18.25,5L18.25,5A1.45,1.45 0 0 1 19.7,6.45L19.7,17.55A1.45,1.45 0 0 1 18.25,19L18.25,19A1.45,1.45 0 0 1 16.8,17.55ZM8.19,7.33A2.3,2.3 0 0 0 4.6,9.23L4.6,14.77A2.3,2.3 0 0 0 8.19,16.67L12.28,13.91A2.3,2.3 0 0 0 12.28,10.09Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M16.8,5.9A0.9,0.9 0 0 1 17.7,5L18.3,5A0.9,0.9 0 0 1 19.2,5.9L19.2,18.1A0.9,0.9 0 0 1 18.3,19L17.7,19A0.9,0.9 0 0 1 16.8,18.1ZM6.66,6.23A1.2,1.2 0 0 0 4.8,7.23L4.8,16.77A1.2,1.2 0 0 0 6.66,17.77L13.88,13A1.2,1.2 0 0 0 13.88,11Z" />
 </vector>
 """.trimIndent(),
     "drawable/morphe_ic_next_glow.xml" to """<?xml version="1.0" encoding="utf-8"?>
@@ -511,15 +511,15 @@ private val RES_FILES: Map<String, String> = mapOf(
         android:strokeWidth="5.0"
         android:strokeLineJoin="round"
         android:strokeLineCap="round"
-        android:pathData="M16.8,6.45A1.45,1.45 0 0 1 18.25,5L18.25,5A1.45,1.45 0 0 1 19.7,6.45L19.7,17.55A1.45,1.45 0 0 1 18.25,19L18.25,19A1.45,1.45 0 0 1 16.8,17.55ZM8.19,7.33A2.3,2.3 0 0 0 4.6,9.23L4.6,14.77A2.3,2.3 0 0 0 8.19,16.67L12.28,13.91A2.3,2.3 0 0 0 12.28,10.09Z" />
+        android:pathData="M16.8,5.9A0.9,0.9 0 0 1 17.7,5L18.3,5A0.9,0.9 0 0 1 19.2,5.9L19.2,18.1A0.9,0.9 0 0 1 18.3,19L17.7,19A0.9,0.9 0 0 1 16.8,18.1ZM6.66,6.23A1.2,1.2 0 0 0 4.8,7.23L4.8,16.77A1.2,1.2 0 0 0 6.66,17.77L13.88,13A1.2,1.2 0 0 0 13.88,11Z" />
     <path
         android:fillColor="#40FFFFFF"
         android:strokeColor="#40FFFFFF"
         android:strokeWidth="3.0"
         android:strokeLineJoin="round"
         android:strokeLineCap="round"
-        android:pathData="M16.8,6.45A1.45,1.45 0 0 1 18.25,5L18.25,5A1.45,1.45 0 0 1 19.7,6.45L19.7,17.55A1.45,1.45 0 0 1 18.25,19L18.25,19A1.45,1.45 0 0 1 16.8,17.55ZM8.19,7.33A2.3,2.3 0 0 0 4.6,9.23L4.6,14.77A2.3,2.3 0 0 0 8.19,16.67L12.28,13.91A2.3,2.3 0 0 0 12.28,10.09Z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M16.8,6.45A1.45,1.45 0 0 1 18.25,5L18.25,5A1.45,1.45 0 0 1 19.7,6.45L19.7,17.55A1.45,1.45 0 0 1 18.25,19L18.25,19A1.45,1.45 0 0 1 16.8,17.55ZM8.19,7.33A2.3,2.3 0 0 0 4.6,9.23L4.6,14.77A2.3,2.3 0 0 0 8.19,16.67L12.28,13.91A2.3,2.3 0 0 0 12.28,10.09Z" />
+        android:pathData="M16.8,5.9A0.9,0.9 0 0 1 17.7,5L18.3,5A0.9,0.9 0 0 1 19.2,5.9L19.2,18.1A0.9,0.9 0 0 1 18.3,19L17.7,19A0.9,0.9 0 0 1 16.8,18.1ZM6.66,6.23A1.2,1.2 0 0 0 4.8,7.23L4.8,16.77A1.2,1.2 0 0 0 6.66,17.77L13.88,13A1.2,1.2 0 0 0 13.88,11Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M16.8,5.9A0.9,0.9 0 0 1 17.7,5L18.3,5A0.9,0.9 0 0 1 19.2,5.9L19.2,18.1A0.9,0.9 0 0 1 18.3,19L17.7,19A0.9,0.9 0 0 1 16.8,18.1ZM6.66,6.23A1.2,1.2 0 0 0 4.8,7.23L4.8,16.77A1.2,1.2 0 0 0 6.66,17.77L13.88,13A1.2,1.2 0 0 0 13.88,11Z" />
 </vector>
 """.trimIndent(),
     "drawable/morphe_ic_heart.xml" to """<?xml version="1.0" encoding="utf-8"?>
@@ -1003,6 +1003,43 @@ val glassPlayerWidgetPatch = bytecodePatch(
                 """.trimIndent(),
             )
             providerClass.methods.add(onDisabledMethod)
+        }
+
+        // 2b. Remember which widget button was pressed (next / previous) so the cover can slide
+        // in the matching direction.
+        val existingOnReceive = providerClass.methods.firstOrNull { method ->
+            method.name == "onReceive" &&
+                method.parameterTypes.map { type -> type.toString() } ==
+                listOf("Landroid/content/Context;", "Landroid/content/Intent;")
+        }
+        if (existingOnReceive != null) {
+            existingOnReceive.addInstructions(
+                0,
+                "invoke-static/range {p2 .. p2}, $GLASS_WIDGET->onWidgetIntent(Landroid/content/Intent;)V",
+            )
+        } else {
+            val onReceiveMethod = ImmutableMethod(
+                providerClass.type,
+                "onReceive",
+                listOf(
+                    ImmutableMethodParameter("Landroid/content/Context;", null, null),
+                    ImmutableMethodParameter("Landroid/content/Intent;", null, null),
+                ),
+                "V",
+                AccessFlags.PUBLIC.value,
+                null,
+                null,
+                MutableMethodImplementation(3),
+            ).toMutable()
+            onReceiveMethod.addInstructions(
+                0,
+                """
+                    invoke-static/range {p2 .. p2}, $GLASS_WIDGET->onWidgetIntent(Landroid/content/Intent;)V
+                    invoke-super {p0, p1, p2}, Landroid/appwidget/AppWidgetProvider;->onReceive(Landroid/content/Context;Landroid/content/Intent;)V
+                    return-void
+                """.trimIndent(),
+            )
+            providerClass.methods.add(onReceiveMethod)
         }
 
         // 3. Re-render glass background cleanly when the user resizes the widget on the launcher.
