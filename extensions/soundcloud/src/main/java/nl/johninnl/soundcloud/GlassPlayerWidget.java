@@ -3,6 +3,7 @@ package nl.johninnl.soundcloud;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -12,8 +13,6 @@ import android.util.Log;
 import android.util.LruCache;
 import android.view.View;
 import android.widget.RemoteViews;
-
-import java.util.ArrayList;
 
 /**
  * Runtime decorator for SoundCloud's existing player AppWidget (RemoteViews).
@@ -54,7 +53,6 @@ public final class GlassPlayerWidget {
     // Per-update transient fields passed from PlayerWidgetPresenter.b(RemoteViews).
     private static Bitmap pendingArtwork;
     private static boolean pendingPlaying;
-    private static boolean pendingPlayingKnown;
     private static String pendingTrackKey = "";
     private static boolean pendingIsTrack;
     private static boolean pendingIsLiked;
@@ -73,10 +71,10 @@ public final class GlassPlayerWidget {
     private static Boolean lastPlaying;
     private static Boolean lastLiked;
 
-    // Track history, used to tell "next" from "previous" when the track changes.
-    private static final ArrayList<String> TRACK_HISTORY = new ArrayList<>();
-    private static String currentTrackKey = "";
-    private static boolean slideDirectionNext = true;
+    // Last widget button press (next / previous), used to pick the slide direction.
+    private static final long PRESS_WINDOW_MS = 6000L;
+    private static boolean pressWasNext = true;
+    private static long pressTime;
 
     // Cached resource IDs (resolved by name to survive APK updates).
     private static volatile int idBg;
@@ -117,7 +115,6 @@ public final class GlassPlayerWidget {
 
     public static void prepareMedia(Bitmap artwork, Boolean isPlaying) {
         pendingArtwork = artwork;
-        pendingPlayingKnown = isPlaying != null;
         pendingPlaying = isPlaying != null && isPlaying;
         Log.d(TAG, "prepareMedia playing=" + isPlaying);
     }
@@ -137,7 +134,6 @@ public final class GlassPlayerWidget {
             int[] widgetIds = getWidgetIds(context, mgr);
             float[] sizeDp = resolveWidgetSizeDp(context, mgr, widgetIds);
             float density = context.getResources().getDisplayMetrics().density;
-            float radiusDp = GlassWidgetRenderer.cardRadiusDp(sizeDp[1]);
             int artPx = Math.round(64f * Math.max(1.5f, Math.min(2.5f, density)));
 
             if (pendingEmpty) {
@@ -156,7 +152,7 @@ public final class GlassPlayerWidget {
                 }
                 if (idLogo != 0) {
                     Bitmap art = GlassWidgetRenderer.renderPlaceholderArtwork(
-                            artPx, artPx * radiusDp / 64f, emptyPalette);
+                            artPx, artPx * 0.22f, emptyPalette);
                     rv.setImageViewBitmap(idLogo, art);
                 }
                 if (idTextPrompt != 0) {
@@ -176,23 +172,20 @@ public final class GlassPlayerWidget {
             String trackKey = pendingTrackKey;
             boolean isTrack = pendingIsTrack;
             boolean isLiked = pendingIsLiked;
-            // When the presenter does not tell us the play state, keep what is on screen
-            // instead of snapping back to "paused".
-            boolean isPlaying = pendingPlayingKnown
-                    ? pendingPlaying
-                    : (lastPlaying != null && lastPlaying);
+            // Unknown play state counts as paused.
+            boolean isPlaying = pendingPlaying;
 
-            noteTrack(trackKey);
-
-            ArtCacheEntry entry = getOrBuildArtEntry(trackKey, rawArt, artPx, radiusDp, lastPalette);
+            ArtCacheEntry entry = getOrBuildArtEntry(trackKey, rawArt, artPx, lastPalette);
             WidgetPaletteExtractor.PaletteColors palette = entry.palette;
 
             // Slide the cover only when a genuinely new cover arrives on an already visible widget.
             boolean animateCover = !fresh && rawArt != null && lastRoundedArt != null
                     && entry.sourceId != lastArtSourceId;
 
+            boolean slideToNext = animateCover ? consumeSlideDirection() : true;
+
             applyPlayerStyle(rv, sizeDp[0], sizeDp[1], density, palette, entry.roundedArt,
-                    lastRoundedArt, animateCover, fresh, isTrack, isLiked, isPlaying);
+                    lastRoundedArt, animateCover, slideToNext, fresh, isTrack, isLiked, isPlaying);
 
             lastPalette = palette;
             lastArtSourceId = entry.sourceId;
@@ -224,31 +217,43 @@ public final class GlassPlayerWidget {
         coverAnimUntil = 0L;
         nextFlipperChild = 0;
         prevFlipperChild = 0;
-        TRACK_HISTORY.clear();
-        currentTrackKey = "";
-        slideDirectionNext = true;
+        pressWasNext = true;
+        pressTime = 0L;
     }
 
     /**
-     * Next vs previous is inferred from the track history: going back to the track that was
-     * playing just before is "previous", anything else (including auto-advance) is "next".
+     * Called for every broadcast the widget provider receives. A press on the widget's next or
+     * previous button is remembered for a few seconds so the cover slides the matching way.
      */
-    private static void noteTrack(String key) {
-        if (key == null || key.isEmpty() || key.equals(currentTrackKey)) return;
-        int idx = TRACK_HISTORY.lastIndexOf(key);
-        if (idx >= 0 && idx < TRACK_HISTORY.size() - 1) {
-            while (TRACK_HISTORY.size() > idx + 1) {
-                TRACK_HISTORY.remove(TRACK_HISTORY.size() - 1);
+    public static void onWidgetIntent(Intent intent) {
+        try {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (action == null) return;
+            String a = action.toLowerCase(java.util.Locale.ROOT);
+            Log.d(TAG, "widget intent: " + action);
+            if (a.contains("prev")) {
+                pressWasNext = false;
+                pressTime = SystemClock.elapsedRealtime();
+            } else if (a.contains("next") || a.contains("skip")) {
+                pressWasNext = true;
+                pressTime = SystemClock.elapsedRealtime();
             }
-            slideDirectionNext = false;
-        } else {
-            TRACK_HISTORY.add(key);
-            if (TRACK_HISTORY.size() > 12) {
-                TRACK_HISTORY.remove(0);
-            }
-            slideDirectionNext = true;
+        } catch (Throwable ignored) {
         }
-        currentTrackKey = key;
+    }
+
+    /**
+     * Previous button pressed on the widget: the cover slides right. Next button, auto-advance
+     * and changes made inside the app: the cover slides left.
+     */
+    private static boolean consumeSlideDirection() {
+        boolean next = true;
+        if (pressTime != 0L && SystemClock.elapsedRealtime() - pressTime < PRESS_WINDOW_MS) {
+            next = pressWasNext;
+        }
+        pressTime = 0L;
+        return next;
     }
 
     private static void applyPlayerStyle(
@@ -260,6 +265,7 @@ public final class GlassPlayerWidget {
             Bitmap art,
             Bitmap oldArt,
             boolean animateCover,
+            boolean slideToNext,
             boolean fresh,
             boolean isTrack,
             boolean isLiked,
@@ -270,7 +276,7 @@ public final class GlassPlayerWidget {
             rv.setImageViewBitmap(idBg, bg);
         }
 
-        applyCover(rv, art, oldArt, animateCover);
+        applyCover(rv, art, oldArt, animateCover, slideToNext);
 
         if (idTitleTxt != 0) rv.setTextColor(idTitleTxt, COLOR_TITLE);
         if (idSeparatorTxt != 0) rv.setTextColor(idSeparatorTxt, COLOR_SEPARATOR);
@@ -295,7 +301,7 @@ public final class GlassPlayerWidget {
         }
     }
 
-    private static void applyCover(RemoteViews rv, Bitmap art, Bitmap oldArt, boolean animate) {
+    private static void applyCover(RemoteViews rv, Bitmap art, Bitmap oldArt, boolean animate, boolean slideToNext) {
         if (art == null) return;
         boolean haveFlippers = idArtNext != 0 && idArtPrev != 0
                 && idArtN0 != 0 && idArtN1 != 0 && idArtP0 != 0 && idArtP1 != 0;
@@ -305,7 +311,7 @@ public final class GlassPlayerWidget {
         }
 
         if (animate && oldArt != null) {
-            boolean toNext = slideDirectionNext;
+            boolean toNext = slideToNext;
             int flipper = toNext ? idArtNext : idArtPrev;
             int other = toNext ? idArtPrev : idArtNext;
             int shown = toNext ? nextFlipperChild : prevFlipperChild;
@@ -404,11 +410,10 @@ public final class GlassPlayerWidget {
             String trackKey,
             Bitmap rawArt,
             int artPx,
-            float radiusDp,
             WidgetPaletteExtractor.PaletteColors fallbackPalette
     ) {
         String key = (trackKey != null && !trackKey.isEmpty() ? trackKey : "_")
-                + "@" + artPx + "@" + Math.round(radiusDp * 4f);
+                + "@" + artPx;
         int sourceIdentity = rawArt != null ? System.identityHashCode(rawArt) : 0;
 
         synchronized (ART_CACHE) {
@@ -428,8 +433,7 @@ public final class GlassPlayerWidget {
             palette = WidgetPaletteExtractor.defaultPalette();
         }
 
-        // Same corner radius as the widget card.
-        float cornerRadiusPx = artPx * radiusDp / 64f;
+        float cornerRadiusPx = artPx * 0.22f;
         Bitmap rounded = rawArt != null
                 ? GlassWidgetRenderer.renderRoundedArtwork(rawArt, artPx, cornerRadiusPx)
                 : null;

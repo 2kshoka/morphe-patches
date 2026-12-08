@@ -26,12 +26,6 @@ final class GlassWidgetRenderer {
     private GlassWidgetRenderer() {
     }
 
-    /** Corner radius (dp) of the glass card for a widget of the given height. Artwork uses the same value. */
-    static float cardRadiusDp(float heightDp) {
-        float safeH = Math.max(76f, Math.min(240f, heightDp));
-        return Math.min(26f, (safeH - 5f) * 0.34f);
-    }
-
     static int[] computeBoundedCanvasSize(float widthDp, float heightDp, float density) {
         float safeW = Math.max(180f, Math.min(560f, widthDp));
         float safeH = Math.max(76f, Math.min(240f, heightDp));
@@ -251,7 +245,7 @@ final class GlassWidgetRenderer {
 
             float pad = 1.5f;
             RectF rect = new RectF(pad, pad, size - pad, size - pad);
-            float r = Math.min(cornerRadiusPx, rect.width() * 0.5f);
+            float r = Math.min(cornerRadiusPx, rect.width() * 0.28f);
             canvas.drawRoundRect(rect, r, r, paint);
 
             Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -280,7 +274,7 @@ final class GlassWidgetRenderer {
 
         float pad = 1.5f;
         RectF rect = new RectF(pad, pad, size - pad, size - pad);
-        float r = Math.min(cornerRadiusPx, rect.width() * 0.5f);
+        float r = Math.min(cornerRadiusPx, rect.width() * 0.28f);
 
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         fill.setShader(new LinearGradient(
