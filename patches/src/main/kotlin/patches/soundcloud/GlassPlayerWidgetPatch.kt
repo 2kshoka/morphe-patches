@@ -202,7 +202,7 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
                         android:padding="5dp"
                         android:scaleType="fitCenter"
                         android:src="@drawable/morphe_btn_prev"
-                        android:stateListAnimator="@animator/morphe_press_nudge_prev" />
+                        android:stateListAnimator="@anim/morphe_press_nudge_prev" />
                 </FrameLayout>
 
                 <FrameLayout
@@ -267,7 +267,7 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
                         android:padding="5dp"
                         android:scaleType="fitCenter"
                         android:src="@drawable/morphe_btn_next"
-                        android:stateListAnimator="@animator/morphe_press_nudge_next" />
+                        android:stateListAnimator="@anim/morphe_press_nudge_next" />
                 </FrameLayout>
 
                 <ImageView
@@ -322,7 +322,7 @@ private val WIDGET_PLAYER_LAYOUT_XML = """<?xml version="1.0" encoding="utf-8"?>
                         android:padding="6dp"
                         android:scaleType="fitCenter"
                         android:src="@drawable/morphe_press_heart"
-                        android:stateListAnimator="@animator/morphe_press_bounce" />
+                        android:stateListAnimator="@anim/morphe_press_bounce" />
                 </FrameLayout>
             </LinearLayout>
         </LinearLayout>
@@ -770,7 +770,7 @@ private val RES_FILES: Map<String, String> = mapOf(
         android:interpolator="@android:interpolator/decelerate_cubic" />
 </set>
 """.trimIndent(),
-    "animator/morphe_press_nudge_next.xml" to """<?xml version="1.0" encoding="utf-8"?>
+    "anim/morphe_press_nudge_next.xml" to """<?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_pressed="true">
         <objectAnimator
@@ -790,7 +790,7 @@ private val RES_FILES: Map<String, String> = mapOf(
     </item>
 </selector>
 """.trimIndent(),
-    "animator/morphe_press_nudge_prev.xml" to """<?xml version="1.0" encoding="utf-8"?>
+    "anim/morphe_press_nudge_prev.xml" to """<?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_pressed="true">
         <objectAnimator
@@ -810,7 +810,7 @@ private val RES_FILES: Map<String, String> = mapOf(
     </item>
 </selector>
 """.trimIndent(),
-    "animator/morphe_press_bounce.xml" to """<?xml version="1.0" encoding="utf-8"?>
+    "anim/morphe_press_bounce.xml" to """<?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_pressed="true">
         <set android:ordering="together">
