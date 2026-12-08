@@ -23,10 +23,7 @@ public final class WidgetPaletteExtractor {
     public static final int DEFAULT_GLASS_TINT = 0xFF141822;
     public static final int DEFAULT_LIKED_TINT = 0xFFFF6A45;
 
-    // Used for grayscale / near-monochrome covers so they don't get a blue or purple cast.
-    public static final int NEUTRAL_PRIMARY_ACCENT = 0xFFC9D0DD;
-    public static final int NEUTRAL_SECONDARY_ACCENT = 0xFF8E98AB;
-    public static final int NEUTRAL_GLASS_TINT = 0xFF16181D;
+    // Grayscale / near-monochrome covers get a neutral palette so they don't get a blue or purple cast.
     private static final float NEUTRAL_SATURATION = 0.14f;
 
     private WidgetPaletteExtractor() {
@@ -70,13 +67,21 @@ public final class WidgetPaletteExtractor {
         }
     }
 
-    public static PaletteColors neutralPalette() {
-        return new PaletteColors(
-                NEUTRAL_PRIMARY_ACCENT,
-                NEUTRAL_SECONDARY_ACCENT,
-                NEUTRAL_GLASS_TINT,
-                DEFAULT_LIKED_TINT
-        );
+    /**
+     * Neutral palette that follows the cover's overall lightness: a black cover gives a dark gray
+     * card (not pure black), a light gray cover gives a lighter gray one. The liked heart is a
+     * light neutral so it always matches the cover.
+     */
+    public static PaletteColors neutralPalette(float coverLightness) {
+        float l = Math.max(0f, Math.min(1f, coverLightness));
+        float primaryL = Math.max(0.36f, Math.min(0.78f, 0.36f + 0.5f * l));
+        float secondaryL = Math.max(0.28f, primaryL - 0.14f);
+        float tintL = Math.max(0.135f, Math.min(0.24f, 0.135f + 0.26f * l));
+        int primary = hslToRgb(new float[]{220f, 0.04f, primaryL}) | 0xFF000000;
+        int secondary = hslToRgb(new float[]{220f, 0.04f, secondaryL}) | 0xFF000000;
+        int tint = hslToRgb(new float[]{220f, 0.03f, tintL}) | 0xFF000000;
+        int liked = lerpArgb(primary, 0xFFFFFFFF, 0.55f) | 0xFF000000;
+        return new PaletteColors(primary, secondary, tint, liked);
     }
 
     public static PaletteColors defaultPalette() {
@@ -248,8 +253,18 @@ public final class WidgetPaletteExtractor {
             }
         }
 
+        // Overall lightness of the cover, weighted by how much of the image each cluster covers.
+        float lightnessSum = 0f;
+        long weightSum = 0L;
+        for (ColorCluster cl : merged) {
+            rgbToHsl(cl.r, cl.g, cl.b, hsl);
+            lightnessSum += hsl[2] * cl.count;
+            weightSum += cl.count;
+        }
+        float coverLightness = weightSum > 0 ? lightnessSum / weightSum : 0.3f;
+
         if (primaryHsl[1] < NEUTRAL_SATURATION) {
-            return neutralPalette();
+            return neutralPalette(coverLightness);
         }
 
         int primaryColor = rgb(bestPrimary.r, bestPrimary.g, bestPrimary.b);
@@ -267,8 +282,8 @@ public final class WidgetPaletteExtractor {
             secondaryAccent = deriveComplementaryAccent(primaryAccent);
         }
 
-        int glassTint = deriveDarkGlassTint(primaryAccent, secondaryAccent, bestDominant);
-        int likedTint = deriveLikedAccent(primaryAccent);
+        int glassTint = deriveDarkGlassTint(primaryAccent, secondaryAccent, bestDominant, coverLightness);
+        int likedTint = deriveLikedAccent(primaryColor);
 
         return new PaletteColors(primaryAccent, secondaryAccent, glassTint, likedTint);
     }
@@ -330,11 +345,14 @@ public final class WidgetPaletteExtractor {
     private static int ensureAccentLegibleOnDark(int color) {
         float[] hsl = new float[3];
         rgbToHsl((color >>> 16) & 0xFF, (color >>> 8) & 0xFF, color & 0xFF, hsl);
+        // Dark covers keep darker accents (a deep navy stays deep) instead of turning pastel.
+        float floorL = Math.max(0.38f, Math.min(0.56f, 0.30f + 0.9f * hsl[2]));
+        double minLuminance = floorL >= 0.54f ? 0.22 : 0.06;
         hsl[1] = Math.max(0.45f, Math.min(0.88f, hsl[1]));
-        hsl[2] = Math.max(0.56f, Math.min(0.74f, hsl[2]));
+        hsl[2] = Math.max(floorL, Math.min(0.74f, hsl[2]));
         int out = hslToRgb(hsl);
         int guard = 0;
-        while (relativeLuminance(out) < 0.22 && guard < 8) {
+        while (relativeLuminance(out) < minLuminance && guard < 8) {
             hsl[2] = Math.min(0.84f, hsl[2] + 0.04f);
             out = hslToRgb(hsl);
             guard++;
@@ -347,11 +365,11 @@ public final class WidgetPaletteExtractor {
         rgbToHsl((primaryAccent >>> 16) & 0xFF, (primaryAccent >>> 8) & 0xFF, primaryAccent & 0xFF, hsl);
         hsl[0] = (hsl[0] + 44f) % 360f;
         hsl[1] = Math.max(0.48f, Math.min(0.82f, hsl[1]));
-        hsl[2] = Math.max(0.58f, Math.min(0.72f, hsl[2]));
+        hsl[2] = Math.max(0.40f, Math.min(0.72f, hsl[2]));
         return hslToRgb(hsl);
     }
 
-    private static int deriveDarkGlassTint(int primaryAccent, int secondaryAccent, ColorCluster dominant) {
+    private static int deriveDarkGlassTint(int primaryAccent, int secondaryAccent, ColorCluster dominant, float coverLightness) {
         float[] domHsl = new float[3];
         rgbToHsl(dominant.r, dominant.g, dominant.b, domHsl);
         float[] accHsl = new float[3];
@@ -359,17 +377,18 @@ public final class WidgetPaletteExtractor {
 
         float hue = domHsl[1] >= 0.16f ? domHsl[0] : accHsl[0];
         float sat = Math.min(0.36f, Math.max(0.14f, Math.max(domHsl[1], accHsl[1]) * 0.42f));
-        float light = 0.095f;
+        float light = Math.max(0.125f, Math.min(0.20f, 0.125f + 0.24f * coverLightness));
 
         int base = hslToRgb(new float[]{hue, sat, light});
         return lerpArgb(base, lerpArgb(DEFAULT_GLASS_TINT, secondaryAccent, 0.08f), 0.25f) | 0xFF000000;
     }
 
-    private static int deriveLikedAccent(int primaryAccent) {
+    private static int deriveLikedAccent(int coverColor) {
         float[] hsl = new float[3];
-        rgbToHsl((primaryAccent >>> 16) & 0xFF, (primaryAccent >>> 8) & 0xFF, primaryAccent & 0xFF, hsl);
-        hsl[1] = Math.max(0.65f, Math.min(0.95f, hsl[1]));
-        hsl[2] = Math.max(0.62f, Math.min(0.76f, hsl[2]));
+        rgbToHsl((coverColor >>> 16) & 0xFF, (coverColor >>> 8) & 0xFF, coverColor & 0xFF, hsl);
+        // Keep the cover's own saturation: a muted cover gives a muted heart, not an orange one.
+        hsl[1] = Math.max(0.12f, Math.min(0.92f, hsl[1] * 1.1f));
+        hsl[2] = Math.max(0.66f, Math.min(0.80f, hsl[2]));
         return hslToRgb(hsl);
     }
 
