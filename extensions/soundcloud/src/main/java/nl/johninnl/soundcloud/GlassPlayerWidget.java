@@ -14,6 +14,10 @@ import android.util.LruCache;
 import android.view.View;
 import android.widget.RemoteViews;
 
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
 /**
  * Runtime decorator for SoundCloud's existing player AppWidget (RemoteViews).
  *
@@ -71,10 +75,16 @@ public final class GlassPlayerWidget {
     private static Boolean lastPlaying;
     private static Boolean lastLiked;
 
-    // Last widget button press (next / previous), used to pick the slide direction.
+    // Slide direction: a recent press on the widget's next / previous button wins, otherwise the
+    // history of shown covers decides (going back to the cover shown before the current one).
     private static final long PRESS_WINDOW_MS = 6000L;
+    private static final Pattern PREV_WORD = Pattern.compile("(^|[^a-z])prev([^a-z]|$)");
+    private static final Pattern NEXT_WORD = Pattern.compile("(^|[^a-z])(next|skip)([^a-z]|$)");
     private static boolean pressWasNext = true;
     private static long pressTime;
+    private static final ArrayList<String> COVER_KEYS = new ArrayList<>();
+    private static String lastCoverKey = "";
+    private static boolean lastSlideNext = true;
 
     // Cached resource IDs (resolved by name to survive APK updates).
     private static volatile int idBg;
@@ -166,6 +176,8 @@ public final class GlassPlayerWidget {
             if (fresh) {
                 nextFlipperChild = 0;
                 prevFlipperChild = 0;
+                COVER_KEYS.clear();
+                lastCoverKey = "";
             }
 
             Bitmap rawArt = pendingArtwork;
@@ -182,7 +194,10 @@ public final class GlassPlayerWidget {
             boolean animateCover = !fresh && rawArt != null && lastRoundedArt != null
                     && entry.sourceId != lastArtSourceId;
 
-            boolean slideToNext = animateCover ? consumeSlideDirection() : true;
+            boolean slideToNext = animateCover ? decideSlideDirection(trackKey) : true;
+            if (fresh) {
+                rememberFirstCover(trackKey);
+            }
 
             applyPlayerStyle(rv, sizeDp[0], sizeDp[1], density, palette, entry.roundedArt,
                     lastRoundedArt, animateCover, slideToNext, fresh, isTrack, isLiked, isPlaying);
@@ -219,6 +234,9 @@ public final class GlassPlayerWidget {
         prevFlipperChild = 0;
         pressWasNext = true;
         pressTime = 0L;
+        COVER_KEYS.clear();
+        lastCoverKey = "";
+        lastSlideNext = true;
     }
 
     /**
@@ -228,14 +246,26 @@ public final class GlassPlayerWidget {
     public static void onWidgetIntent(Intent intent) {
         try {
             if (intent == null) return;
+            StringBuilder sb = new StringBuilder();
             String action = intent.getAction();
-            if (action == null) return;
-            String a = action.toLowerCase(java.util.Locale.ROOT);
-            Log.d(TAG, "widget intent: " + action);
-            if (a.contains("prev")) {
+            if (action != null) sb.append(action);
+            if (intent.getComponent() != null) {
+                sb.append(' ').append(intent.getComponent().getShortClassName());
+            }
+            Bundle extras = intent.getExtras();
+            if (extras != null) {
+                for (String key : extras.keySet()) {
+                    sb.append(' ').append(key);
+                    Object value = extras.get(key);
+                    if (value != null) sb.append('=').append(value);
+                }
+            }
+            Log.d(TAG, "widget intent: " + sb);
+            String text = sb.toString().toLowerCase(Locale.ROOT);
+            if (text.contains("previous") || PREV_WORD.matcher(text).find()) {
                 pressWasNext = false;
                 pressTime = SystemClock.elapsedRealtime();
-            } else if (a.contains("next") || a.contains("skip")) {
+            } else if (text.contains("next") || NEXT_WORD.matcher(text).find()) {
                 pressWasNext = true;
                 pressTime = SystemClock.elapsedRealtime();
             }
@@ -243,16 +273,41 @@ public final class GlassPlayerWidget {
         }
     }
 
-    /**
-     * Previous button pressed on the widget: the cover slides right. Next button, auto-advance
-     * and changes made inside the app: the cover slides left.
-     */
-    private static boolean consumeSlideDirection() {
-        boolean next = true;
-        if (pressTime != 0L && SystemClock.elapsedRealtime() - pressTime < PRESS_WINDOW_MS) {
-            next = pressWasNext;
+    private static void rememberFirstCover(String key) {
+        COVER_KEYS.clear();
+        lastCoverKey = key != null ? key : "";
+        if (key != null && !key.isEmpty()) {
+            COVER_KEYS.add(key);
         }
+        lastSlideNext = true;
+    }
+
+    /**
+     * Previous (button on the widget, or a return to the cover shown before the current one):
+     * the cover slides right. Next, auto-advance and anything else: it slides left.
+     */
+    private static boolean decideSlideDirection(String key) {
+        boolean pressRecent = pressTime != 0L
+                && SystemClock.elapsedRealtime() - pressTime < PRESS_WINDOW_MS;
         pressTime = 0L;
+        if (key == null || key.isEmpty()) {
+            return pressRecent ? pressWasNext : true;
+        }
+        if (key.equals(lastCoverKey)) {
+            // Second cover for the same track (placeholder, then the real art): same direction.
+            return lastSlideNext;
+        }
+        int size = COVER_KEYS.size();
+        boolean backByHistory = size >= 2 && key.equals(COVER_KEYS.get(size - 2));
+        boolean next = pressRecent ? pressWasNext : !backByHistory;
+        if (backByHistory) {
+            COVER_KEYS.remove(size - 1);
+        } else {
+            COVER_KEYS.add(key);
+            if (COVER_KEYS.size() > 12) COVER_KEYS.remove(0);
+        }
+        lastCoverKey = key;
+        lastSlideNext = next;
         return next;
     }
 
