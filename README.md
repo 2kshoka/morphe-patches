@@ -45,7 +45,7 @@ Official SoundCloud APKM builds with the same version and build number, signed w
 12 patches in total: 10 are on by default and 2 (Hide Cast icon, Hide Message icon) are opt-in.
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.7.0-dev.2](https://github.com/2kshoka/morphe-patches/releases/tag/v1.7.0-dev.2)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;13 patches total
+> **[v1.7.0-dev.3](https://github.com/2kshoka/morphe-patches/releases/tag/v1.7.0-dev.3)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;13 patches total
 <details open>
 <summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;13 patches</summary>
 <br>

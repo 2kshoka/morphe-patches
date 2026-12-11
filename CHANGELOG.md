@@ -1,3 +1,9 @@
+## [1.7.0-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.2...v1.7.0-dev.3) (2026-12-11)
+
+### 🐛 Bug Fixes
+
+* fix 2 ([f5f82e1](https://github.com/2kshoka/morphe-patches/commit/f5f82e18973a8cbdac1e115ca55db6042a32617a))
+
 ## [1.7.0-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.1...v1.7.0-dev.2) (2026-12-11)
 
 ### 🐛 Bug Fixes
