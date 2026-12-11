@@ -17,8 +17,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
-import androidx.appcompat.widget.Toolbar;
-
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -174,7 +172,7 @@ public final class TrackDownloadHelper {
         if (userUrn == null) return;
 
         View rootView = (View) rootViewObj;
-        Toolbar toolbar = findToolbar(rootView);
+        ViewGroup toolbar = findToolbar(rootView);
         if (toolbar == null) return;
         if (toolbar.findViewWithTag(BTN_TAG) != null) return;
 
@@ -184,10 +182,8 @@ public final class TrackDownloadHelper {
         int padPx = dp(ctx, 12);
 
         ImageButton btn = createXmlDownloadButton(ctx, padPx, key);
-        Toolbar.LayoutParams lp = new Toolbar.LayoutParams(sizePx, sizePx, Gravity.END | Gravity.CENTER_VERTICAL);
-        lp.setMarginEnd(dp(ctx, 4));
         btn.setOnClickListener(v -> startPagedDownload(key, mode, userUrn, appContext(v, fragment)));
-        toolbar.addView(btn, lp);
+        TrackDownloadBridge.addToolbarEndButton(toolbar, btn, sizePx, dp(ctx, 4));
         registerXmlButton(key, btn);
     }
 
@@ -509,21 +505,25 @@ public final class TrackDownloadHelper {
         return Color.WHITE;
     }
 
-    private static Toolbar findToolbar(View root) {
+    private static ViewGroup findToolbar(View root) {
         int id = TrackDownloadBridge.toolbarId();
         if (id != 0) {
             View found = root.findViewById(id);
-            if (found instanceof Toolbar) return (Toolbar) found;
+            if (TrackDownloadBridge.isToolbar(found) && found instanceof ViewGroup) {
+                return (ViewGroup) found;
+            }
         }
         return findToolbarRecursive(root);
     }
 
-    private static Toolbar findToolbarRecursive(View view) {
-        if (view instanceof Toolbar) return (Toolbar) view;
+    private static ViewGroup findToolbarRecursive(View view) {
+        if (TrackDownloadBridge.isToolbar(view) && view instanceof ViewGroup) {
+            return (ViewGroup) view;
+        }
         if (view instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) view;
             for (int i = 0; i < vg.getChildCount(); i++) {
-                Toolbar found = findToolbarRecursive(vg.getChildAt(i));
+                ViewGroup found = findToolbarRecursive(vg.getChildAt(i));
                 if (found != null) return found;
             }
         }
@@ -533,9 +533,14 @@ public final class TrackDownloadHelper {
     private static Object findUrnInParents(View start, WeakHashMap<View, Object> map) {
         if (start == null) return null;
         synchronized (map) {
-            for (ViewParent p = start; p instanceof View; p = ((View) p).getParent()) {
-                Object urn = map.get((View) p);
+            Object urn = map.get(start);
+            if (urn != null) return urn;
+            ViewParent parent = start.getParent();
+            while (parent instanceof View) {
+                View v = (View) parent;
+                urn = map.get(v);
                 if (urn != null) return urn;
+                parent = v.getParent();
             }
         }
         return null;

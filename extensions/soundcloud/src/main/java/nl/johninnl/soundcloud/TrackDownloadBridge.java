@@ -1,6 +1,8 @@
 package nl.johninnl.soundcloud;
 
 import android.content.Context;
+import android.view.View;
+import android.view.ViewGroup;
 import java.util.List;
 
 /**
@@ -33,6 +35,8 @@ public final class TrackDownloadBridge {
     public static Object userUrnFromArgs(Object fragment) { return null; }
     public static Context fragmentContext(Object fragment) { return null; }
     public static int toolbarId() { return 0; }
+    public static boolean isToolbar(Object view) { return false; }
+    public static void addToolbarEndButton(ViewGroup toolbar, View button, int sizePx, int marginEndPx) {}
 
     public static Object downloadStateEnum(String name) { return null; }
     public static int downloadStateIconRes(Object stateEnum) { return 0; }
