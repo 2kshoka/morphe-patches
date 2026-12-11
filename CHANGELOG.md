@@ -1,3 +1,11 @@
+## [1.7.0-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.6...v1.7.0-dev.1) (2026-12-11)
+
+### ✨ New Features
+
+* Download tracks from anywhere patch ([a30b011](https://github.com/2kshoka/morphe-patches/commit/a30b011c7cbef7d225566a47a152df75c5e1b3db))
+* Download tracks from anywhere patch ([15e4a8d](https://github.com/2kshoka/morphe-patches/commit/15e4a8dbdb8b332b65da70d2345a4923a659e182))
+* Download tracks from everywhere patch ([7b6fe45](https://github.com/2kshoka/morphe-patches/commit/7b6fe45735057fb754da892184985874b8fd3bf0))
+
 ## [1.6.1-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.6.1-dev.5...v1.6.1-dev.6) (2026-12-08)
 
 ### 🐛 Bug Fixes
