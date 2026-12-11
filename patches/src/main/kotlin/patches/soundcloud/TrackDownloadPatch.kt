@@ -489,6 +489,9 @@ val trackDownloadPatch = bytecodePatch(
         val toolbarLpInit3 = toolbarLpClass.methods.singleOrNull {
             it.name == "<init>" && it.parameterTypes.map(CharSequence::toString) == listOf("I", "I", "I")
         }
+        val toolbarLpInit2 = toolbarLpClass.methods.singleOrNull {
+            it.name == "<init>" && it.parameterTypes.map(CharSequence::toString) == listOf("I", "I")
+        }
         val toolbarLpBody = if (toolbarLpInit3 != null) {
             """
                 check-cast p0, $VIEW_GROUP
@@ -500,10 +503,7 @@ val trackDownloadPatch = bytecodePatch(
                 invoke-virtual {p0, p1, v0}, $VIEW_GROUP->addView($VIEW$VIEW_GROUP_LP)V
                 return-void
             """
-        } else {
-            toolbarLpClass.methods.singleOrNull {
-                it.name == "<init>" && it.parameterTypes.map(CharSequence::toString) == listOf("I", "I")
-            } ?: throw PatchException("Toolbar\$LayoutParams constructor not found")
+        } else if (toolbarLpInit2 != null) {
             val gravityField = classDefBy(ACTION_BAR_LP).fields.singleOrNull {
                 it.type == "I" && !AccessFlags.STATIC.isSet(it.accessFlags)
             } ?: throw PatchException("ActionBar\$LayoutParams gravity field not found")
@@ -516,6 +516,29 @@ val trackDownloadPatch = bytecodePatch(
                 iput v1, v0, $ACTION_BAR_LP->${gravityField.name}:I
                 invoke-virtual {v0, p3}, $VIEW_GROUP_MARGIN_LP->setMarginEnd(I)V
                 invoke-virtual {p0, p1, v0}, $VIEW_GROUP->addView($VIEW$VIEW_GROUP_LP)V
+                return-void
+            """
+        } else {
+            // R8 вырезал/изменил конструкторы Toolbar$LayoutParams (в 2026.12.x нет ни (III), ни (II)).
+            // Создаём фреймворковый MarginLayoutParams, Toolbar сам сконвертирует его
+            // в свой LayoutParams внутри addView (generateLayoutParams), а gravity и
+            // marginEnd выставляем уже на готовом объекте.
+            val gravityField = classDefBy(ACTION_BAR_LP).fields.singleOrNull {
+                it.type == "I" && !AccessFlags.STATIC.isSet(it.accessFlags)
+            } ?: throw PatchException("ActionBar\$LayoutParams gravity field not found")
+            """
+                check-cast p0, $VIEW_GROUP
+                check-cast p1, $VIEW
+                new-instance v0, $VIEW_GROUP_MARGIN_LP
+                invoke-direct {v0, p2, p2}, $VIEW_GROUP_MARGIN_LP-><init>(II)V
+                invoke-virtual {p0, p1, v0}, $VIEW_GROUP->addView($VIEW$VIEW_GROUP_LP)V
+                invoke-virtual {p1}, $VIEW->getLayoutParams()$VIEW_GROUP_LP
+                move-result-object v0
+                check-cast v0, $ACTION_BAR_LP
+                const v1, 0x800015
+                iput v1, v0, $ACTION_BAR_LP->${gravityField.name}:I
+                invoke-virtual {v0, p3}, $VIEW_GROUP_MARGIN_LP->setMarginEnd(I)V
+                invoke-virtual {p1, v0}, $VIEW->setLayoutParams($VIEW_GROUP_LP)V
                 return-void
             """
         }
