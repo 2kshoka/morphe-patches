@@ -313,7 +313,7 @@ private fun BytecodePatchContext.resolveMethod(
 
 @Suppress("unused")
 val trackDownloadPatch = bytecodePatch(
-    name = "Bulk track download buttons",
+    name = "Download tracks from anywhere",
     description = "Adds native offline download buttons to Artist Top Tracks, User Likes/Reposts, Artist All Tracks, and Artist Profile.",
     default = true,
 ) {
