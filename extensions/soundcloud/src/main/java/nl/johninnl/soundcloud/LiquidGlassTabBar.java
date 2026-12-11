@@ -66,7 +66,7 @@ public final class LiquidGlassTabBar {
 
     private static final String TAG = "LiquidGlass";
 
-    private static final float TRANSPARENCY_PCT = 75f;
+    private static final float TRANSPARENCY_PCT = 50f;
     private static final float CAPSULE_MARGIN_DP = 14f;
     // logcat showed the stock tab row flipping between 56dp and 66dp (an animated Material transition that
     // runs when a tab is selected); the 56dp state is the correct one, so the row is pinned to it
@@ -75,7 +75,7 @@ public final class LiquidGlassTabBar {
     private static final float LENS_OVERFLOW_DP = 24f;
     private static final float REFRACTION_DP = 30f;
     private static final float BLUR_DP = 4f;
-    private static final float DISPERSION = 1.0f;
+    private static final float DISPERSION = 1.2f;
 
     // Only marks views that already have a controller. The controller is kept alive by the listeners
     // it registers on the bar itself, so this map must not reference it.
