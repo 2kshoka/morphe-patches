@@ -34,6 +34,7 @@ names = sorted(p["name"] for p in patches)
 expected = sorted([
     "AMOLED dark theme",
     "Disable analytics",
+    "Download tracks from anywhere",
     "Disable consent popup",
     "Enable SoundCloud Go",
     "Hide Cast icon",
