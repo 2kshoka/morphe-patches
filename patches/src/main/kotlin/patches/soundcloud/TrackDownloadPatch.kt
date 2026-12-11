@@ -1,6 +1,5 @@
 package patches.soundcloud
 
-import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
@@ -29,7 +28,6 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 import com.android.tools.smali.dexlib2.immutable.ImmutableMethodImplementation
 import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
-import patches.shared.uniqueMatch
 
 private const val HELPER = "Lnl/johninnl/soundcloud/TrackDownloadHelper;"
 private const val BRIDGE = "Lnl/johninnl/soundcloud/TrackDownloadBridge;"
@@ -52,8 +50,10 @@ private const val TOOLBAR_LP = "Landroidx/appcompat/widget/Toolbar\$LayoutParams
 private const val ACTION_BAR_LP = "Landroidx/appcompat/app/ActionBar\$LayoutParams;"
 
 private const val OBSERVABLE = "Lio/reactivex/rxjava3/core/Observable;"
+private const val OBSERVABLE_SOURCE = "Lio/reactivex/rxjava3/core/ObservableSource;"
 private const val OBSERVER = "Lio/reactivex/rxjava3/core/Observer;"
 private const val COMPLETABLE = "Lio/reactivex/rxjava3/core/Completable;"
+private const val COMPLETABLE_SOURCE = "Lio/reactivex/rxjava3/core/CompletableSource;"
 private const val COMPLETABLE_OBSERVER = "Lio/reactivex/rxjava3/core/CompletableObserver;"
 private const val COMPLETABLE_SUB_ON = "Lio/reactivex/rxjava3/internal/operators/completable/CompletableSubscribeOn;"
 private const val DISPOSABLE = "Lio/reactivex/rxjava3/disposables/Disposable;"
@@ -331,8 +331,12 @@ val trackDownloadPatch = bytecodePatch(
         // ---------------------------------------------------------------------
         // 1. Динамический резолв RxJava3 / Kotlin / Compose / SoundCloud API
         // ---------------------------------------------------------------------
+        val obsSourceSubscribe = resolveMethod(OBSERVABLE_SOURCE, "ObservableSource.subscribe(Observer)") {
+            it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf(OBSERVER)
+        }
         val obsSubscribe = resolveMethod(OBSERVABLE, "Observable.subscribe(Observer)") {
-            AccessFlags.PUBLIC.isSet(it.accessFlags) &&
+            !AccessFlags.ABSTRACT.isSet(it.accessFlags) &&
+                it.name == obsSourceSubscribe.name &&
                 it.returnType == "V" &&
                 it.parameterTypes.map(CharSequence::toString) == listOf(OBSERVER)
         }
@@ -349,8 +353,12 @@ val trackDownloadPatch = bytecodePatch(
             it.returnType == "V" && it.parameterTypes.isEmpty()
         }
 
+        val compSourceSubscribe = resolveMethod(COMPLETABLE_SOURCE, "CompletableSource.subscribe(CompletableObserver)") {
+            it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf(COMPLETABLE_OBSERVER)
+        }
         val compSubscribe = resolveMethod(COMPLETABLE, "Completable.subscribe(CompletableObserver)") {
-            AccessFlags.PUBLIC.isSet(it.accessFlags) &&
+            !AccessFlags.ABSTRACT.isSet(it.accessFlags) &&
+                it.name == compSourceSubscribe.name &&
                 it.returnType == "V" &&
                 it.parameterTypes.map(CharSequence::toString) == listOf(COMPLETABLE_OBSERVER)
         }
@@ -559,7 +567,7 @@ val trackDownloadPatch = bytecodePatch(
             registerCount: Int,
             body: String,
         ) = setMethod(bridge.methods, bridge.type, name, params, returnType, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value, registerCount, body)
-        
+
         staticBridge("getOfflineContentOperations", listOf(OBJECT), OBJECT, 2, """
             check-cast p0, $DEFAULT_ENGAGEMENTS
             iget-object v0, p0, $DEFAULT_ENGAGEMENTS->${offlineOpsField.name}:$OFFLINE_OPS
@@ -783,12 +791,15 @@ val trackDownloadPatch = bytecodePatch(
         // 4. Экран 1: Топ-треки артиста (после "..." в StartActionsRowScope)
         // ---------------------------------------------------------------------
         run {
-            val barKtMethod = Fingerprint(
-                definingClass = USER_TOP_TRACKS_BAR_KT,
-                returnType = "V",
-            ).uniqueMatch().method
+            val barKtMethod = resolveMethod(USER_TOP_TRACKS_BAR_KT, "UserTopTracksSocialPlayableActionBarKt") {
+                AccessFlags.STATIC.isSet(it.accessFlags) &&
+                    it.returnType == "V" &&
+                    it.parameterTypes.any { p -> p.toString() == USER_HEADER_ITEM } &&
+                    it.parameterTypes.any { p -> p.toString() == COMPOSER }
+            }
 
-            val barInsns = barKtMethod.instructions.toList()
+            val barInsns = barKtMethod.implementation?.instructions?.toList()
+                ?: throw PatchException("UserTopTracksSocialPlayableActionBarKt missing implementation")
             val socialCallIdx = barInsns.indexOfFirst {
                 it.methodRef()?.definingClass == SOCIAL_BAR_KT
             }
