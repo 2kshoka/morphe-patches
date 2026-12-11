@@ -1,3 +1,9 @@
+## [1.7.0-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.3...v1.7.0-dev.4) (2026-12-11)
+
+### 🐛 Bug Fixes
+
+* liquid glass lens cutting ([2ed6124](https://github.com/2kshoka/morphe-patches/commit/2ed6124547cadf21adfd2c247636a4df76849ab5))
+
 ## [1.7.0-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.2...v1.7.0-dev.3) (2026-12-11)
 
 ### 🐛 Bug Fixes
