@@ -8,7 +8,6 @@ import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
-import app.morphe.patcher.util.proxy.mutableTypes.MutableClassDef
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.smali.ExternalLabel
 import com.android.tools.smali.dexlib2.AccessFlags
@@ -127,7 +126,9 @@ private fun Instruction.argumentRegister(argIndex: Int): Int = when (this) {
     else -> throw PatchException("Unsupported invoke instruction format: ${this.opcode}")
 }
 
-private fun MutableClassDef.setMethod(
+private fun setMethod(
+    methods: MutableCollection<MutableMethod>,
+    ownerType: String,
     name: String,
     params: List<String>,
     returnType: String,
@@ -139,7 +140,7 @@ private fun MutableClassDef.setMethod(
     methods.add(
         MutableMethod(
             ImmutableMethod(
-                type,
+                ownerType,
                 name,
                 params.map { ImmutableMethodParameter(it, emptySet(), null) },
                 returnType,
@@ -516,19 +517,19 @@ val trackDownloadPatch = bytecodePatch(
         // ---------------------------------------------------------------------
         mutableClassDefBy(RX_OBS_BRIDGE).apply {
             if (OBSERVER !in interfaces) interfaces.add(OBSERVER)
-            setMethod(obsOnSubscribe.name, listOf(DISPOSABLE), "V", AccessFlags.PUBLIC.value, 2, """
+            setMethod(methods, type, obsOnSubscribe.name, listOf(DISPOSABLE), "V", AccessFlags.PUBLIC.value, 2, """
                 invoke-virtual {p0, p1}, $RX_OBS_BRIDGE->handleSubscribe($OBJECT)V
                 return-void
             """)
-            setMethod(obsOnNext.name, listOf(OBJECT), "V", AccessFlags.PUBLIC.value, 2, """
+            setMethod(methods, type, obsOnNext.name, listOf(OBJECT), "V", AccessFlags.PUBLIC.value, 2, """
                 invoke-virtual {p0, p1}, $RX_OBS_BRIDGE->handleNext($OBJECT)V
                 return-void
             """)
-            setMethod(obsOnError.name, listOf(THROWABLE), "V", AccessFlags.PUBLIC.value, 2, """
+            setMethod(methods, type, obsOnError.name, listOf(THROWABLE), "V", AccessFlags.PUBLIC.value, 2, """
                 invoke-virtual {p0, p1}, $RX_OBS_BRIDGE->handleError($THROWABLE)V
                 return-void
             """)
-            setMethod(obsOnComplete.name, emptyList(), "V", AccessFlags.PUBLIC.value, 1, """
+            setMethod(methods, type, obsOnComplete.name, emptyList(), "V", AccessFlags.PUBLIC.value, 1, """
                 invoke-virtual {p0}, $RX_OBS_BRIDGE->handleComplete()V
                 return-void
             """)
@@ -536,15 +537,15 @@ val trackDownloadPatch = bytecodePatch(
 
         mutableClassDefBy(RX_COMP_BRIDGE).apply {
             if (COMPLETABLE_OBSERVER !in interfaces) interfaces.add(COMPLETABLE_OBSERVER)
-            setMethod(compOnSubscribe.name, listOf(DISPOSABLE), "V", AccessFlags.PUBLIC.value, 2, """
+            setMethod(methods, type, compOnSubscribe.name, listOf(DISPOSABLE), "V", AccessFlags.PUBLIC.value, 2, """
                 invoke-virtual {p0, p1}, $RX_COMP_BRIDGE->handleSubscribe($OBJECT)V
                 return-void
             """)
-            setMethod(compOnComplete.name, emptyList(), "V", AccessFlags.PUBLIC.value, 1, """
+            setMethod(methods, type, compOnComplete.name, emptyList(), "V", AccessFlags.PUBLIC.value, 1, """
                 invoke-virtual {p0}, $RX_COMP_BRIDGE->handleComplete()V
                 return-void
             """)
-            setMethod(compOnError.name, listOf(THROWABLE), "V", AccessFlags.PUBLIC.value, 2, """
+            setMethod(methods, type, compOnError.name, listOf(THROWABLE), "V", AccessFlags.PUBLIC.value, 2, """
                 invoke-virtual {p0, p1}, $RX_COMP_BRIDGE->handleError($THROWABLE)V
                 return-void
             """)
@@ -557,8 +558,8 @@ val trackDownloadPatch = bytecodePatch(
             returnType: String,
             registerCount: Int,
             body: String,
-        ) = bridge.setMethod(name, params, returnType, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value, registerCount, body)
-
+        ) = setMethod(bridge.methods, bridge.type, name, params, returnType, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value, registerCount, body)
+        
         staticBridge("getOfflineContentOperations", listOf(OBJECT), OBJECT, 2, """
             check-cast p0, $DEFAULT_ENGAGEMENTS
             iget-object v0, p0, $DEFAULT_ENGAGEMENTS->${offlineOpsField.name}:$OFFLINE_OPS
