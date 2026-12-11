@@ -45,7 +45,12 @@ private const val CONTEXT = "Landroid/content/Context;"
 private const val BUNDLE = "Landroid/os/Bundle;"
 private const val VIEW = "Landroid/view/View;"
 private const val VIEW_GROUP = "Landroid/view/ViewGroup;"
+private const val VIEW_GROUP_LP = "Landroid/view/ViewGroup\$LayoutParams;"
+private const val VIEW_GROUP_MARGIN_LP = "Landroid/view/ViewGroup\$MarginLayoutParams;"
 private const val FRAGMENT = "Landroidx/fragment/app/Fragment;"
+private const val TOOLBAR = "Landroidx/appcompat/widget/Toolbar;"
+private const val TOOLBAR_LP = "Landroidx/appcompat/widget/Toolbar\$LayoutParams;"
+private const val ACTION_BAR_LP = "Landroidx/appcompat/app/ActionBar\$LayoutParams;"
 
 private const val OBSERVABLE = "Lio/reactivex/rxjava3/core/Observable;"
 private const val OBSERVER = "Lio/reactivex/rxjava3/core/Observer;"
@@ -471,6 +476,41 @@ val trackDownloadPatch = bytecodePatch(
                 }
             } ?: throw PatchException("UniflowBaseFragment view hook method not found")
 
+        val toolbarLpClass = classDefBy(TOOLBAR_LP)
+        val toolbarLpInit3 = toolbarLpClass.methods.singleOrNull {
+            it.name == "<init>" && it.parameterTypes.map(CharSequence::toString) == listOf("I", "I", "I")
+        }
+        val toolbarLpBody = if (toolbarLpInit3 != null) {
+            """
+                check-cast p0, $VIEW_GROUP
+                check-cast p1, $VIEW
+                new-instance v0, $TOOLBAR_LP
+                const v1, 0x800015
+                invoke-direct {v0, p2, p2, v1}, $TOOLBAR_LP-><init>(III)V
+                invoke-virtual {v0, p3}, $VIEW_GROUP_MARGIN_LP->setMarginEnd(I)V
+                invoke-virtual {p0, p1, v0}, $VIEW_GROUP->addView($VIEW$VIEW_GROUP_LP)V
+                return-void
+            """
+        } else {
+            toolbarLpClass.methods.singleOrNull {
+                it.name == "<init>" && it.parameterTypes.map(CharSequence::toString) == listOf("I", "I")
+            } ?: throw PatchException("Toolbar\$LayoutParams constructor not found")
+            val gravityField = classDefBy(ACTION_BAR_LP).fields.singleOrNull {
+                it.type == "I" && !AccessFlags.STATIC.isSet(it.accessFlags)
+            } ?: throw PatchException("ActionBar\$LayoutParams gravity field not found")
+            """
+                check-cast p0, $VIEW_GROUP
+                check-cast p1, $VIEW
+                new-instance v0, $TOOLBAR_LP
+                invoke-direct {v0, p2, p2}, $TOOLBAR_LP-><init>(II)V
+                const v1, 0x800015
+                iput v1, v0, $ACTION_BAR_LP->${gravityField.name}:I
+                invoke-virtual {v0, p3}, $VIEW_GROUP_MARGIN_LP->setMarginEnd(I)V
+                invoke-virtual {p0, p1, v0}, $VIEW_GROUP->addView($VIEW$VIEW_GROUP_LP)V
+                return-void
+            """
+        }
+
         // ---------------------------------------------------------------------
         // 2. Внедряем Rx-интерфейсы и smali-мосты в extension
         // ---------------------------------------------------------------------
@@ -643,6 +683,11 @@ val trackDownloadPatch = bytecodePatch(
             sget v0, ${toolbarIdField.definingClass}->${toolbarIdField.name}:I
             return v0
         """)
+        staticBridge("isToolbar", listOf(OBJECT), "Z", 2, """
+            instance-of v0, p0, $TOOLBAR
+            return v0
+        """)
+        staticBridge("addToolbarEndButton", listOf(VIEW_GROUP, VIEW, "I", "I"), "V", 6, toolbarLpBody)
         staticBridge("downloadStateEnum", listOf(STRING), OBJECT, 2, """
             invoke-static {p0}, $DOWNLOAD_STATE->valueOf($STRING)$DOWNLOAD_STATE
             move-result-object v0
@@ -695,7 +740,7 @@ val trackDownloadPatch = bytecodePatch(
                 check-cast p2, $COMPOSER
                 move-object v0, p0
                 move-object v1, p1
-                sget-object v2, $MODIFIER_COMPANION->INSTANCE:$MODIFIER_COMPANION
+                sget-object v2, $MODIFIER->Companion:$MODIFIER_COMPANION
                 move-object v3, p2
                 const/4 v4, 0x0
                 invoke-static/range {v0 .. v4}, $DOWNLOAD_BUTTON_KT->${downloadButtonMethod.name}($renderSignature)V
@@ -708,7 +753,7 @@ val trackDownloadPatch = bytecodePatch(
                 check-cast p2, $COMPOSER
                 move-object v0, p0
                 move-object v1, p1
-                sget-object v2, $MODIFIER_COMPANION->INSTANCE:$MODIFIER_COMPANION
+                sget-object v2, $MODIFIER->Companion:$MODIFIER_COMPANION
                 move-object v3, p2
                 const/4 v4, 0x0
                 const/4 v5, 0x4
@@ -839,7 +884,6 @@ val trackDownloadPatch = bytecodePatch(
                 excluded = setOf(userHeaderReg, composerEmptyReg, s0),
             ) ?: throw PatchException("No scratch register s1 found in $startActionsLambdaType")
 
-            // Вставляем сначала в более позднюю точку (emptyGotoIdx), чтобы overflowGotoIdx не сдвинулся.
             targetMethod.addInstructions(
                 emptyGotoIdx,
                 """
@@ -848,7 +892,6 @@ val trackDownloadPatch = bytecodePatch(
                     invoke-static {v$s0, v$s1}, $HELPER->renderTopTracksDownloadButton($OBJECT$OBJECT)V
                 """,
             )
-            // Инструкция invoke-static находится по индексу emptyGotoIdx + 2.
             targetMethod.addInstructionsWithLabels(
                 overflowGotoIdx,
                 """
@@ -977,7 +1020,6 @@ val trackDownloadPatch = bytecodePatch(
 
             val castCallRef = amInsns[castCallIdx].methodRef()!!
             val composerParamPos = castCallRef.parameterTypes.indexOfFirst { it.toString() == COMPOSER }
-            // instance method -> +1 for `this`
             val composerReg = amInsns[castCallIdx].argumentRegister(1 + composerParamPos)
 
             actionsMethod.addInstructions(
