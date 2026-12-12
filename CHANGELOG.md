@@ -1,3 +1,9 @@
+## [1.7.0-dev.15](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.14...v1.7.0-dev.15) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* category test ([0af4825](https://github.com/2kshoka/morphe-patches/commit/0af4825b3a031c8fa05d7951878ad952c0b93a5a))
+
 ## [1.7.0-dev.14](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.13...v1.7.0-dev.14) (2026-12-12)
 
 ### ✨ New Features

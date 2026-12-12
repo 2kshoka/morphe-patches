@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.7.0-dev.14",
+  "version": "1.7.0-dev.15",
   "patches": [
     {
       "name": "AMOLED dark theme",
@@ -142,7 +142,7 @@
       "name": "Enable SoundCloud Go",
       "description": "Enables client-side Go+ UI flags and standard-quality (SQ) offline track/playlist caching. High-quality audio streaming (HQ / 256kbps AAC) and high-quality downloads do NOT work because stream quality entitlements are enforced server-side.",
       "default": true,
-      "category": null,
+      "category": "Ads & Privacy",
       "compatiblePackages": [
         {
           "packageName": "com.soundcloud.android",
@@ -176,7 +176,7 @@
       "name": "Glass player widget",
       "description": "Redesigns SoundCloud's home screen player widget with dark glassmorphism, rounded artwork, minimalist controls, and adaptive colors extracted from the current track cover.",
       "default": true,
-      "category": null,
+      "category": "Interface",
       "compatiblePackages": [
         {
           "packageName": "com.soundcloud.android",
@@ -278,7 +278,7 @@
       "name": "Home in Android Auto",
       "description": "Fills the car Home tab with regular cover tiles from the phone's Home, using the app's existing account. Tracks, mixes and artists play; playlists and albums open. Publishes the real playback queue for Up next, with queue item selection. Falls back to SoundCloud's original car Home if the phone Home cannot load.",
       "default": true,
-      "category": null,
+      "category": "Playback & Features",
       "compatiblePackages": [
         {
           "packageName": "com.soundcloud.android",
