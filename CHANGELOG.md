@@ -1,3 +1,9 @@
+## [1.7.0-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.6...v1.7.0-dev.7) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* DTFA crush ([6b43308](https://github.com/2kshoka/morphe-patches/commit/6b433087fe5a6b68a367b76070ed85f55cfdef61))
+
 ## [1.7.0-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.5...v1.7.0-dev.6) (2026-12-12)
 
 ### 🐛 Bug Fixes

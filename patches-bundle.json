@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-12T09:20:47",
-  "description": "## [1.7.0-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.5...v1.7.0-dev.6) (2026-12-12)\n\n### 🐛 Bug Fixes\n\n* downloading from likes, reposts and all track ([7a21fd0](https://github.com/2kshoka/morphe-patches/commit/7a21fd04b853d862948d5de891d1312cb68b5d44))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.7.0-dev.6/patches-1.7.0-dev.6.mpp",
+  "created_at": "2026-12-12T09:30:39",
+  "description": "## [1.7.0-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.6...v1.7.0-dev.7) (2026-12-12)\n\n### 🐛 Bug Fixes\n\n* DTFA crush ([6b43308](https://github.com/2kshoka/morphe-patches/commit/6b433087fe5a6b68a367b76070ed85f55cfdef61))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.7.0-dev.7/patches-1.7.0-dev.7.mpp",
   "signature_download_url": "",
-  "version": "1.7.0-dev.6"
+  "version": "1.7.0-dev.7"
 }
