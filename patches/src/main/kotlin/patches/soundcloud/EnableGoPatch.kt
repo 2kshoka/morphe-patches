@@ -14,7 +14,7 @@ val enableSoundCloudGoPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(soundcloud)
-    category(CAT_PRIVACY)
+    category(PRIVACY)
     dependsOn(originalInput, removeAdsPatch)
     extendWith("extensions/soundcloud.mpe")
     execute {
