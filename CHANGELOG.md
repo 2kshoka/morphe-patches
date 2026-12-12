@@ -1,3 +1,9 @@
+## [1.7.0-dev.14](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.13...v1.7.0-dev.14) (2026-12-12)
+
+### ✨ New Features
+
+* Map patch names to categories for SoundCloud patches ([8cdb7fb](https://github.com/2kshoka/morphe-patches/commit/8cdb7fbd7fca4503624193131c7ed1779d3b3e3f))
+
 ## [1.7.0-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.12...v1.7.0-dev.13) (2026-12-12)
 
 ### 🐛 Bug Fixes

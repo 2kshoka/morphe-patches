@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-12T15:48:47",
-  "description": "## [1.7.0-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.12...v1.7.0-dev.13) (2026-12-12)\n\n### 🐛 Bug Fixes\n\n* pallet [#3](https://github.com/2kshoka/morphe-patches/issues/3) ([79add9a](https://github.com/2kshoka/morphe-patches/commit/79add9a3443a3f50cecaa7d048832860b203869d))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.7.0-dev.13/patches-1.7.0-dev.13.mpp",
+  "created_at": "2026-12-12T16:07:01",
+  "description": "## [1.7.0-dev.14](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.13...v1.7.0-dev.14) (2026-12-12)\n\n### ✨ New Features\n\n* Map patch names to categories for SoundCloud patches ([8cdb7fb](https://github.com/2kshoka/morphe-patches/commit/8cdb7fbd7fca4503624193131c7ed1779d3b3e3f))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.7.0-dev.14/patches-1.7.0-dev.14.mpp",
   "signature_download_url": "",
-  "version": "1.7.0-dev.13"
+  "version": "1.7.0-dev.14"
 }
