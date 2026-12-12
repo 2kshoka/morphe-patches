@@ -1,3 +1,9 @@
+## [1.7.0-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.5...v1.7.0-dev.6) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* downloading from likes, reposts and all track ([7a21fd0](https://github.com/2kshoka/morphe-patches/commit/7a21fd04b853d862948d5de891d1312cb68b5d44))
+
 ## [1.7.0-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.4...v1.7.0-dev.5) (2026-12-12)
 
 ### 🐛 Bug Fixes
