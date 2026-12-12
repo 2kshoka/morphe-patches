@@ -1,6 +1,7 @@
 package nl.johninnl.soundcloud;
 
 import android.app.Notification;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
@@ -9,6 +10,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.graphics.drawable.VectorDrawable;
@@ -33,11 +35,6 @@ import java.util.concurrent.Executors;
 
 /**
  * Extracts and smoothly interpolates cover art colors using WidgetPaletteExtractor.
- * Sources (in priority / arrival order):
- * 1. Framework MediaSession.setMetadata(MediaMetadata)
- * 2. Framework Notification.Builder.setLargeIcon(Bitmap)
- * 3. MediaMetadataCompat fields (Bundle / MediaMetadata)
- * 4. Mini-player capsule ImageView scan (evaluates all ImageViews, supports wrapped Drawables)
  */
 @SuppressWarnings("unused")
 public final class CoverPaletteTracker {
@@ -58,6 +55,7 @@ public final class CoverPaletteTracker {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final LruCache<Integer, WidgetPaletteExtractor.PaletteColors> CACHE = new LruCache<>(16);
 
+    private static volatile Context appContext;
     private static volatile Class<?> metaClass;
     private static volatile Field metaBundleField;
     private static volatile Field metaFwkField;
@@ -65,6 +63,7 @@ public final class CoverPaletteTracker {
     private static volatile String currentMediaId = "";
     private static volatile int pendingSourceId;
     private static volatile int currentSourceId;
+    private static volatile int lastLoggedPageId;
 
     private static WidgetPaletteExtractor.PaletteColors fromPalette = WidgetPaletteExtractor.defaultPalette();
     private static WidgetPaletteExtractor.PaletteColors targetPalette = WidgetPaletteExtractor.defaultPalette();
@@ -87,18 +86,40 @@ public final class CoverPaletteTracker {
 
     /** Hooked on android.app.Notification.Builder.setLargeIcon(Bitmap). */
     public static Notification.Builder onSetLargeIcon(Notification.Builder builder, Bitmap icon) {
-        if (icon != null && !icon.isRecycled() && icon.getWidth() >= 48 && icon.getHeight() >= 48) {
-            int w = icon.getWidth();
-            int h = icon.getHeight();
-            if (Math.max(w, h) <= Math.min(w, h) * 2) {
-                final int id = System.identityHashCode(icon);
-                MAIN.post(() -> submitBitmap(icon, id, "notif"));
+        acceptNotificationBitmap(icon, "notifBmp");
+        return builder.setLargeIcon(icon);
+    }
+
+    /** Hooked on android.app.Notification.Builder.setLargeIcon(Icon). */
+    public static Notification.Builder onSetLargeIconIcon(Notification.Builder builder, Icon icon) {
+        if (icon != null) {
+            try {
+                int t = icon.getType();
+                if (t == Icon.TYPE_BITMAP || t == Icon.TYPE_ADAPTIVE_BITMAP) {
+                    Context ctx = appContext;
+                    if (ctx != null) {
+                        Drawable d = icon.loadDrawable(ctx);
+                        Bitmap bmp = extractBitmapFromDrawable(d);
+                        acceptNotificationBitmap(bmp, "notifIcon");
+                    }
+                }
+            } catch (Throwable ignored) {
             }
         }
         return builder.setLargeIcon(icon);
     }
 
-    /** Hooked on MediaMetadataCompat setters/handlers. */
+    private static void acceptNotificationBitmap(Bitmap icon, String tag) {
+        if (icon == null || icon.isRecycled() || icon.getWidth() < 48 || icon.getHeight() < 48) return;
+        int w = icon.getWidth();
+        int h = icon.getHeight();
+        if (Math.max(w, h) <= Math.min(w, h) * 2) {
+            final int id = System.identityHashCode(icon);
+            MAIN.post(() -> submitBitmap(icon, id, tag));
+        }
+    }
+
+    /** Hooked on MediaMetadataCompat handlers. */
     public static void onMediaMetadata(Object metadataObj) {
         if (metadataObj == null) return;
         if (metadataObj instanceof MediaMetadata) {
@@ -221,10 +242,19 @@ public final class CoverPaletteTracker {
     }
 
     public static WidgetPaletteExtractor.PaletteColors resolveForPage(View page) {
+        if (page != null && appContext == null) {
+            Context ctx = page.getContext();
+            if (ctx != null) appContext = ctx.getApplicationContext();
+        }
         long now = SystemClock.uptimeMillis();
         if (page != null && now - lastViewScanMs >= 250L) {
             lastViewScanMs = now;
-            scanCoverInTree(page, 8);
+            boolean found = scanCoverInTree(page, 8);
+            int pageId = System.identityHashCode(page);
+            if (!found && lastLoggedPageId != pageId) {
+                lastLoggedPageId = pageId;
+                logTreeOnce(page);
+            }
         }
 
         long elapsed = now - changedAtMs;
@@ -361,7 +391,13 @@ public final class CoverPaletteTracker {
         if (id != View.NO_ID && id != 0) {
             try {
                 String name = v.getResources().getResourceEntryName(id).toLowerCase(Locale.ROOT);
-                if (name.contains("play") || name.contains("pause")
+                // Never exclude views explicitly named as artwork / cover / thumbnail
+                if (name.contains("art") || name.contains("cover") || name.contains("thumb") || name.contains("album")) {
+                    return false;
+                }
+                if (name.contains("play_pause") || name.contains("playpause")
+                        || name.contains("btn_play") || name.contains("button_play")
+                        || name.contains("toggle_play") || name.contains("pause")
                         || name.contains("prev") || name.contains("next")
                         || name.contains("like") || name.contains("follow")
                         || name.contains("close") || name.contains("cast")) {
@@ -402,7 +438,6 @@ public final class CoverPaletteTracker {
                 || d instanceof GradientDrawable || d instanceof StateListDrawable) {
             return false;
         }
-        // Some custom/wrapped drawables return -1 for intrinsic size while drawing to bounds
         int iw = d.getIntrinsicWidth();
         int ih = d.getIntrinsicHeight();
         return (iw == -1 && ih == -1) || (iw >= 32 && ih >= 32);
@@ -420,6 +455,36 @@ public final class CoverPaletteTracker {
             return null;
         } finally {
             d.setBounds(oldBounds);
+        }
+    }
+
+    private static void logTreeOnce(View root) {
+        StringBuilder sb = new StringBuilder("miniPage tree: ");
+        dumpView(root, 0, sb);
+        Log.i(TAG, sb.toString());
+    }
+
+    private static void dumpView(View v, int depth, StringBuilder sb) {
+        if (v == null || depth > 5) return;
+        sb.append('\n');
+        for (int i = 0; i < depth; i++) sb.append("  ");
+        sb.append(v.getClass().getSimpleName())
+                .append('[').append(v.getWidth()).append('x').append(v.getHeight()).append(']');
+        if (v.getId() != View.NO_ID && v.getId() != 0) {
+            try {
+                sb.append('#').append(v.getResources().getResourceEntryName(v.getId()));
+            } catch (Throwable ignored) {
+            }
+        }
+        if (v instanceof ImageView) {
+            Drawable d = ((ImageView) v).getDrawable();
+            sb.append(" drawable=").append(d != null ? d.getClass().getSimpleName() : "null");
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                dumpView(vg.getChildAt(i), depth + 1, sb);
+            }
         }
     }
 }
