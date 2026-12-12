@@ -45,7 +45,7 @@ Official SoundCloud APKM builds with the same version and build number, signed w
 12 patches in total: 10 are on by default and 2 (Hide Cast icon, Hide Message icon) are opt-in.
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.7.0-dev.15](https://github.com/2kshoka/morphe-patches/releases/tag/v1.7.0-dev.15)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;14 patches total
+> **[v1.8.0](https://github.com/2kshoka/morphe-patches/releases/tag/v1.8.0)**&nbsp;&nbsp;•&nbsp;&nbsp;`main`&nbsp;&nbsp;•&nbsp;&nbsp;14 patches total
 <details open>
 <summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;14 patches</summary>
 <br>
@@ -69,7 +69,7 @@ Official SoundCloud APKM builds with the same version and build number, signed w
 | [Liquid glass tab bar](#liquid-glass-tab-bar) | Replaces SoundCloud's bottom navigation bar and mini-player with a full-width Liquid Glass bar featuring real-time backdrop blur, refraction and RGB dispersion. | ON |  |
 | [Realtime miniplayer audio visualizer](#realtime-miniplayer-audio-visualizer) | Real-time audio visualizer using Fast Fourier Transform frequency analysis to react to music, bass, and rhythm. | OFF |  |
 | [Remove ads and upsells](#remove-ads-and-upsells) | Stops SoundCloud from requesting audio/display ads and hides Go upsell prompts. Does not change the account's plan, features or entitlements. | ON |  |
-| [Russian language](#russian-language) | Adds Russian UI resources and known server-provided interface labels, preserves content titles, and enables russian in app locale selection. | ON |  |
+| [Russian language](#russian-language) | Adds support for Russian UI resources and known server-provided interface labels, preserves content titles, and enables russian in app locale selection. | ON |  |
 | [Sleep timer in track menu](#sleep-timer-in-track-menu) | Adds a customizable sleep timer to SoundCloud with a circular time selector, saved presets, and one-tap controls to start, stop, or extend playback time. | ON |  |
 
 </details>
