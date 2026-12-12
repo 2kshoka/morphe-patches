@@ -68,6 +68,7 @@ final class MiniPlayerVisualizer {
      * Returns true if another animation frame is required.
      */
     boolean draw(Canvas canvas, View page, RectF rect, float radius, float density) {
+        if (!RealtimeAudioAnalyzer.isEnabled()) return false;
         if (rect.width() <= 0f || rect.height() <= 0f) return false;
 
         long nowNanos = System.nanoTime();
