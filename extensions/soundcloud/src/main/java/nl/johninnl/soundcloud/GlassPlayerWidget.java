@@ -189,14 +189,15 @@ public final class GlassPlayerWidget {
 
             ArtCacheEntry entry = getOrBuildArtEntry(trackKey, rawArt, artPx, lastPalette);
             WidgetPaletteExtractor.PaletteColors palette = entry.palette;
+            String coverKey = Integer.toHexString(palette.cacheHash());
 
             // Slide the cover only when a genuinely new cover arrives on an already visible widget.
             boolean animateCover = !fresh && rawArt != null && lastRoundedArt != null
                     && entry.sourceId != lastArtSourceId;
 
-            boolean slideToNext = animateCover ? decideSlideDirection(trackKey) : true;
+            boolean slideToNext = animateCover ? decideSlideDirection(coverKey) : true;
             if (fresh) {
-                rememberFirstCover(trackKey);
+                rememberFirstCover(coverKey);
             }
 
             applyPlayerStyle(rv, sizeDp[0], sizeDp[1], density, palette, entry.roundedArt,
@@ -289,9 +290,8 @@ public final class GlassPlayerWidget {
     private static boolean decideSlideDirection(String key) {
         boolean pressRecent = pressTime != 0L
                 && SystemClock.elapsedRealtime() - pressTime < PRESS_WINDOW_MS;
-        pressTime = 0L;
         if (key == null || key.isEmpty()) {
-            return pressRecent ? pressWasNext : true;
+    return true;
         }
         if (key.equals(lastCoverKey)) {
             // Second cover for the same track (placeholder, then the real art): same direction.
@@ -299,7 +299,7 @@ public final class GlassPlayerWidget {
         }
         int size = COVER_KEYS.size();
         boolean backByHistory = size >= 2 && key.equals(COVER_KEYS.get(size - 2));
-        boolean next = pressRecent ? pressWasNext : !backByHistory;
+        boolean next = !backByHistory;
         if (backByHistory) {
             COVER_KEYS.remove(size - 1);
         } else {
