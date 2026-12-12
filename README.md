@@ -88,7 +88,7 @@ Official SoundCloud APKM builds with the same version and build number, signed w
 
 - Fills the Android Auto **Home** tab with regular cover tiles from the phone's Home feed, using your logged-in account. Tracks, mixes and artists play; playlists and albums open.
 - Exports the active playback queue (Up next) to MediaSession with queue item selection.
-- Falls back to the original car Home if the feed cannot load.
+- Falls back to the original car Home if the feed cannot load. 
 
 ### Liquid glass tab bar
 
