@@ -18,8 +18,8 @@ private const val PALETTE_TRACKER = "Lnl/johninnl/soundcloud/CoverPaletteTracker
 
 @Suppress("unused")
 val miniPlayerVisualizerPatch = bytecodePatch(
-    name = "Mini-player real-time audio visualizer",
-    description = "Captures live Media3 PCM audio and playback timing to drive a real-time filled-wave visualizer inside the Liquid Glass mini-player.",
+    name = "Realtime miniplayer audio visualizer",
+    description = "Real-time audio visualizer using Fast Fourier Transform frequency analysis to react to music, bass, and rhythm.",
     default = true,
 ) {
     compatibleWith(soundcloud)
