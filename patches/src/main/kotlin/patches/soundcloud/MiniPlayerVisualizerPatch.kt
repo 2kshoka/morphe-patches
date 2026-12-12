@@ -30,6 +30,7 @@ val miniPlayerVisualizerPatch = bytecodePatch(
     default = false,
 ) {
     compatibleWith(soundcloud)
+    category(INTERFACE)
     dependsOn(originalInput, liquidGlassTabBarPatch)
     extendWith("extensions/soundcloud.mpe")
 
