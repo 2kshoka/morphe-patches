@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-12T15:14:22",
-  "description": "## [1.7.0-dev.10](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.9...v1.7.0-dev.10) (2026-12-12)\n\n### 🐛 Bug Fixes\n\n* color picker fix ([f6dd5b3](https://github.com/2kshoka/morphe-patches/commit/f6dd5b3fcbe992dab8ab846cda7c5dcab93bf441))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.7.0-dev.10/patches-1.7.0-dev.10.mpp",
+  "created_at": "2026-12-12T15:24:56",
+  "description": "## [1.7.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.10...v1.7.0-dev.11) (2026-12-12)\n\n### 🐛 Bug Fixes\n\n* pallet extractor ([264de1a](https://github.com/2kshoka/morphe-patches/commit/264de1acb640e517688c330a81ec5b3995168528))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.7.0-dev.11/patches-1.7.0-dev.11.mpp",
   "signature_download_url": "",
-  "version": "1.7.0-dev.10"
+  "version": "1.7.0-dev.11"
 }

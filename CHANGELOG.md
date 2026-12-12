@@ -1,3 +1,9 @@
+## [1.7.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.10...v1.7.0-dev.11) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* pallet extractor ([264de1a](https://github.com/2kshoka/morphe-patches/commit/264de1acb640e517688c330a81ec5b3995168528))
+
 ## [1.7.0-dev.10](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.9...v1.7.0-dev.10) (2026-12-12)
 
 ### 🐛 Bug Fixes
