@@ -26,8 +26,8 @@ private const val METADATA_COMPAT = "Landroid/support/v4/media/MediaMetadataComp
 @Suppress("unused")
 val miniPlayerVisualizerPatch = bytecodePatch(
     name = "Realtime miniplayer audio visualizer",
-    description = "Captures live AudioTrack PCM output to drive a real-time filled-wave visualizer inside the Liquid Glass mini-player.",
-    default = true,
+    description = "Real-time audio visualizer using Fast Fourier Transform frequency analysis to react to music, bass, and rhythm.",
+    default = false,
 ) {
     compatibleWith(soundcloud)
     dependsOn(originalInput, liquidGlassTabBarPatch)
