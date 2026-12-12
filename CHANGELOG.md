@@ -1,3 +1,9 @@
+## [1.7.0-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.4...v1.7.0-dev.5) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* widget cover animation directions ([10dc900](https://github.com/2kshoka/morphe-patches/commit/10dc900c37f7d02d8962b73fe13455455b3a811e))
+
 ## [1.7.0-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.3...v1.7.0-dev.4) (2026-12-11)
 
 ### 🐛 Bug Fixes
