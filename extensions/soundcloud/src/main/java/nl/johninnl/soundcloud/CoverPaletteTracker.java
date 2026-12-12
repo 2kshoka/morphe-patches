@@ -1,5 +1,6 @@
 package nl.johninnl.soundcloud;
 
+import android.app.Notification;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
@@ -12,6 +13,7 @@ import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.graphics.drawable.VectorDrawable;
 import android.media.MediaMetadata;
+import android.media.session.MediaSession;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,8 +33,11 @@ import java.util.concurrent.Executors;
 
 /**
  * Extracts and smoothly interpolates cover art colors using WidgetPaletteExtractor.
- * Survives R8 obfuscation on MediaMetadataCompat by inspecting its Bundle / framework MediaMetadata
- * fields, and falls back to the mini-player capsule's cover ImageView (supporting wrapped/custom Drawables).
+ * Sources (in priority / arrival order):
+ * 1. Framework MediaSession.setMetadata(MediaMetadata)
+ * 2. Framework Notification.Builder.setLargeIcon(Bitmap)
+ * 3. MediaMetadataCompat fields (Bundle / MediaMetadata)
+ * 4. Mini-player capsule ImageView scan (evaluates all ImageViews, supports wrapped Drawables)
  */
 @SuppressWarnings("unused")
 public final class CoverPaletteTracker {
@@ -51,7 +56,7 @@ public final class CoverPaletteTracker {
         return t;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final LruCache<Integer, WidgetPaletteExtractor.PaletteColors> CACHE = new LruCache<>(12);
+    private static final LruCache<Integer, WidgetPaletteExtractor.PaletteColors> CACHE = new LruCache<>(16);
 
     private static volatile Class<?> metaClass;
     private static volatile Field metaBundleField;
@@ -70,9 +75,36 @@ public final class CoverPaletteTracker {
     private CoverPaletteTracker() {
     }
 
-    /** Hooked from MediaService (any method taking MediaMetadataCompat). */
+    /** Hooked on android.media.session.MediaSession.setMetadata(MediaMetadata). */
+    public static void onSetMediaMetadata(MediaSession session, MediaMetadata metadata) {
+        if (session != null) {
+            session.setMetadata(metadata);
+        }
+        if (metadata != null) {
+            handleFrameworkMetadata(metadata);
+        }
+    }
+
+    /** Hooked on android.app.Notification.Builder.setLargeIcon(Bitmap). */
+    public static Notification.Builder onSetLargeIcon(Notification.Builder builder, Bitmap icon) {
+        if (icon != null && !icon.isRecycled() && icon.getWidth() >= 48 && icon.getHeight() >= 48) {
+            int w = icon.getWidth();
+            int h = icon.getHeight();
+            if (Math.max(w, h) <= Math.min(w, h) * 2) {
+                final int id = System.identityHashCode(icon);
+                MAIN.post(() -> submitBitmap(icon, id, "notif"));
+            }
+        }
+        return builder.setLargeIcon(icon);
+    }
+
+    /** Hooked on MediaMetadataCompat setters/handlers. */
     public static void onMediaMetadata(Object metadataObj) {
         if (metadataObj == null) return;
+        if (metadataObj instanceof MediaMetadata) {
+            handleFrameworkMetadata((MediaMetadata) metadataObj);
+            return;
+        }
         try {
             ensureMetadataFields(metadataObj.getClass());
 
@@ -85,9 +117,7 @@ public final class CoverPaletteTracker {
                     MediaMetadata mm = (MediaMetadata) fwk;
                     id = mm.getString(KEY_MEDIA_ID);
                     if (id == null) id = mm.getString(KEY_TITLE);
-                    art = mm.getBitmap(KEY_ALBUM_ART);
-                    if (art == null) art = mm.getBitmap(KEY_ART);
-                    if (art == null) art = mm.getBitmap(KEY_DISPLAY_ICON);
+                    art = readBitmapFromFramework(mm);
                 }
             }
 
@@ -114,12 +144,39 @@ public final class CoverPaletteTracker {
                     pendingSourceId = 0;
                 }
                 if (finalArt != null) {
-                    submitBitmap(finalArt, System.identityHashCode(finalArt));
+                    submitBitmap(finalArt, System.identityHashCode(finalArt), "compat");
                 }
             });
         } catch (Throwable t) {
             Log.w(TAG, "onMediaMetadata failed", t);
         }
+    }
+
+    private static void handleFrameworkMetadata(MediaMetadata mm) {
+        try {
+            String id = mm.getString(KEY_MEDIA_ID);
+            if (id == null) id = mm.getString(KEY_TITLE);
+            final String trackId = id != null ? id : "";
+            final Bitmap art = readBitmapFromFramework(mm);
+            MAIN.post(() -> {
+                if (!trackId.isEmpty() && !trackId.equals(currentMediaId)) {
+                    currentMediaId = trackId;
+                    currentSourceId = 0;
+                    pendingSourceId = 0;
+                }
+                if (art != null) {
+                    submitBitmap(art, System.identityHashCode(art), "session");
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Bitmap readBitmapFromFramework(MediaMetadata mm) {
+        Bitmap art = mm.getBitmap(KEY_ALBUM_ART);
+        if (art == null) art = mm.getBitmap(KEY_ART);
+        if (art == null) art = mm.getBitmap(KEY_DISPLAY_ICON);
+        return art;
     }
 
     private static void ensureMetadataFields(Class<?> cls) {
@@ -132,7 +189,7 @@ public final class CoverPaletteTracker {
                 if (bundleF == null && ft == Bundle.class) {
                     f.setAccessible(true);
                     bundleF = f;
-                } else if (fwkF == null && ft == MediaMetadata.class) {
+                } else if (fwkF == null && (ft == MediaMetadata.class || ft == Object.class)) {
                     f.setAccessible(true);
                     fwkF = f;
                 }
@@ -167,7 +224,7 @@ public final class CoverPaletteTracker {
         long now = SystemClock.uptimeMillis();
         if (page != null && now - lastViewScanMs >= 250L) {
             lastViewScanMs = now;
-            scanCoverFromPage(page);
+            scanCoverInTree(page, 8);
         }
 
         long elapsed = now - changedAtMs;
@@ -184,36 +241,58 @@ public final class CoverPaletteTracker {
         return changedAtMs > 0L && (SystemClock.uptimeMillis() - changedAtMs) < FADE_MS;
     }
 
-    private static void scanCoverFromPage(View page) {
-        ImageView coverView = findCoverImageView(page, 8);
-        if (coverView == null) return;
-        Drawable d = coverView.getDrawable();
-        if (d == null) return;
+    private static boolean scanCoverInTree(View v, int depth) {
+        if (v == null || v.getVisibility() != View.VISIBLE || depth < 0) return false;
+        if (v instanceof ImageView && !(v instanceof ImageButton)) {
+            ImageView iv = (ImageView) v;
+            if (!isControlView(iv) && iv.getWidth() >= 32 && iv.getHeight() >= 32) {
+                int w = iv.getWidth();
+                int h = iv.getHeight();
+                if (Math.max(w, h) <= Math.min(w, h) * 2 && tryExtractFromImageView(iv)) {
+                    return true;
+                }
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                if (scanCoverInTree(vg.getChildAt(i), depth - 1)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean tryExtractFromImageView(ImageView iv) {
+        Drawable d = iv.getDrawable();
+        if (d == null) return false;
 
         Bitmap direct = extractBitmapFromDrawable(d);
         if (direct != null && !direct.isRecycled() && direct.getWidth() >= 32 && direct.getHeight() >= 32) {
-            submitBitmap(direct, System.identityHashCode(direct));
-            return;
+            submitBitmap(direct, System.identityHashCode(direct), "viewBmp");
+            return true;
         }
 
-        // Handle custom Drawables (e.g. Glide/Coil/custom rounded drawables) without getBitmap()
         if (isRasterDrawable(d)) {
             int drawableId = System.identityHashCode(d);
-            if (drawableId == currentSourceId || drawableId == pendingSourceId) return;
+            if (drawableId == currentSourceId || drawableId == pendingSourceId) return true;
             WidgetPaletteExtractor.PaletteColors cached = CACHE.get(drawableId);
             if (cached != null) {
                 currentSourceId = drawableId;
-                applyPalette(cached);
-                return;
+                applyPalette(cached, "viewCache");
+                return true;
             }
             Bitmap snap = renderDrawableSample(d);
             if (snap != null) {
-                submitOwnedBitmap(snap, drawableId);
+                submitOwnedBitmap(snap, drawableId, "viewSnap");
+                return true;
             }
         }
+        return false;
     }
 
-    private static void submitBitmap(Bitmap bitmap, int sourceId) {
+    private static void submitBitmap(Bitmap bitmap, int sourceId, String sourceTag) {
         if (bitmap == null || bitmap.isRecycled() || bitmap.getWidth() < 32 || bitmap.getHeight() < 32) {
             return;
         }
@@ -222,21 +301,25 @@ public final class CoverPaletteTracker {
         WidgetPaletteExtractor.PaletteColors cached = CACHE.get(sourceId);
         if (cached != null) {
             currentSourceId = sourceId;
-            applyPalette(cached);
+            applyPalette(cached, sourceTag + "-cache");
             return;
         }
 
-        final Bitmap safeCopy;
+        final Bitmap owned;
         try {
-            safeCopy = bitmap.copy(Bitmap.Config.ARGB_8888, false);
+            if (bitmap.getConfig() == Bitmap.Config.HARDWARE) {
+                owned = bitmap.copy(Bitmap.Config.ARGB_8888, false);
+            } else {
+                owned = Bitmap.createScaledBitmap(bitmap, 28, 28, true);
+            }
         } catch (Throwable t) {
             return;
         }
-        if (safeCopy == null) return;
-        submitOwnedBitmap(safeCopy, sourceId);
+        if (owned == null) return;
+        submitOwnedBitmap(owned, sourceId, sourceTag);
     }
 
-    private static void submitOwnedBitmap(Bitmap ownedBitmap, int sourceId) {
+    private static void submitOwnedBitmap(Bitmap ownedBitmap, int sourceId, String sourceTag) {
         pendingSourceId = sourceId;
         WORKER.execute(() -> {
             WidgetPaletteExtractor.PaletteColors extracted = null;
@@ -254,43 +337,21 @@ public final class CoverPaletteTracker {
                 if (result != null) {
                     CACHE.put(sourceId, result);
                     currentSourceId = sourceId;
-                    applyPalette(result);
+                    applyPalette(result, sourceTag);
                     LiquidGlassTabBar.wakeMiniPlayerVisualizer();
                 }
             });
         });
     }
 
-    private static void applyPalette(WidgetPaletteExtractor.PaletteColors next) {
+    private static void applyPalette(WidgetPaletteExtractor.PaletteColors next, String sourceTag) {
         if (next == null || next.equals(targetPalette)) return;
         fromPalette = shownPalette != null ? shownPalette : targetPalette;
         targetPalette = next;
         changedAtMs = SystemClock.uptimeMillis();
-    }
-
-    private static ImageView findCoverImageView(View v, int depth) {
-        if (v == null || v.getVisibility() != View.VISIBLE || depth < 0) return null;
-        if (v instanceof ImageView && !(v instanceof ImageButton)) {
-            ImageView iv = (ImageView) v;
-            if (!isControlView(iv) && iv.getWidth() >= 32 && iv.getHeight() >= 32) {
-                Drawable d = iv.getDrawable();
-                if (d != null && !(d instanceof VectorDrawable)) {
-                    int w = iv.getWidth();
-                    int h = iv.getHeight();
-                    if (Math.max(w, h) <= Math.min(w, h) * 2) {
-                        return iv;
-                    }
-                }
-            }
-        }
-        if (v instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) v;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                ImageView found = findCoverImageView(vg.getChildAt(i), depth - 1);
-                if (found != null) return found;
-            }
-        }
-        return null;
+        Log.i(TAG, "cover palette (" + sourceTag + "): primary=#"
+                + Integer.toHexString(next.primaryAccent)
+                + " secondary=#" + Integer.toHexString(next.secondaryAccent));
     }
 
     private static boolean isControlView(View v) {
@@ -327,7 +388,6 @@ public final class CoverPaletteTracker {
         if (d instanceof DrawableWrapper) {
             return extractBitmapFromDrawable(((DrawableWrapper) d).getDrawable());
         }
-        // Handles RoundedBitmapDrawable and similar wrappers via getBitmap()
         try {
             Method m = d.getClass().getMethod("getBitmap");
             Object res = m.invoke(d);
@@ -342,7 +402,10 @@ public final class CoverPaletteTracker {
                 || d instanceof GradientDrawable || d instanceof StateListDrawable) {
             return false;
         }
-        return d.getIntrinsicWidth() >= 32 && d.getIntrinsicHeight() >= 32;
+        // Some custom/wrapped drawables return -1 for intrinsic size while drawing to bounds
+        int iw = d.getIntrinsicWidth();
+        int ih = d.getIntrinsicHeight();
+        return (iw == -1 && ih == -1) || (iw >= 32 && ih >= 32);
     }
 
     private static Bitmap renderDrawableSample(Drawable d) {
