@@ -50,6 +50,7 @@ val disableConsentPatch = bytecodePatch(
         "Does not grant consent or disable tracking; select Disable analytics separately.",
 ) {
     compatibleWith(soundcloud)
+    category(PRIVACY)
     dependsOn(originalInput)
     execute {
         val noop = "${ROOT}privacy/consent/base/NoopPrivacyConsentController;"
@@ -71,6 +72,7 @@ val removeAdsPatch = bytecodePatch(
         "Does not change the account's plan, features or entitlements.",
 ) {
     compatibleWith(soundcloud)
+    category(PRIVACY)
     dependsOn(originalInput)
     execute {
         // Client-side ad request switches.
