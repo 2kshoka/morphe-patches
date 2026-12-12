@@ -1,25 +1,29 @@
 package patches.soundcloud
 
-import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
-import com.android.tools.smali.dexlib2.iface.reference.FieldReference
-import patches.shared.uniqueMatch
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
 
-private const val SC_ROOT = "Lcom/soundcloud/android/"
-private const val AUDIO_TAP = "Lnl/johninnl/soundcloud/AudioTapProcessor;"
+private const val AUDIO_TRACK = "Landroid/media/AudioTrack;"
+private const val AUDIO_TAP = "Lnl/johninnl/soundcloud/AudioTrackTap;"
 private const val ANALYZER = "Lnl/johninnl/soundcloud/RealtimeAudioAnalyzer;"
 private const val PALETTE_TRACKER = "Lnl/johninnl/soundcloud/CoverPaletteTracker;"
+private const val METADATA_COMPAT = "Landroid/support/v4/media/MediaMetadataCompat;"
 
 @Suppress("unused")
 val miniPlayerVisualizerPatch = bytecodePatch(
-    name = "Realtime miniplayer audio visualizer",
-    description = "Real-time audio visualizer using Fast Fourier Transform frequency analysis to react to music, bass, and rhythm.",
+    name = "Mini-player real-time audio visualizer",
+    description = "Captures live AudioTrack PCM output to drive a real-time filled-wave visualizer inside the Liquid Glass mini-player.",
     default = true,
 ) {
     compatibleWith(soundcloud)
@@ -27,74 +31,151 @@ val miniPlayerVisualizerPatch = bytecodePatch(
     extendWith("extensions/soundcloud.mpe")
 
     execute {
-        // 1. Hook Media3 DefaultAudioSink$DefaultAudioProcessorChain.<init>(AudioProcessor[])
-        val processorChainCtor = Fingerprint(
-            definingClass = "Landroidx/media3/exoplayer/audio/DefaultAudioSink\$DefaultAudioProcessorChain;",
-            name = "<init>",
-            parameters = listOf("[Landroidx/media3/common/audio/AudioProcessor;"),
-        ).uniqueMatch().method
-
-        processorChainCtor.addInstructions(
-            0,
-            """
-                invoke-static { p1 }, $AUDIO_TAP->withProcessor([Landroidx/media3/common/audio/AudioProcessor;)[Landroidx/media3/common/audio/AudioProcessor;
-                move-result-object p1
-            """.trimIndent(),
+        val trackTargets = mapOf(
+            "write(Ljava/nio/ByteBuffer;II)I" to ImmutableMethodReference(
+                AUDIO_TAP, "writeByteBuffer",
+                listOf(AUDIO_TRACK, "Ljava/nio/ByteBuffer;", "I", "I"), "I",
+            ),
+            "write(Ljava/nio/ByteBuffer;IIJ)I" to ImmutableMethodReference(
+                AUDIO_TAP, "writeByteBufferTs",
+                listOf(AUDIO_TRACK, "Ljava/nio/ByteBuffer;", "I", "I", "J"), "I",
+            ),
+            "write([BII)I" to ImmutableMethodReference(
+                AUDIO_TAP, "writeByteArray",
+                listOf(AUDIO_TRACK, "[B", "I", "I"), "I",
+            ),
+            "write([BIII)I" to ImmutableMethodReference(
+                AUDIO_TAP, "writeByteArrayMode",
+                listOf(AUDIO_TRACK, "[B", "I", "I", "I"), "I",
+            ),
+            "write([FIII)I" to ImmutableMethodReference(
+                AUDIO_TAP, "writeFloatArray",
+                listOf(AUDIO_TRACK, "[F", "I", "I", "I"), "I",
+            ),
+            "flush()V" to ImmutableMethodReference(AUDIO_TAP, "flush", listOf(AUDIO_TRACK), "V"),
+            "play()V" to ImmutableMethodReference(AUDIO_TAP, "play", listOf(AUDIO_TRACK), "V"),
+            "pause()V" to ImmutableMethodReference(AUDIO_TAP, "pause", listOf(AUDIO_TRACK), "V"),
+            "stop()V" to ImmutableMethodReference(AUDIO_TAP, "stop", listOf(AUDIO_TRACK), "V"),
+            "release()V" to ImmutableMethodReference(AUDIO_TAP, "release", listOf(AUDIO_TRACK), "V"),
         )
 
-        // 2. Hook ExoPlayer state listener (playWhenReady, playbackState)
-        val stateMethod = Fingerprint(
-            definingClass = "${SC_ROOT}exoplayer/BaseExoPlayer\$exoPlayerEventListener\$1;",
-            name = "onPlayerStateChanged",
-            returnType = "V",
-            parameters = listOf("Z", "I"),
-        ).uniqueMatch().method
+        var hookedCalls = 0
+        var hookedMetadata = 0
+        var hookedTabBar = 0
 
-        stateMethod.addInstruction(
-            0,
-            "invoke-static/range { p1 .. p2 }, $ANALYZER->onPlayerStateChanged(ZI)V",
-        )
+        classDefForEach { cls ->
+            val type = cls.type
+            if (type.startsWith("Lnl/johninnl/soundcloud/") ||
+                type.startsWith("Landroid/") ||
+                type.startsWith("Ljava/") ||
+                type.startsWith("Lkotlin/")
+            ) {
+                return@classDefForEach
+            }
 
-        // 3. Hook LocalPlayback progress event for accurate audio/UI synchronization
-        val progressEvent = "${SC_ROOT}playback/core/event/ProgressChangeEvent;"
-        val progressMethod = Fingerprint(
-            definingClass = "${SC_ROOT}playback/players/playback/local/LocalPlayback;",
-            returnType = "V",
-            parameters = listOf(progressEvent),
-        ).uniqueMatch().method
+            // Fast pre-scan before creating a mutable copy
+            val needsAudioTrackHook = cls.methods.any { m ->
+                m.implementation?.instructions?.any { insn ->
+                    (insn.opcode == Opcode.INVOKE_VIRTUAL || insn.opcode == Opcode.INVOKE_VIRTUAL_RANGE) &&
+                        ((insn as? ReferenceInstruction)?.reference as? MethodReference)?.definingClass == AUDIO_TRACK
+                } == true
+            }
 
-        val paramWords = 1 /* this */ + 1 /* ProgressChangeEvent */
-        val localRegs = (progressMethod.implementation?.registerCount ?: 0) - paramWords
-        if (localRegs < 2) {
-            throw PatchException("LocalPlayback progress method needs >= 2 local registers (has $localRegs)")
+            val isBottomBar = type == "Lcom/soundcloud/android/ui/components/navigations/BottomTabBarRestyle;" ||
+                type == "Lcom/soundcloud/android/ui/components/navigations/BottomTabBar;"
+
+            val isMediaPlaybackPkg = type.startsWith("Lcom/soundcloud/android/playback/")
+
+            val hasMetadataMethod = isMediaPlaybackPkg && cls.methods.any { m ->
+                !AccessFlags.STATIC.isSet(m.accessFlags) &&
+                    m.implementation != null &&
+                    m.returnType == "V" &&
+                    m.parameterTypes.map(CharSequence::toString) == listOf(METADATA_COMPAT)
+            }
+
+            if (!needsAudioTrackHook && !isBottomBar && !hasMetadataMethod) {
+                return@classDefForEach
+            }
+
+            val mutableCls = mutableClassDefBy(type)
+
+            if (needsAudioTrackHook) {
+                for (method in mutableCls.methods) {
+                    val insns = method.implementation?.instructions?.toList() ?: continue
+                    for (i in insns.lastIndex downTo 0) {
+                        val insn = insns[i]
+                        if (insn.opcode != Opcode.INVOKE_VIRTUAL && insn.opcode != Opcode.INVOKE_VIRTUAL_RANGE) {
+                            continue
+                        }
+                        val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+                        if (ref.definingClass != AUDIO_TRACK) continue
+
+                        val sig = "${ref.name}(${ref.parameterTypes.joinToString("")})${ref.returnType}"
+                        val staticTarget = trackTargets[sig] ?: continue
+
+                        val replacement = when (insn.opcode) {
+                            Opcode.INVOKE_VIRTUAL -> {
+                                val ins = insn as FiveRegisterInstruction
+                                BuilderInstruction35c(
+                                    Opcode.INVOKE_STATIC,
+                                    ins.registerCount,
+                                    ins.registerC,
+                                    ins.registerD,
+                                    ins.registerE,
+                                    ins.registerF,
+                                    ins.registerG,
+                                    staticTarget,
+                                )
+                            }
+                            Opcode.INVOKE_VIRTUAL_RANGE -> {
+                                val ins = insn as RegisterRangeInstruction
+                                BuilderInstruction3rc(
+                                    Opcode.INVOKE_STATIC_RANGE,
+                                    ins.startRegister,
+                                    ins.registerCount,
+                                    staticTarget,
+                                )
+                            }
+                            else -> null
+                        }
+                        if (replacement != null) {
+                            method.replaceInstruction(i, replacement)
+                            hookedCalls++
+                        }
+                    }
+                }
+            }
+
+            if (isBottomBar) {
+                mutableCls.methods.filter {
+                    it.name == "<init>" &&
+                        it.implementation != null &&
+                        it.parameterTypes.map(CharSequence::toString) ==
+                        listOf("Landroid/content/Context;", "Landroid/util/AttributeSet;", "I")
+                }.forEach { ctor ->
+                    ctor.addInstruction(0, "invoke-static {}, $ANALYZER->enable()V")
+                    hookedTabBar++
+                }
+            }
+
+            if (hasMetadataMethod) {
+                mutableCls.methods.filter {
+                    !AccessFlags.STATIC.isSet(it.accessFlags) &&
+                        it.implementation != null &&
+                        it.returnType == "V" &&
+                        it.parameterTypes.map(CharSequence::toString) == listOf(METADATA_COMPAT)
+                }.forEach { m ->
+                    m.addInstruction(0, "invoke-static/range { p1 .. p1 }, $PALETTE_TRACKER->onMediaMetadata(Ljava/lang/Object;)V")
+                    hookedMetadata++
+                }
+            }
         }
 
-        // Resolve the first long field (position ms) safely; in 2026.12.03-release it is 'b:J'
-        val posFieldName = progressMethod.instructions.firstNotNullOfOrNull { insn ->
-            val ref = (insn as? ReferenceInstruction)?.reference as? FieldReference
-            if (ref != null && ref.definingClass == progressEvent && ref.type == "J") ref.name else null
-        } ?: "b"
-
-        progressMethod.addInstructions(
-            0,
-            """
-                move-object/from16 v0, p1
-                iget-wide v0, v0, $progressEvent->$posFieldName:J
-                invoke-static/range { v0 .. v1 }, $ANALYZER->onProgressMs(J)V
-            """.trimIndent(),
-        )
-
-        // 4. Hook MediaService metadata updates for track key & cover bitmap extraction
-        val metadataMethod = Fingerprint(
-            definingClass = "${SC_ROOT}playback/players/MediaService;",
-            name = "o",
-            returnType = "V",
-            parameters = listOf("Landroid/support/v4/media/MediaMetadataCompat;"),
-        ).uniqueMatch().method
-
-        metadataMethod.addInstruction(
-            0,
-            "invoke-static/range { p1 .. p1 }, $PALETTE_TRACKER->onMediaMetadata(Ljava/lang/Object;)V",
-        )
+        if (hookedCalls == 0) {
+            throw PatchException("SoundCloud: no AudioTrack write/control call sites found")
+        }
+        if (hookedTabBar == 0) {
+            throw PatchException("SoundCloud: BottomTabBar constructors not found for visualizer activation")
+        }
     }
 }
