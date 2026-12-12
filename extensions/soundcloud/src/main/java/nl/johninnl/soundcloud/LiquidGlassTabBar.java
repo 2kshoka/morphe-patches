@@ -82,7 +82,7 @@ public final class LiquidGlassTabBar {
     private static final WeakHashMap<View, Boolean> ATTACHED = new WeakHashMap<>();
     private static WeakReference<Controller> ACTIVE_CONTROLLER = new WeakReference<>(null);
 
-        private static final String INTERACTIVE_HIGHLIGHT_SHADER =
+    private static final String INTERACTIVE_HIGHLIGHT_SHADER =
             "uniform float2 size;\n" +
             "layout(color) uniform half4 color;\n" +
             "uniform float radius;\n" +
@@ -126,6 +126,13 @@ public final class LiquidGlassTabBar {
             });
         } catch (Throwable t) {
             Log.e(TAG, "attach failed", t);
+        }
+    }
+
+    public static void wakeMiniPlayerVisualizer() {
+        Controller ctrl = ACTIVE_CONTROLLER.get();
+        if (ctrl != null) {
+            ctrl.wakeMiniVisualizer();
         }
     }
 
@@ -354,6 +361,18 @@ public final class LiquidGlassTabBar {
             bar.addOnAttachStateChangeListener(this);
             bar.addOnLayoutChangeListener(this);
             if (bar.isAttachedToWindow()) onViewAttachedToWindow(bar);
+        }
+
+        void wakeMiniVisualizer() {
+            if (!attached) return;
+            bar.post(() -> {
+                if (!attached || isPlayerExpanded()) return;
+                for (View page : miniDrawables.keySet()) {
+                    if (page != null && page.isAttachedToWindow() && page.isShown()) {
+                        page.postInvalidateOnAnimation();
+                    }
+                }
+            });
         }
 
         private int lensPad() {
@@ -1705,6 +1724,7 @@ public final class LiquidGlassTabBar {
         /** Glass behind one mini-player capsule page. Every page has its own instance. */
         private final class MiniPlayerGlassDrawable extends Drawable {
             private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final MiniPlayerVisualizer visualizer = new MiniPlayerVisualizer();
             private final RectF rect = new RectF();
             private final Path path = new Path();
             private final float[] key = new float[16];
@@ -1792,6 +1812,10 @@ public final class LiquidGlassTabBar {
                 int surfAlpha = computeSurfaceTintAlpha(dark);
                 surfacePaint.setColor(dark ? Color.argb(surfAlpha, 24, 24, 28) : Color.argb(surfAlpha, 245, 247, 252));
                 canvas.drawRoundRect(rect, radius, radius, surfacePaint);
+
+                if (!isPlayerExpanded() && visualizer.draw(canvas, page, rect, radius, density)) {
+                    page.postInvalidateOnAnimation();
+                }
 
                 drawBloomRim(canvas, rect, radius, 0.75f, -45f);
             }
