@@ -468,25 +468,56 @@ val trackDownloadPatch = bytecodePatch(
             throw PatchException("ApiCollection.getNextPageLink not found")
         }
 
-        // ВАЖНО: сначала ищем публичный геттер, т.к. Kotlin-поле в Playable может быть private!
-        val playableDef = classDefBy(PLAYABLE)
-        val playableTrackGetter = playableDef.methods.singleOrNull {
-            AccessFlags.PUBLIC.isSet(it.accessFlags) &&
-                it.returnType == TRACK_ITEM &&
-                it.parameterTypes.isEmpty()
+        // В 2026.12.x R8 закрыл и поле, и геттер TrackItem в UserProfileOperations$Playable
+        // (private / package-private), так что читать их снаружи нельзя (IllegalAccessError).
+        // Поэтому добавляем в сам Playable публичный final-метод morpheGetTrack(),
+        // который читает своё же поле/геттер легально, а мост вызывает уже его.
+        val playableMut = mutableClassDefBy(PLAYABLE)
+        val playableTrackFields = playableMut.fields.filter {
+            it.type == TRACK_ITEM && !AccessFlags.STATIC.isSet(it.accessFlags)
         }
-        val playableTrackField = playableDef.fields.singleOrNull {
-            AccessFlags.PUBLIC.isSet(it.accessFlags) &&
-                it.type == TRACK_ITEM
+        val playableTrackGetters = playableMut.methods.filter {
+            it.returnType == TRACK_ITEM &&
+                it.parameterTypes.isEmpty() &&
+                !AccessFlags.STATIC.isSet(it.accessFlags) &&
+                it.name != "morpheGetTrack"
         }
-        val playableToTrackSmali = when {
-            playableTrackGetter != null -> """
-                invoke-virtual {p0}, $PLAYABLE->${playableTrackGetter.name}()$TRACK_ITEM
-                move-result-object v0
+        val playableTrackField = playableTrackFields.singleOrNull()
+        val playableTrackGetter = playableTrackGetters.singleOrNull()
+            ?: playableTrackGetters.firstOrNull { it.name.startsWith("get") }
+            ?: playableTrackGetters.firstOrNull { !it.name.startsWith("component") && it.name != "copy" }
+            ?: playableTrackGetters.firstOrNull()
+        val playableAccessorBody = when {
+            playableTrackField != null -> """
+                iget-object v0, p0, $PLAYABLE->${playableTrackField.name}:$TRACK_ITEM
+                return-object v0
             """
-            playableTrackField != null -> "iget-object v0, p0, $PLAYABLE->${playableTrackField.name}:$TRACK_ITEM"
-            else -> throw PatchException("UserProfileOperations\$Playable public TrackItem accessor not found")
+            playableTrackGetter != null -> {
+                val invokeOp = if (AccessFlags.PRIVATE.isSet(playableTrackGetter.accessFlags)) "invoke-direct" else "invoke-virtual"
+                """
+                    $invokeOp {p0}, $PLAYABLE->${playableTrackGetter.name}()$TRACK_ITEM
+                    move-result-object v0
+                    return-object v0
+                """
+            }
+            else -> {
+                val ms = playableMut.methods.joinToString(",") {
+                    "${it.name}(${it.parameterTypes.joinToString("")})${it.returnType}[${it.accessFlags}]"
+                }
+                val fs = playableMut.fields.joinToString(",") { "${it.name}:${it.type}[${it.accessFlags}]" }
+                throw PatchException("UserProfileOperations\$Playable TrackItem accessor not found. methods=[$ms] fields=[$fs]")
+            }
         }
+        setMethod(
+            playableMut.methods,
+            PLAYABLE,
+            "morpheGetTrack",
+            emptyList(),
+            TRACK_ITEM,
+            AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+            2,
+            playableAccessorBody,
+        )
 
         val headerClickParamsField = classDefBy(USER_HEADER_ITEM).fields.singleOrNull {
             it.type == USER_HEADER_CLICK_PARAMS
@@ -799,7 +830,8 @@ val trackDownloadPatch = bytecodePatch(
         """)
         staticBridge("playableToTrack", listOf(OBJECT), OBJECT, 2, """
             check-cast p0, $PLAYABLE
-            $playableToTrackSmali
+            invoke-virtual {p0}, $PLAYABLE->morpheGetTrack()$TRACK_ITEM
+            move-result-object v0
             return-object v0
         """)
         staticBridge("isTrackPlayable", listOf(OBJECT), "Z", 2, """
