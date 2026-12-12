@@ -2,9 +2,9 @@ package patches.soundcloud
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
-import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
@@ -16,6 +16,8 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
 
 private const val AUDIO_TRACK = "Landroid/media/AudioTrack;"
+private const val MEDIA_SESSION = "Landroid/media/session/MediaSession;"
+private const val NOTIF_BUILDER = "Landroid/app/Notification\$Builder;"
 private const val AUDIO_TAP = "Lnl/johninnl/soundcloud/AudioTrackTap;"
 private const val ANALYZER = "Lnl/johninnl/soundcloud/RealtimeAudioAnalyzer;"
 private const val PALETTE_TRACKER = "Lnl/johninnl/soundcloud/CoverPaletteTracker;"
@@ -24,8 +26,8 @@ private const val METADATA_COMPAT = "Landroid/support/v4/media/MediaMetadataComp
 @Suppress("unused")
 val miniPlayerVisualizerPatch = bytecodePatch(
     name = "Realtime miniplayer audio visualizer",
-    description = "Real-time audio visualizer using Fast Fourier Transform frequency analysis to react to music, bass, and rhythm.",
-    default = false,
+    description = "Captures live AudioTrack PCM output to drive a real-time filled-wave visualizer inside the Liquid Glass mini-player.",
+    default = true,
 ) {
     compatibleWith(soundcloud)
     dependsOn(originalInput, liquidGlassTabBarPatch)
@@ -60,8 +62,20 @@ val miniPlayerVisualizerPatch = bytecodePatch(
             "release()V" to ImmutableMethodReference(AUDIO_TAP, "release", listOf(AUDIO_TRACK), "V"),
         )
 
-        var hookedCalls = 0
-        var hookedMetadata = 0
+        val setMetadataTarget = ImmutableMethodReference(
+            PALETTE_TRACKER,
+            "onSetMediaMetadata",
+            listOf(MEDIA_SESSION, "Landroid/media/MediaMetadata;"),
+            "V",
+        )
+        val setLargeIconTarget = ImmutableMethodReference(
+            PALETTE_TRACKER,
+            "onSetLargeIcon",
+            listOf(NOTIF_BUILDER, "Landroid/graphics/Bitmap;"),
+            NOTIF_BUILDER,
+        )
+
+        var hookedAudioCalls = 0
         var hookedTabBar = 0
 
         classDefForEach { cls ->
@@ -74,11 +88,13 @@ val miniPlayerVisualizerPatch = bytecodePatch(
                 return@classDefForEach
             }
 
-            // Fast pre-scan before creating a mutable copy
-            val needsAudioTrackHook = cls.methods.any { m ->
+            val needsCallRewrite = cls.methods.any { m ->
                 m.implementation?.instructions?.any { insn ->
-                    (insn.opcode == Opcode.INVOKE_VIRTUAL || insn.opcode == Opcode.INVOKE_VIRTUAL_RANGE) &&
-                        ((insn as? ReferenceInstruction)?.reference as? MethodReference)?.definingClass == AUDIO_TRACK
+                    if (insn.opcode != Opcode.INVOKE_VIRTUAL && insn.opcode != Opcode.INVOKE_VIRTUAL_RANGE) {
+                        return@any false
+                    }
+                    val owner = ((insn as? ReferenceInstruction)?.reference as? MethodReference)?.definingClass
+                    owner == AUDIO_TRACK || owner == MEDIA_SESSION || owner == NOTIF_BUILDER
                 } == true
             }
 
@@ -86,7 +102,6 @@ val miniPlayerVisualizerPatch = bytecodePatch(
                 type == "Lcom/soundcloud/android/ui/components/navigations/BottomTabBar;"
 
             val isMediaPlaybackPkg = type.startsWith("Lcom/soundcloud/android/playback/")
-
             val hasMetadataMethod = isMediaPlaybackPkg && cls.methods.any { m ->
                 !AccessFlags.STATIC.isSet(m.accessFlags) &&
                     m.implementation != null &&
@@ -94,13 +109,13 @@ val miniPlayerVisualizerPatch = bytecodePatch(
                     m.parameterTypes.map(CharSequence::toString) == listOf(METADATA_COMPAT)
             }
 
-            if (!needsAudioTrackHook && !isBottomBar && !hasMetadataMethod) {
+            if (!needsCallRewrite && !isBottomBar && !hasMetadataMethod) {
                 return@classDefForEach
             }
 
             val mutableCls = mutableClassDefBy(type)
 
-            if (needsAudioTrackHook) {
+            if (needsCallRewrite) {
                 for (method in mutableCls.methods) {
                     val insns = method.implementation?.instructions?.toList() ?: continue
                     for (i in insns.lastIndex downTo 0) {
@@ -109,10 +124,14 @@ val miniPlayerVisualizerPatch = bytecodePatch(
                             continue
                         }
                         val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: continue
-                        if (ref.definingClass != AUDIO_TRACK) continue
-
                         val sig = "${ref.name}(${ref.parameterTypes.joinToString("")})${ref.returnType}"
-                        val staticTarget = trackTargets[sig] ?: continue
+
+                        val staticTarget = when (ref.definingClass) {
+                            AUDIO_TRACK -> trackTargets[sig]
+                            MEDIA_SESSION -> if (sig == "setMetadata(Landroid/media/MediaMetadata;)V") setMetadataTarget else null
+                            NOTIF_BUILDER -> if (sig == "setLargeIcon(Landroid/graphics/Bitmap;)$NOTIF_BUILDER") setLargeIconTarget else null
+                            else -> null
+                        } ?: continue
 
                         val replacement = when (insn.opcode) {
                             Opcode.INVOKE_VIRTUAL -> {
@@ -141,7 +160,7 @@ val miniPlayerVisualizerPatch = bytecodePatch(
                         }
                         if (replacement != null) {
                             method.replaceInstruction(i, replacement)
-                            hookedCalls++
+                            if (ref.definingClass == AUDIO_TRACK) hookedAudioCalls++
                         }
                     }
                 }
@@ -167,12 +186,11 @@ val miniPlayerVisualizerPatch = bytecodePatch(
                         it.parameterTypes.map(CharSequence::toString) == listOf(METADATA_COMPAT)
                 }.forEach { m ->
                     m.addInstruction(0, "invoke-static/range { p1 .. p1 }, $PALETTE_TRACKER->onMediaMetadata(Ljava/lang/Object;)V")
-                    hookedMetadata++
                 }
             }
         }
 
-        if (hookedCalls == 0) {
+        if (hookedAudioCalls == 0) {
             throw PatchException("SoundCloud: no AudioTrack write/control call sites found")
         }
         if (hookedTabBar == 0) {
