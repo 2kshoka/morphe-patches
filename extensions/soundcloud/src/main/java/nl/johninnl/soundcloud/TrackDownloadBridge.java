@@ -14,7 +14,10 @@ public final class TrackDownloadBridge {
 
     public static Object getOfflineContentOperations(Object trackEngagements) { return null; }
     public static Object makeTrackAvailableOffline(Object offlineOps, Object urn) { return null; }
+    public static Object makeTrackNotAvailableOffline(Object offlineOps, Object urn) { return null; }
+    public static Object queryTrackDownloadsMapSingle(Object offlineOps) { return null; }
     public static void subscribeCompletable(Object completable, Object completableObserver) {}
+    public static void subscribeSingle(Object single, Object singleObserver) {}
     public static void subscribeObservable(Object observable, Object observer) {}
     public static void dispose(Object disposable) {}
 

@@ -24,6 +24,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,13 +38,15 @@ public final class TrackDownloadHelper {
     private static final String BTN_TAG = "morphe_download_btn";
     private static final long PAGE_TIMEOUT_MS = 20_000L;
     private static final long ENQUEUE_TIMEOUT_MS = 10_000L;
+    private static final long POLL_INTERVAL_MS = 1_500L;
+    private static final long POLL_MAX_MS = 10 * 60_000L;
     private static final int MAX_PAGES = 500;
 
     private static volatile Object trackEngagements;
     private static volatile Object userProfileOperations;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ExecutorService EXECUTOR = Executors.newCachedThreadPool();
     private static final ConcurrentHashMap<String, ScreenState> STATES = new ConcurrentHashMap<>();
 
     private static final WeakHashMap<View, Object> USER_TRACKS_VIEW_URNS = new WeakHashMap<>();
@@ -60,6 +63,9 @@ public final class TrackDownloadHelper {
     private static final class ScreenState {
         volatile String name = "INITIAL";
         volatile Object composeState;
+        volatile long runId = 0L;
+        volatile boolean cancelled = false;
+        final List<Object> activeUrns = new ArrayList<>();
         final List<WeakReference<ImageButton>> xmlButtons = new ArrayList<>();
     }
 
@@ -259,30 +265,37 @@ public final class TrackDownloadHelper {
     }
 
     // -------------------------------------------------------------------------
-    // Логика скачивания и пагинации
+    // Логика скачивания, пагинации и отмены
     // -------------------------------------------------------------------------
     private static void startTopTracksDownload(final String key, final List<Object> trackItems, final Context ctx) {
-        if (!tryEnterPreparing(key, ctx)) return;
+        final long myRunId = beginOrCancelDownload(key, ctx);
+        if (myRunId < 0) return;
+
         EXECUTOR.execute(() -> {
             try {
                 LinkedHashSet<Object> urns = new LinkedHashSet<>();
                 for (Object item : trackItems) {
+                    if (isCancelled(key, myRunId)) return;
                     if (item != null && TrackDownloadBridge.isTrackPlayable(item)) {
                         Object urn = TrackDownloadBridge.trackUrn(item);
                         if (urn != null) urns.add(urn);
                     }
                 }
-                enqueueUrns(key, urns, ctx);
+                enqueueUrns(key, myRunId, urns, ctx);
             } catch (Throwable t) {
                 Log.e(TAG, "Top tracks download failed", t);
-                updateState(key, "INITIAL");
-                toast(ctx, str("Ошибка скачивания треков", "Failed to download tracks"));
+                if (!isCancelled(key, myRunId)) {
+                    updateState(key, "INITIAL");
+                    toast(ctx, str("Ошибка скачивания: ", "Download failed: ") + errText(t));
+                }
             }
         });
     }
 
     private static void startPagedDownload(final String key, final Mode mode, final Object userUrn, final Context ctx) {
-        if (!tryEnterPreparing(key, ctx)) return;
+        final long myRunId = beginOrCancelDownload(key, ctx);
+        if (myRunId < 0) return;
+
         EXECUTOR.execute(() -> {
             Object profileOps = userProfileOperations;
             if (profileOps == null) {
@@ -296,6 +309,8 @@ public final class TrackDownloadHelper {
                 String nextLink = null;
 
                 for (int page = 0; page < MAX_PAGES; page++) {
+                    if (isCancelled(key, myRunId)) return;
+
                     Object observable = fetchPageObservable(profileOps, mode, userUrn, nextLink);
                     if (observable == null) break;
 
@@ -321,11 +336,13 @@ public final class TrackDownloadHelper {
                     }
                 }
 
-                enqueueUrns(key, urns, ctx);
+                enqueueUrns(key, myRunId, urns, ctx);
             } catch (Throwable t) {
                 Log.e(TAG, "Paged download failed for " + mode, t);
-                updateState(key, "INITIAL");
-                toast(ctx, str("Ошибка загрузки списка треков", "Failed to load track list"));
+                if (!isCancelled(key, myRunId)) {
+                    updateState(key, "INITIAL");
+                    toast(ctx, str("Ошибка загрузки: ", "Load failed: ") + errText(t));
+                }
             }
         });
     }
@@ -349,7 +366,8 @@ public final class TrackDownloadHelper {
         return null;
     }
 
-    private static void enqueueUrns(String key, Set<Object> urns, Context ctx) {
+    private static void enqueueUrns(String key, long myRunId, Set<Object> urns, Context ctx) {
+        if (isCancelled(key, myRunId)) return;
         Object engagements = trackEngagements;
         if (engagements == null) {
             updateState(key, "INITIAL");
@@ -367,11 +385,18 @@ public final class TrackDownloadHelper {
             return;
         }
 
+        ScreenState st = getOrCreateState(key);
+        synchronized (st) {
+            st.activeUrns.clear();
+            st.activeUrns.addAll(urns);
+        }
+
         updateState(key, "DOWNLOADING");
         toast(ctx, str("Скачивание треков: " + urns.size(), "Downloading tracks: " + urns.size()));
 
         int queued = 0;
         for (Object urn : urns) {
+            if (isCancelled(key, myRunId)) return;
             try {
                 Object completable = TrackDownloadBridge.makeTrackAvailableOffline(offlineOps, urn);
                 if (completable != null) {
@@ -386,28 +411,124 @@ public final class TrackDownloadHelper {
             }
         }
 
-        if (queued > 0) {
-            updateState(key, "DOWNLOADED");
-            toast(ctx, str("Добавлено в оффлайн: " + queued, "Added to offline: " + queued));
-        } else {
+        if (isCancelled(key, myRunId)) return;
+
+        if (queued == 0) {
             updateState(key, "INITIAL");
             toast(ctx, str("Не удалось поставить треки в очередь", "Failed to queue tracks"));
+            return;
         }
+
+        // Ждём фактического завершения фоновой загрузки файлов, чтобы кнопка оставалась в DOWNLOADING
+        // (её можно нажать для остановки) и перешла в DOWNLOADED только после скачивания.
+        waitUntilOfflineDownloadsFinish(key, myRunId, offlineOps, urns);
+
+        if (!isCancelled(key, myRunId)) {
+            updateState(key, "DOWNLOADED");
+            toast(ctx, str("Скачано в оффлайн: " + queued, "Downloaded offline: " + queued));
+        }
+    }
+
+    private static void waitUntilOfflineDownloadsFinish(String key, long myRunId, Object offlineOps, Set<Object> urns) {
+        long deadline = System.currentTimeMillis() + POLL_MAX_MS;
+        while (!isCancelled(key, myRunId) && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(POLL_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (isCancelled(key, myRunId)) return;
+
+            Map<?, ?> stateMap = queryDownloadsMap(offlineOps);
+            if (stateMap == null || stateMap.isEmpty()) {
+                return;
+            }
+            boolean anyInProgress = false;
+            boolean recognizedAnyState = false;
+            for (Object urn : urns) {
+                Object val = stateMap.get(urn);
+                if (val == null) continue;
+                String s = val.toString().toUpperCase(Locale.US);
+                if (s.contains("REQUESTED") || s.contains("DOWNLOADING") || s.contains("QUEUED") || s.contains("PENDING")) {
+                    anyInProgress = true;
+                    recognizedAnyState = true;
+                    break;
+                }
+                if (s.contains("DOWNLOADED") || s.contains("COMPLETED") || s.contains("OFFLINE")) {
+                    recognizedAnyState = true;
+                }
+            }
+            if (!recognizedAnyState || !anyInProgress) {
+                return;
+            }
+        }
+    }
+
+    private static Map<?, ?> queryDownloadsMap(Object offlineOps) {
+        try {
+            Object single = TrackDownloadBridge.queryTrackDownloadsMapSingle(offlineOps);
+            if (single == null) return null;
+            RxSingleWaitObserver observer = new RxSingleWaitObserver();
+            TrackDownloadBridge.subscribeSingle(single, observer);
+            Object result = observer.await(5_000L);
+            return result instanceof Map ? (Map<?, ?>) result : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static long beginOrCancelDownload(final String key, final Context ctx) {
+        final ScreenState st = getOrCreateState(key);
+        final List<Object> urnsToCancel;
+        final long newRunId;
+
+        synchronized (st) {
+            if ("PREPARING".equals(st.name) || "DOWNLOADING".equals(st.name)) {
+                st.cancelled = true;
+                st.runId++;
+                urnsToCancel = new ArrayList<>(st.activeUrns);
+                st.activeUrns.clear();
+                updateState(key, "INITIAL");
+                toast(ctx, str("Скачивание остановлено", "Download stopped"));
+                if (!urnsToCancel.isEmpty()) {
+                    EXECUTOR.execute(() -> cancelOfflineUrns(urnsToCancel));
+                }
+                return -1L;
+            }
+            st.cancelled = false;
+            st.activeUrns.clear();
+            newRunId = ++st.runId;
+        }
+        updateState(key, "PREPARING");
+        return newRunId;
+    }
+
+    private static void cancelOfflineUrns(List<Object> urns) {
+        Object engagements = trackEngagements;
+        if (engagements == null) return;
+        Object offlineOps = TrackDownloadBridge.getOfflineContentOperations(engagements);
+        if (offlineOps == null) return;
+        for (Object urn : urns) {
+            try {
+                Object completable = TrackDownloadBridge.makeTrackNotAvailableOffline(offlineOps, urn);
+                if (completable != null) {
+                    RxCompletableWaitObserver wait = new RxCompletableWaitObserver();
+                    TrackDownloadBridge.subscribeCompletable(completable, wait);
+                    wait.await(ENQUEUE_TIMEOUT_MS);
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static boolean isCancelled(String key, long myRunId) {
+        ScreenState st = STATES.get(key);
+        return st == null || st.cancelled || st.runId != myRunId;
     }
 
     // -------------------------------------------------------------------------
     // Управление состоянием кнопок и UI-утилиты
     // -------------------------------------------------------------------------
-    private static boolean tryEnterPreparing(String key, Context ctx) {
-        ScreenState st = getOrCreateState(key);
-        if ("PREPARING".equals(st.name) || "DOWNLOADING".equals(st.name)) {
-            toast(ctx, str("Скачивание уже выполняется…", "Download already in progress…"));
-            return false;
-        }
-        updateState(key, "PREPARING");
-        return true;
-    }
-
     private static ScreenState getOrCreateState(String key) {
         ScreenState st = STATES.get(key);
         if (st == null) {
@@ -570,6 +691,11 @@ public final class TrackDownloadHelper {
 
     private static int dp(Context ctx, int dp) {
         return Math.round(dp * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    private static String errText(Throwable t) {
+        String msg = t.getMessage();
+        return msg != null && !msg.isEmpty() ? t.getClass().getSimpleName() + ": " + msg : t.getClass().getSimpleName();
     }
 
     private static String str(String ru, String en) {
