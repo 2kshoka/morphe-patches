@@ -1,3 +1,9 @@
+## [1.7.0-dev.10](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.9...v1.7.0-dev.10) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* color picker fix ([f6dd5b3](https://github.com/2kshoka/morphe-patches/commit/f6dd5b3fcbe992dab8ab846cda7c5dcab93bf441))
+
 ## [1.7.0-dev.9](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.8...v1.7.0-dev.9) (2026-12-12)
 
 ### ✨ New Features
