@@ -26,6 +26,7 @@ val disableAnalyticsPatch = bytecodePatch(
         "Other tracking SDKs and online services remain active.",
 ) {
     compatibleWith(soundcloud)
+    category(PRIVACY)
     dependsOn(originalInput)
     execute {
         // Keep the shutdown control message: swallowing it leaks the worker Looper after idle.
