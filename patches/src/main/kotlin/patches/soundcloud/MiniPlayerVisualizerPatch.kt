@@ -26,8 +26,8 @@ private const val METADATA_COMPAT = "Landroid/support/v4/media/MediaMetadataComp
 @Suppress("unused")
 val miniPlayerVisualizerPatch = bytecodePatch(
     name = "Realtime miniplayer audio visualizer",
-    description = "Real-time audio visualizer using Fast Fourier Transform frequency analysis to react to music, bass, and rhythm.",
-    default = false,
+    description = "Captures live AudioTrack PCM output to drive a real-time filled-wave visualizer inside the Liquid Glass mini-player.",
+    default = true,
 ) {
     compatibleWith(soundcloud)
     dependsOn(originalInput, liquidGlassTabBarPatch)
@@ -68,10 +68,16 @@ val miniPlayerVisualizerPatch = bytecodePatch(
             listOf(MEDIA_SESSION, "Landroid/media/MediaMetadata;"),
             "V",
         )
-        val setLargeIconTarget = ImmutableMethodReference(
+        val setLargeIconBmpTarget = ImmutableMethodReference(
             PALETTE_TRACKER,
             "onSetLargeIcon",
             listOf(NOTIF_BUILDER, "Landroid/graphics/Bitmap;"),
+            NOTIF_BUILDER,
+        )
+        val setLargeIconIconTarget = ImmutableMethodReference(
+            PALETTE_TRACKER,
+            "onSetLargeIconIcon",
+            listOf(NOTIF_BUILDER, "Landroid/graphics/drawable/Icon;"),
             NOTIF_BUILDER,
         )
 
@@ -81,7 +87,7 @@ val miniPlayerVisualizerPatch = bytecodePatch(
         classDefForEach { cls ->
             val type = cls.type
             if (type.startsWith("Lnl/johninnl/soundcloud/") ||
-                type.startsWith("Landroid/") ||
+                (type.startsWith("Landroid/") && !type.startsWith("Landroid/support/v4/media/")) ||
                 type.startsWith("Ljava/") ||
                 type.startsWith("Lkotlin/")
             ) {
@@ -129,7 +135,11 @@ val miniPlayerVisualizerPatch = bytecodePatch(
                         val staticTarget = when (ref.definingClass) {
                             AUDIO_TRACK -> trackTargets[sig]
                             MEDIA_SESSION -> if (sig == "setMetadata(Landroid/media/MediaMetadata;)V") setMetadataTarget else null
-                            NOTIF_BUILDER -> if (sig == "setLargeIcon(Landroid/graphics/Bitmap;)$NOTIF_BUILDER") setLargeIconTarget else null
+                            NOTIF_BUILDER -> when (sig) {
+                                "setLargeIcon(Landroid/graphics/Bitmap;)$NOTIF_BUILDER" -> setLargeIconBmpTarget
+                                "setLargeIcon(Landroid/graphics/drawable/Icon;)$NOTIF_BUILDER" -> setLargeIconIconTarget
+                                else -> null
+                            }
                             else -> null
                         } ?: continue
 
