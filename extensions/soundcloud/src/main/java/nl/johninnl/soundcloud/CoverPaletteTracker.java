@@ -7,21 +7,28 @@ import android.graphics.drawable.LayerDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.support.v4.media.MediaMetadataCompat;
 import android.util.LruCache;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 
+import java.lang.reflect.Method;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * Extracts and smoothly interpolates cover art colors using WidgetPaletteExtractor.
- * Checks MediaMetadataCompat first and falls back to the mini-player capsule's cover ImageView.
+ * Reads MediaMetadataCompat via reflection (no support-v4 compile dependency)
+ * and falls back to the mini-player capsule's cover ImageView.
  */
 @SuppressWarnings("unused")
 public final class CoverPaletteTracker {
+
+    private static final String KEY_MEDIA_ID = "android.media.metadata.MEDIA_ID";
+    private static final String KEY_TITLE = "android.media.metadata.TITLE";
+    private static final String KEY_ALBUM_ART = "android.media.metadata.ALBUM_ART";
+    private static final String KEY_ART = "android.media.metadata.ART";
+    private static final String KEY_DISPLAY_ICON = "android.media.metadata.DISPLAY_ICON";
 
     private static final long FADE_MS = 500L;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
@@ -31,6 +38,10 @@ public final class CoverPaletteTracker {
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final LruCache<Integer, WidgetPaletteExtractor.PaletteColors> CACHE = new LruCache<>(8);
+
+    private static volatile Class<?> metaClass;
+    private static volatile Method metaGetString;
+    private static volatile Method metaGetBitmap;
 
     private static volatile String currentMediaId = "";
     private static volatile int pendingBitmapId;
@@ -45,32 +56,43 @@ public final class CoverPaletteTracker {
     private CoverPaletteTracker() {
     }
 
-    /** Hooked from MediaService.o(MediaMetadataCompat). */
+    /** Hooked from MediaService (any method taking MediaMetadataCompat). */
     public static void onMediaMetadata(Object metadataObj) {
-        if (!(metadataObj instanceof MediaMetadataCompat)) return;
-        MediaMetadataCompat meta = (MediaMetadataCompat) metadataObj;
-        String id = meta.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID);
-        if (id == null) id = meta.getString(MediaMetadataCompat.METADATA_KEY_TITLE);
-        final String trackId = id != null ? id : "";
-
-        Bitmap art = meta.getBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART);
-        if (art == null) art = meta.getBitmap(MediaMetadataCompat.METADATA_KEY_ART);
-        if (art == null) art = meta.getBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON);
-
-        final Bitmap finalArt = art;
-        MAIN.post(() -> {
-            if (!trackId.equals(currentMediaId)) {
-                currentMediaId = trackId;
-                currentBitmapId = 0;
-                pendingBitmapId = 0;
+        if (metadataObj == null) return;
+        try {
+            Class<?> cls = metadataObj.getClass();
+            if (metaClass != cls) {
+                metaGetString = cls.getMethod("getString", String.class);
+                metaGetBitmap = cls.getMethod("getBitmap", String.class);
+                metaClass = cls;
             }
-            if (finalArt != null) {
-                submitBitmap(finalArt);
-            }
-        });
+            Method getStr = metaGetString;
+            Method getBmp = metaGetBitmap;
+            if (getStr == null || getBmp == null) return;
+
+            String id = (String) getStr.invoke(metadataObj, KEY_MEDIA_ID);
+            if (id == null) id = (String) getStr.invoke(metadataObj, KEY_TITLE);
+            final String trackId = id != null ? id : "";
+
+            Bitmap art = (Bitmap) getBmp.invoke(metadataObj, KEY_ALBUM_ART);
+            if (art == null) art = (Bitmap) getBmp.invoke(metadataObj, KEY_ART);
+            if (art == null) art = (Bitmap) getBmp.invoke(metadataObj, KEY_DISPLAY_ICON);
+
+            final Bitmap finalArt = art;
+            MAIN.post(() -> {
+                if (!trackId.equals(currentMediaId)) {
+                    currentMediaId = trackId;
+                    currentBitmapId = 0;
+                    pendingBitmapId = 0;
+                }
+                if (finalArt != null) {
+                    submitBitmap(finalArt);
+                }
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
-    /** Called from MiniPlayerGlassDrawable on the UI thread; avoids redundant scans & allocations. */
     public static WidgetPaletteExtractor.PaletteColors resolveForPage(View page) {
         long now = SystemClock.uptimeMillis();
         if (page != null && now - lastViewScanMs >= 250L) {
@@ -109,7 +131,6 @@ public final class CoverPaletteTracker {
             return;
         }
 
-        // Copy if hardware bitmap or extract safely on worker thread
         pendingBitmapId = bmpId;
         final Bitmap safeCopy;
         try {

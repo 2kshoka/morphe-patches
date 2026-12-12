@@ -1,7 +1,10 @@
 package nl.johninnl.soundcloud;
 
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.os.SystemClock;
 
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -9,20 +12,17 @@ import java.nio.ShortBuffer;
 import java.util.Arrays;
 
 /**
- * Real-time Mel-spectrum & bass analyzer adapted from AudioVisualizer's RealtimeAnalyzer.
+ * Real-time Mel-spectrum & bass analyzer driven directly by AudioTrack PCM & playback head.
  * Hardcoded parameters: numBars=40, sensitivity=1.1, preemphasis=0.85, tiltMax=10.0.
  */
 @SuppressWarnings("unused")
 public final class RealtimeAudioAnalyzer {
 
-    // Hardcoded AudioVisualizer config
     public static final int NUM_BARS = 40;
     private static final float SENSITIVITY = 1.1f;
     private static final float PREEMPHASIS = 0.85f;
     private static final float TILT_MAX = 10.0f;
 
-    private static final int ENCODING_PCM_16BIT = 2;
-    private static final int ENCODING_PCM_FLOAT = 4;
     private static final int N_FFT = 2048;
     private static final double TARGET_SR = 22050.0;
     private static final float HEADROOM = 1.8f;
@@ -34,32 +34,29 @@ public final class RealtimeAudioAnalyzer {
 
     private static final int RING_SIZE = 0x40000; // 262,144 mono samples
     private static final int RING_MASK = RING_SIZE - 1;
-    private static final int STATE_READY = 3;
 
     private static final float[] HANN_WINDOW = new float[N_FFT];
     private static final float[] RING = new float[RING_SIZE];
     private static final Object RING_LOCK = new Object();
 
-    // Audio-thread scratch (only accessed inside RING_LOCK)
     private static short[] shortScratch = new short[4096];
     private static float[] floatScratch = new float[4096];
 
-    // Ring & sync state (guarded by RING_LOCK)
-    private static Object currentSink;
+    private static volatile boolean enabled;
+    private static volatile boolean playing;
+    private static volatile WeakReference<AudioTrack> activeTrackRef = new WeakReference<>(null);
+
+    // Guarded by RING_LOCK
     private static int sampleRate = 48000;
     private static int channels = 2;
-    private static int encoding = ENCODING_PCM_16BIT;
+    private static int encoding = AudioFormat.ENCODING_PCM_16BIT;
     private static long written;
     private static long segmentStart;
-    private static long baseMs = -1L;
+    private static long trackFramesWritten;
+    private static long headBase;
     private static long lastFeedElapsedMs;
 
-    // Playback timing anchors (volatile for lock-free UI checks)
-    private static volatile boolean playing;
-    private static volatile long anchorPosMs = -1L;
-    private static volatile long anchorElapsedMs;
-
-    // UI-thread FFT & smoothing state (only accessed from UI draw thread)
+    // UI-thread FFT & smoothing state
     private static final float[] UI_RE = new float[N_FFT];
     private static final float[] UI_IM = new float[N_FFT];
     private static final float[] UI_RAW_BANDS = new float[NUM_BARS];
@@ -68,7 +65,6 @@ public final class RealtimeAudioAnalyzer {
     private static float bassLevel = 0f;
     private static long lastAnalyzeNanos;
 
-    // Cached Mel filterbank
     private static int fbSampleRate;
     private static int step = 1;
     private static float[][] melFb;
@@ -89,161 +85,181 @@ public final class RealtimeAudioAnalyzer {
     private RealtimeAudioAnalyzer() {
     }
 
-    // ---- Hooks from ExoPlayer / LocalPlayback ----
+    public static void enable() {
+        enabled = true;
+    }
 
-    public static void onPlayerStateChanged(boolean playWhenReady, int playbackState) {
-        boolean nowPlaying = playWhenReady && playbackState == STATE_READY;
-        if (nowPlaying != playing) {
-            long now = SystemClock.elapsedRealtime();
-            if (anchorPosMs >= 0L && playing) {
-                anchorPosMs = anchorPosMs + Math.max(0L, now - anchorElapsedMs);
+    public static boolean isEnabled() {
+        return enabled;
+    }
+
+    public static void onPlayState(AudioTrack track, boolean isNowPlaying) {
+        if (track == null) return;
+        synchronized (RING_LOCK) {
+            if (activeTrackRef.get() != track) {
+                switchTrackLocked(track);
             }
-            anchorElapsedMs = now;
-            playing = nowPlaying;
-            if (nowPlaying) {
-                LiquidGlassTabBar.wakeMiniPlayerVisualizer();
-            }
+        }
+        playing = isNowPlaying;
+        if (isNowPlaying) {
+            LiquidGlassTabBar.wakeMiniPlayerVisualizer();
         }
     }
 
-    public static void onProgressMs(long posMs) {
-        if (posMs < 0L) return;
-        long now = SystemClock.elapsedRealtime();
-        long prev = anchorPosMs;
-        anchorPosMs = posMs;
-        anchorElapsedMs = now;
-
-        // Detect seek or initial sync
+    public static void onFlush(AudioTrack track) {
+        if (track == null) return;
+        long head = readPlaybackHeadSafe(track);
         synchronized (RING_LOCK) {
-            if (baseMs < 0L && written > segmentStart) {
-                setBaseLocked(posMs);
-            } else if (prev >= 0L && Math.abs(posMs - prev) > 750L && written > segmentStart) {
-                setBaseLocked(posMs);
-            }
-        }
-    }
-
-    // ---- Hooks from AudioTapProcessor ----
-
-    public static void onFlush(Object sink, int sr, int ch, int enc) {
-        synchronized (RING_LOCK) {
-            if (sink != currentSink) {
-                currentSink = sink;
-                resetRingLocked();
-            }
-            if (sr > 0) sampleRate = sr;
-            if (ch > 0) channels = ch;
-            encoding = enc;
-            segmentStart = written;
-            baseMs = -1L;
-        }
-    }
-
-    public static void onReset(Object sink) {
-        synchronized (RING_LOCK) {
-            if (sink == currentSink) {
-                currentSink = null;
-                resetRingLocked();
-            }
-        }
-    }
-
-    public static void feed(Object sink, ByteBuffer dup, int sr, int ch, int enc) {
-        if (dup == null || !dup.hasRemaining()) return;
-        ByteOrder order = dup.order();
-        if (order == null) dup.order(ByteOrder.nativeOrder());
-
-        synchronized (RING_LOCK) {
-            if (sink != currentSink) {
-                currentSink = sink;
-                resetRingLocked();
-                if (sr > 0) sampleRate = sr;
-                if (ch > 0) channels = ch;
-                encoding = enc;
+            if (activeTrackRef.get() != track) {
+                switchTrackLocked(track);
+            } else {
                 segmentStart = written;
+                trackFramesWritten = 0L;
+                headBase = head;
             }
+        }
+    }
+
+    public static void onRelease(AudioTrack track) {
+        if (track == null) return;
+        synchronized (RING_LOCK) {
+            if (activeTrackRef.get() == track) {
+                activeTrackRef = new WeakReference<>(null);
+                playing = false;
+                resetRingLocked();
+            }
+        }
+    }
+
+    public static void feedBuffer(AudioTrack track, ByteBuffer slice) {
+        if (track == null || slice == null || !slice.hasRemaining()) return;
+        int enc = track.getAudioFormat();
+        if (enc != AudioFormat.ENCODING_PCM_16BIT && enc != AudioFormat.ENCODING_PCM_FLOAT) return;
+
+        if (slice.order() == null) slice.order(ByteOrder.nativeOrder());
+
+        synchronized (RING_LOCK) {
+            prepareTrackLocked(track, enc);
             int chCount = Math.max(1, channels);
-            if (encoding == ENCODING_PCM_16BIT) {
-                ShortBuffer sb = dup.asShortBuffer();
+            if (enc == AudioFormat.ENCODING_PCM_16BIT) {
+                ShortBuffer sb = slice.asShortBuffer();
                 int total = sb.remaining();
+                if (total <= 0) return;
                 if (shortScratch.length < total) shortScratch = new short[total];
                 sb.get(shortScratch, 0, total);
-                int frames = total / chCount;
-                for (int i = 0; i < frames; i++) {
-                    int base = i * chCount;
-                    float sum = 0f;
-                    for (int c = 0; c < chCount; c++) {
-                        sum += shortScratch[base + c];
-                    }
-                    RING[(int) (written & RING_MASK)] = sum / (32768f * chCount);
-                    written++;
-                }
-            } else if (encoding == ENCODING_PCM_FLOAT) {
-                FloatBuffer fb = dup.asFloatBuffer();
+                pushShortsLocked(shortScratch, 0, total, chCount);
+            } else {
+                FloatBuffer fb = slice.asFloatBuffer();
                 int total = fb.remaining();
+                if (total <= 0) return;
                 if (floatScratch.length < total) floatScratch = new float[total];
                 fb.get(floatScratch, 0, total);
-                int frames = total / chCount;
-                for (int i = 0; i < frames; i++) {
-                    int base = i * chCount;
-                    float sum = 0f;
-                    for (int c = 0; c < chCount; c++) {
-                        sum += floatScratch[base + c];
-                    }
-                    RING[(int) (written & RING_MASK)] = sum / chCount;
-                    written++;
+                pushFloatsLocked(floatScratch, 0, total, chCount);
+            }
+        }
+    }
+
+    public static void feedBytes(AudioTrack track, byte[] data, int offsetBytes, int bytesWritten) {
+        if (track == null || data == null || bytesWritten <= 1) return;
+        int enc = track.getAudioFormat();
+        if (enc != AudioFormat.ENCODING_PCM_16BIT) return;
+
+        synchronized (RING_LOCK) {
+            prepareTrackLocked(track, enc);
+            int chCount = Math.max(1, channels);
+            int frameBytes = chCount * 2;
+            int frames = Math.min(bytesWritten, data.length - offsetBytes) / frameBytes;
+            if (frames <= 0) return;
+            boolean le = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
+            float norm = 32768f * chCount;
+            for (int i = 0; i < frames; i++) {
+                int base = offsetBytes + i * frameBytes;
+                float sum = 0f;
+                for (int c = 0; c < chCount; c++) {
+                    int p = base + c * 2;
+                    int b0 = data[p] & 0xFF;
+                    int b1 = data[p + 1] & 0xFF;
+                    short s = (short) (le ? (b0 | (b1 << 8)) : ((b0 << 8) | b1));
+                    sum += s;
                 }
+                RING[(int) (written & RING_MASK)] = sum / norm;
+                written++;
+                trackFramesWritten++;
             }
             lastFeedElapsedMs = SystemClock.elapsedRealtime();
-            if (baseMs < 0L && anchorPosMs >= 0L) {
-                long curPos = currentPositionMs();
-                if (curPos >= 0L) setBaseLocked(curPos);
-            }
+        }
+    }
+
+    public static void feedFloats(AudioTrack track, float[] data, int offsetFloats, int floatsWritten) {
+        if (track == null || data == null || floatsWritten <= 0) return;
+        int enc = track.getAudioFormat();
+        if (enc != AudioFormat.ENCODING_PCM_FLOAT) return;
+
+        synchronized (RING_LOCK) {
+            prepareTrackLocked(track, enc);
+            int chCount = Math.max(1, channels);
+            int total = Math.min(floatsWritten, data.length - offsetFloats);
+            pushFloatsLocked(data, offsetFloats, total, chCount);
         }
     }
 
     public static boolean isPlaying() {
-        return playing;
+        if (!enabled) return false;
+        AudioTrack track = activeTrackRef.get();
+        if (track == null) return false;
+        try {
+            if (track.getState() == AudioTrack.STATE_UNINITIALIZED) return false;
+            return track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING || playing;
+        } catch (Throwable ignored) {
+            return playing;
+        }
     }
 
     public static float getBassLevel() {
         return bassLevel;
     }
 
-    /**
-     * Fills {@code outBars} (length 40) with smoothed [0..1] spectral levels synchronized to current playback.
-     * Returns true if live audio data was produced. Must be called on the UI thread.
-     */
     public static boolean sampleBands(float[] outBars) {
-        if (outBars == null || outBars.length < NUM_BARS) return false;
-        if (!playing) return false;
+        if (!enabled || outBars == null || outBars.length < NUM_BARS) return false;
+        AudioTrack track = activeTrackRef.get();
+        if (track == null) return false;
 
-        long posMs = currentPositionMs();
-        if (posMs < 0L) return false;
+        boolean trackPlaying;
+        long head;
+        try {
+            if (track.getState() == AudioTrack.STATE_UNINITIALIZED) return false;
+            trackPlaying = track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING;
+            head = Integer.toUnsignedLong(track.getPlaybackHeadPosition());
+        } catch (Throwable ignored) {
+            return false;
+        }
+
+        if (!trackPlaying && !playing) return false;
+        if (SystemClock.elapsedRealtime() - lastFeedElapsedMs > 1500L && !trackPlaying) return false;
 
         int localSr;
         int localStep;
-        long sampleIdx;
-        boolean copied = false;
 
         synchronized (RING_LOCK) {
             if (written <= segmentStart || sampleRate <= 0) return false;
-            if (baseMs < 0L) setBaseLocked(posMs);
-
             localSr = sampleRate;
             localStep = Math.max(1, (int) Math.round(localSr / TARGET_SR));
-            sampleIdx = segmentStart + Math.round(((double) (posMs - baseMs) * localSr) / 1000.0);
 
-            // Prevent reading ahead of buffered audio (e.g. slight clock/latency mismatch)
-            if (sampleIdx > written) {
-                long overshootMs = Math.round(((double) (sampleIdx - written) * 1000.0) / localSr) + 20L;
-                baseMs += overshootMs;
-                sampleIdx = segmentStart + Math.round(((double) (posMs - baseMs) * localSr) / 1000.0);
+            if (head < headBase) {
+                headBase = 0L;
             }
-            if (sampleIdx < segmentStart || sampleIdx > written) return false;
+            long playedFrames = Math.max(0L, head - headBase);
+            if (playedFrames > trackFramesWritten) {
+                playedFrames = trackFramesWritten;
+            }
+
+            // Small HAL output compensation (~35ms) clamped to segmentStart
+            long halLatency = localSr / 28L;
+            long sampleIdx = Math.max(segmentStart, segmentStart + playedFrames - halLatency);
+            if (sampleIdx > written) sampleIdx = written;
 
             long minValid = Math.max(segmentStart, written - RING_SIZE);
-            if (sampleIdx < minValid) return false;
+            if (sampleIdx < minValid) sampleIdx = minValid;
 
             long halfSpan = ((long) localStep * N_FFT) / 2L;
             long startSample = sampleIdx - halfSpan;
@@ -257,10 +273,7 @@ public final class RealtimeAudioAnalyzer {
                 UI_RE[i] = emphasized * HANN_WINDOW[i];
                 UI_IM[i] = 0f;
             }
-            copied = true;
         }
-
-        if (!copied) return false;
 
         ensureFilterbank(localSr, localStep);
         fft(UI_RE, UI_IM);
@@ -284,7 +297,9 @@ public final class RealtimeAudioAnalyzer {
         }
 
         long nowNanos = System.nanoTime();
-        double dtSec = lastAnalyzeNanos == 0L ? 0.016 : Math.min(1.0, Math.max(0.0, (nowNanos - lastAnalyzeNanos) / 1e9));
+        double dtSec = lastAnalyzeNanos == 0L
+                ? 0.016
+                : Math.min(1.0, Math.max(0.0, (nowNanos - lastAnalyzeNanos) / 1e9));
         lastAnalyzeNanos = nowNanos;
 
         float decay = (float) Math.pow(10.0, (-RUNNING_MAX_FALL_DB_PER_SEC * dtSec) / 10.0);
@@ -325,24 +340,79 @@ public final class RealtimeAudioAnalyzer {
         return true;
     }
 
-    private static long currentPositionMs() {
-        long base = anchorPosMs;
-        if (base < 0L) return -1L;
-        if (!playing) return base;
-        return base + Math.max(0L, SystemClock.elapsedRealtime() - anchorElapsedMs);
+    private static void prepareTrackLocked(AudioTrack track, int enc) {
+        boolean wake = false;
+        if (activeTrackRef.get() != track) {
+            switchTrackLocked(track);
+            wake = true;
+        }
+        int sr = track.getSampleRate();
+        int ch = track.getChannelCount();
+        if (sr > 0) sampleRate = sr;
+        if (ch > 0) channels = ch;
+        encoding = enc;
+        if (wake) {
+            LiquidGlassTabBar.wakeMiniPlayerVisualizer();
+        }
     }
 
-    private static void setBaseLocked(long posMs) {
-        long latencySamples = Math.round(sampleRate * 0.18);
-        long buffered = Math.max(0L, (written - segmentStart) - latencySamples);
-        long bufferedMs = Math.round((buffered * 1000.0) / Math.max(1, sampleRate));
-        baseMs = posMs - bufferedMs;
+    private static void switchTrackLocked(AudioTrack track) {
+        activeTrackRef = new WeakReference<>(track);
+        int sr = track.getSampleRate();
+        int ch = track.getChannelCount();
+        if (sr > 0) sampleRate = sr;
+        if (ch > 0) channels = ch;
+        encoding = track.getAudioFormat();
+        segmentStart = written;
+        trackFramesWritten = 0L;
+        headBase = readPlaybackHeadSafe(track);
+    }
+
+    private static long readPlaybackHeadSafe(AudioTrack track) {
+        try {
+            if (track.getState() == AudioTrack.STATE_UNINITIALIZED) return 0L;
+            return Integer.toUnsignedLong(track.getPlaybackHeadPosition());
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    private static void pushShortsLocked(short[] src, int offset, int totalShorts, int chCount) {
+        int frames = totalShorts / chCount;
+        float norm = 32768f * chCount;
+        for (int i = 0; i < frames; i++) {
+            int base = offset + i * chCount;
+            float sum = 0f;
+            for (int c = 0; c < chCount; c++) {
+                sum += src[base + c];
+            }
+            RING[(int) (written & RING_MASK)] = sum / norm;
+            written++;
+            trackFramesWritten++;
+        }
+        lastFeedElapsedMs = SystemClock.elapsedRealtime();
+    }
+
+    private static void pushFloatsLocked(float[] src, int offset, int totalFloats, int chCount) {
+        int frames = totalFloats / chCount;
+        for (int i = 0; i < frames; i++) {
+            int base = offset + i * chCount;
+            float sum = 0f;
+            for (int c = 0; c < chCount; c++) {
+                sum += src[base + c];
+            }
+            RING[(int) (written & RING_MASK)] = sum / chCount;
+            written++;
+            trackFramesWritten++;
+        }
+        lastFeedElapsedMs = SystemClock.elapsedRealtime();
     }
 
     private static void resetRingLocked() {
         written = 0L;
         segmentStart = 0L;
-        baseMs = -1L;
+        trackFramesWritten = 0L;
+        headBase = 0L;
         lastFeedElapsedMs = 0L;
         runningMax = RUNNING_MAX_FLOOR;
         bassLevel = 0f;
