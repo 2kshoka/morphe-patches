@@ -1,3 +1,16 @@
+## [1.7.0-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.7...v1.7.0-dev.8) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* Add 'Realtime miniplayer audio visualizer' to expected opt-in ([11d7c81](https://github.com/2kshoka/morphe-patches/commit/11d7c81b42e4ca88fcb883434dd6c582660108d2))
+* Add replaceInstruction import to MiniPlayerVisualizerPatch ([b689481](https://github.com/2kshoka/morphe-patches/commit/b6894816c907c9553320ae8dff5a892147777150))
+* audiovisulizer bugs and compatibility ([288d2f8](https://github.com/2kshoka/morphe-patches/commit/288d2f867a6c8af46110e1a102b65d66f63bbf66))
+
+### ✨ New Features
+
+* Add 'Realtime miniplayer audio visualizer patch ([bb4c68d](https://github.com/2kshoka/morphe-patches/commit/bb4c68d3670760ed3d4abdf0e83ad01a40c766e9))
+* add audio visualizer patch ([35d9387](https://github.com/2kshoka/morphe-patches/commit/35d9387ceb0577bbd132a887f0a082dfdaa7c4e4))
+
 ## [1.7.0-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.6...v1.7.0-dev.7) (2026-12-12)
 
 ### 🐛 Bug Fixes
