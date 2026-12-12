@@ -1,3 +1,9 @@
+## [1.7.0-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.11...v1.7.0-dev.12) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* Updated the mini player visualizer description and default state ([09787c8](https://github.com/2kshoka/morphe-patches/commit/09787c8f9a92625f27625c276689c5f2c1e841db))
+
 ## [1.7.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.10...v1.7.0-dev.11) (2026-12-12)
 
 ### 🐛 Bug Fixes
