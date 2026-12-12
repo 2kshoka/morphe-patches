@@ -44,7 +44,7 @@ val androidAutoHomePatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(soundcloud)
-    category(PRIVACY)
+    category(PLAYBACK)
     dependsOn(originalInput)
     extendWith("extensions/soundcloud.mpe")
 
