@@ -1,3 +1,9 @@
+## [1.7.0-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.12...v1.7.0-dev.13) (2026-12-12)
+
+### 🐛 Bug Fixes
+
+* pallet [#3](https://github.com/2kshoka/morphe-patches/issues/3) ([79add9a](https://github.com/2kshoka/morphe-patches/commit/79add9a3443a3f50cecaa7d048832860b203869d))
+
 ## [1.7.0-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.11...v1.7.0-dev.12) (2026-12-12)
 
 ### 🐛 Bug Fixes
