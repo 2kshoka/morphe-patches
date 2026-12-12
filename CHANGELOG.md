@@ -1,3 +1,9 @@
+## [1.7.0-dev.9](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.8...v1.7.0-dev.9) (2026-12-12)
+
+### ✨ New Features
+
+* add AudioVisualizer patch ([2419b09](https://github.com/2kshoka/morphe-patches/commit/2419b09d3b7f6111e8a4de9f877b02069ba29194))
+
 ## [1.7.0-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.7...v1.7.0-dev.8) (2026-12-12)
 
 ### 🐛 Bug Fixes
