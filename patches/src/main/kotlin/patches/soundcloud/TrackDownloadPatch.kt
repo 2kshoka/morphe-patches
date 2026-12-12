@@ -33,6 +33,7 @@ private const val HELPER = "Lnl/johninnl/soundcloud/TrackDownloadHelper;"
 private const val BRIDGE = "Lnl/johninnl/soundcloud/TrackDownloadBridge;"
 private const val RX_OBS_BRIDGE = "Lnl/johninnl/soundcloud/RxFirstEmissionObserver;"
 private const val RX_COMP_BRIDGE = "Lnl/johninnl/soundcloud/RxCompletableWaitObserver;"
+private const val RX_SINGLE_BRIDGE = "Lnl/johninnl/soundcloud/RxSingleWaitObserver;"
 
 private const val OBJECT = "Ljava/lang/Object;"
 private const val STRING = "Ljava/lang/String;"
@@ -52,6 +53,10 @@ private const val ACTION_BAR_LP = "Landroidx/appcompat/app/ActionBar\$LayoutPara
 private const val OBSERVABLE = "Lio/reactivex/rxjava3/core/Observable;"
 private const val OBSERVABLE_SOURCE = "Lio/reactivex/rxjava3/core/ObservableSource;"
 private const val OBSERVER = "Lio/reactivex/rxjava3/core/Observer;"
+private const val SINGLE = "Lio/reactivex/rxjava3/core/Single;"
+private const val SINGLE_SOURCE = "Lio/reactivex/rxjava3/core/SingleSource;"
+private const val SINGLE_OBSERVER = "Lio/reactivex/rxjava3/core/SingleObserver;"
+private const val SINGLE_MAP = "Lio/reactivex/rxjava3/internal/operators/single/SingleMap;"
 private const val COMPLETABLE = "Lio/reactivex/rxjava3/core/Completable;"
 private const val COMPLETABLE_SOURCE = "Lio/reactivex/rxjava3/core/CompletableSource;"
 private const val COMPLETABLE_OBSERVER = "Lio/reactivex/rxjava3/core/CompletableObserver;"
@@ -72,7 +77,10 @@ private const val FUNCTION0 = "Lkotlin/jvm/functions/Function0;"
 private const val KOTLIN_UNIT = "Lkotlin/Unit;"
 
 private const val DEFAULT_ENGAGEMENTS = "Lcom/soundcloud/android/libs/engagements/DefaultTrackEngagements;"
+private const val DEFAULT_OFFLINE_OPS = "Lcom/soundcloud/android/offline/DefaultOfflineContentOperations;"
 private const val OFFLINE_OPS = "Lcom/soundcloud/android/offline/data/OfflineContentOperations;"
+private const val TRACK_DOWNLOADS_STORAGE = "Lcom/soundcloud/android/offline/data/TrackDownloadsStorage;"
+private const val TRACK_OFFLINE_STATE_PROVIDER = "Lcom/soundcloud/android/offline/TrackOfflineStateProvider;"
 private const val USER_PROFILE_OPS = "Lcom/soundcloud/android/profile/data/UserProfileOperations;"
 private const val PLAYABLE = "Lcom/soundcloud/android/profile/data/UserProfileOperations\$Playable;"
 private const val API_COLLECTION = "Lcom/soundcloud/android/foundation/api/ApiCollection;"
@@ -353,6 +361,25 @@ val trackDownloadPatch = bytecodePatch(
             it.returnType == "V" && it.parameterTypes.isEmpty()
         }
 
+        val singleSourceSubscribe = resolveMethod(SINGLE_SOURCE, "SingleSource.subscribe(SingleObserver)") {
+            it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf(SINGLE_OBSERVER)
+        }
+        val singleSubscribe = resolveMethod(SINGLE, "Single.subscribe(SingleObserver)") {
+            !AccessFlags.ABSTRACT.isSet(it.accessFlags) &&
+                it.name == singleSourceSubscribe.name &&
+                it.returnType == "V" &&
+                it.parameterTypes.map(CharSequence::toString) == listOf(SINGLE_OBSERVER)
+        }
+        val singleOnSubscribe = resolveMethod(SINGLE_OBSERVER, "SingleObserver.onSubscribe") {
+            it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf(DISPOSABLE)
+        }
+        val singleOnSuccess = resolveMethod(SINGLE_OBSERVER, "SingleObserver.onSuccess") {
+            it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf(OBJECT)
+        }
+        val singleOnError = resolveMethod(SINGLE_OBSERVER, "SingleObserver.onError") {
+            it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf(THROWABLE)
+        }
+
         val compSourceSubscribe = resolveMethod(COMPLETABLE_SOURCE, "CompletableSource.subscribe(CompletableObserver)") {
             it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf(COMPLETABLE_OBSERVER)
         }
@@ -390,15 +417,75 @@ val trackDownloadPatch = bytecodePatch(
             }
         ) throw PatchException("OfflineContentOperations.makeTrackAvailableOffline changed")
 
+        if (classDefBy(OFFLINE_OPS).methods.none {
+                it.name == "makeTrackNotAvailableOffline" &&
+                    it.parameterTypes.map(CharSequence::toString) == listOf(URN) &&
+                    it.returnType == COMPLETABLE_SUB_ON
+            }
+        ) throw PatchException("OfflineContentOperations.makeTrackNotAvailableOffline changed")
+
+        val trackDownloadsField = classDefBy(DEFAULT_OFFLINE_OPS).fields.singleOrNull {
+            it.type == TRACK_DOWNLOADS_STORAGE && AccessFlags.PUBLIC.isSet(it.accessFlags)
+        } ?: throw PatchException("DefaultOfflineContentOperations TrackDownloadsStorage field not found")
+
+        val stateProviderSubscribe = resolveMethod(TRACK_OFFLINE_STATE_PROVIDER, "TrackOfflineStateProvider.subscribe") {
+            it.parameterTypes.isEmpty() &&
+                (it.implementation?.instructions?.any { insn ->
+                    insn.methodRef()?.definingClass == TRACK_DOWNLOADS_STORAGE
+                } == true)
+        }
+        val loadDownloadsMapMethod = (stateProviderSubscribe.implementation?.instructions ?: emptyList())
+            .firstNotNullOfOrNull { insn ->
+                insn.methodRef()?.takeIf { ref ->
+                    ref.definingClass == TRACK_DOWNLOADS_STORAGE &&
+                        ref.parameterTypes.isEmpty() &&
+                        (ref.returnType == SINGLE_MAP || ref.returnType == SINGLE)
+                }
+            } ?: throw PatchException("TrackDownloadsStorage downloads map method not found")
+
+        val userProfileDef = classDefBy(USER_PROFILE_OPS)
+        fun assertProfileOp(name: String, paramType: String) {
+            if (userProfileDef.methods.none {
+                    AccessFlags.PUBLIC.isSet(it.accessFlags) &&
+                        it.name == name &&
+                        it.returnType == OBSERVABLE &&
+                        it.parameterTypes.map(CharSequence::toString) == listOf(paramType)
+                }
+            ) throw PatchException("UserProfileOperations.$name($paramType) not found")
+        }
+        assertProfileOp("userTracksLargePage", URN)
+        assertProfileOp("userTracks", STRING)
+        assertProfileOp("userLikes", URN)
+        assertProfileOp("userLikes", STRING)
+        assertProfileOp("userReposts", URN)
+        assertProfileOp("userReposts", STRING)
+
+        val apiCollectionDef = classDefBy(API_COLLECTION)
+        if (apiCollectionDef.methods.none { it.name == "getCollection" && it.parameterTypes.isEmpty() && it.returnType == LIST }) {
+            throw PatchException("ApiCollection.getCollection not found")
+        }
+        if (apiCollectionDef.methods.none { it.name == "getNextPageLink" && it.parameterTypes.isEmpty() && it.returnType == STRING }) {
+            throw PatchException("ApiCollection.getNextPageLink not found")
+        }
+
+        // ВАЖНО: сначала ищем публичный геттер, т.к. Kotlin-поле в Playable может быть private!
         val playableDef = classDefBy(PLAYABLE)
-        val playableTrackField = playableDef.fields.singleOrNull { it.type == TRACK_ITEM }
         val playableTrackGetter = playableDef.methods.singleOrNull {
-            it.returnType == TRACK_ITEM && it.parameterTypes.isEmpty()
+            AccessFlags.PUBLIC.isSet(it.accessFlags) &&
+                it.returnType == TRACK_ITEM &&
+                it.parameterTypes.isEmpty()
+        }
+        val playableTrackField = playableDef.fields.singleOrNull {
+            AccessFlags.PUBLIC.isSet(it.accessFlags) &&
+                it.type == TRACK_ITEM
         }
         val playableToTrackSmali = when {
+            playableTrackGetter != null -> """
+                invoke-virtual {p0}, $PLAYABLE->${playableTrackGetter.name}()$TRACK_ITEM
+                move-result-object v0
+            """
             playableTrackField != null -> "iget-object v0, p0, $PLAYABLE->${playableTrackField.name}:$TRACK_ITEM"
-            playableTrackGetter != null -> "invoke-virtual {p0}, $PLAYABLE->${playableTrackGetter.name}()$TRACK_ITEM\nmove-result-object v0"
-            else -> throw PatchException("UserProfileOperations\$Playable TrackItem accessor not found")
+            else -> throw PatchException("UserProfileOperations\$Playable public TrackItem accessor not found")
         }
 
         val headerClickParamsField = classDefBy(USER_HEADER_ITEM).fields.singleOrNull {
@@ -519,10 +606,6 @@ val trackDownloadPatch = bytecodePatch(
                 return-void
             """
         } else {
-            // R8 вырезал/изменил конструкторы Toolbar$LayoutParams (в 2026.12.x нет ни (III), ни (II)).
-            // Создаём фреймворковый MarginLayoutParams, Toolbar сам сконвертирует его
-            // в свой LayoutParams внутри addView (generateLayoutParams), а gravity и
-            // marginEnd выставляем уже на готовом объекте.
             val gravityField = classDefBy(ACTION_BAR_LP).fields.singleOrNull {
                 it.type == "I" && !AccessFlags.STATIC.isSet(it.accessFlags)
             } ?: throw PatchException("ActionBar\$LayoutParams gravity field not found")
@@ -582,6 +665,22 @@ val trackDownloadPatch = bytecodePatch(
             """)
         }
 
+        mutableClassDefBy(RX_SINGLE_BRIDGE).apply {
+            if (SINGLE_OBSERVER !in interfaces) interfaces.add(SINGLE_OBSERVER)
+            setMethod(methods, type, singleOnSubscribe.name, listOf(DISPOSABLE), "V", AccessFlags.PUBLIC.value, 2, """
+                invoke-virtual {p0, p1}, $RX_SINGLE_BRIDGE->handleSubscribe($OBJECT)V
+                return-void
+            """)
+            setMethod(methods, type, singleOnSuccess.name, listOf(OBJECT), "V", AccessFlags.PUBLIC.value, 2, """
+                invoke-virtual {p0, p1}, $RX_SINGLE_BRIDGE->handleSuccess($OBJECT)V
+                return-void
+            """)
+            setMethod(methods, type, singleOnError.name, listOf(THROWABLE), "V", AccessFlags.PUBLIC.value, 2, """
+                invoke-virtual {p0, p1}, $RX_SINGLE_BRIDGE->handleError($THROWABLE)V
+                return-void
+            """)
+        }
+
         val bridge = mutableClassDefBy(BRIDGE)
         fun staticBridge(
             name: String,
@@ -603,10 +702,35 @@ val trackDownloadPatch = bytecodePatch(
             move-result-object v0
             return-object v0
         """)
+        staticBridge("makeTrackNotAvailableOffline", listOf(OBJECT, OBJECT), OBJECT, 3, """
+            check-cast p0, $OFFLINE_OPS
+            check-cast p1, $URN
+            invoke-interface {p0, p1}, $OFFLINE_OPS->makeTrackNotAvailableOffline($URN)$COMPLETABLE_SUB_ON
+            move-result-object v0
+            return-object v0
+        """)
+        staticBridge("queryTrackDownloadsMapSingle", listOf(OBJECT), OBJECT, 2, """
+            instance-of v0, p0, $DEFAULT_OFFLINE_OPS
+            if-eqz v0, :fallback
+            check-cast p0, $DEFAULT_OFFLINE_OPS
+            iget-object v0, p0, $DEFAULT_OFFLINE_OPS->${trackDownloadsField.name}:$TRACK_DOWNLOADS_STORAGE
+            invoke-interface {v0}, $TRACK_DOWNLOADS_STORAGE->${loadDownloadsMapMethod.name}()${loadDownloadsMapMethod.returnType}
+            move-result-object v0
+            return-object v0
+            :fallback
+            const/4 v0, 0x0
+            return-object v0
+        """)
         staticBridge("subscribeCompletable", listOf(OBJECT, OBJECT), "V", 2, """
             check-cast p0, $COMPLETABLE
             check-cast p1, $COMPLETABLE_OBSERVER
             invoke-virtual {p0, p1}, $COMPLETABLE->${compSubscribe.name}($COMPLETABLE_OBSERVER)V
+            return-void
+        """)
+        staticBridge("subscribeSingle", listOf(OBJECT, OBJECT), "V", 2, """
+            check-cast p0, $SINGLE
+            check-cast p1, $SINGLE_OBSERVER
+            invoke-virtual {p0, p1}, $SINGLE->${singleSubscribe.name}($SINGLE_OBSERVER)V
             return-void
         """)
         staticBridge("subscribeObservable", listOf(OBJECT, OBJECT), "V", 2, """
