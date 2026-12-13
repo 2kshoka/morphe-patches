@@ -1,3 +1,9 @@
+## [1.8.1](https://github.com/2kshoka/morphe-patches/compare/v1.8.0...v1.8.1) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* Wave stability and minor bugs ([2fef284](https://github.com/2kshoka/morphe-patches/commit/2fef284c097a1ba0b9cb7453b361ef3b456671ce))
+
 ## [1.8.0](https://github.com/2kshoka/morphe-patches/compare/v1.7.0...v1.8.0) (2026-12-12)
 
 ### 🐛 Bug Fixes
