@@ -45,7 +45,7 @@ val syncedLyricsPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(soundcloud)
-    category(PLAYER)
+    category(PLAYBACK)
     dependsOn(originalInput)
     extendWith("extensions/soundcloud.mpe")
 
