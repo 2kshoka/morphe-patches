@@ -12,14 +12,14 @@ import java.nio.ShortBuffer;
 import java.util.Arrays;
 
 /**
- * Real-time Mel-spectrum & bass analyzer driven directly by AudioTrack PCM & playback head.
- * Hardcoded parameters: numBars=40, sensitivity=1.1, preemphasis=0.85, tiltMax=10.0.
+ * Real-time Mel-spectrum & bass analyzer driven directly by AudioTrack PCM & interpolated playback head.
+ * Tuned for smooth, stable wave motion without nervous jitter.
  */
 @SuppressWarnings("unused")
 public final class RealtimeAudioAnalyzer {
 
     public static final int NUM_BARS = 40;
-    private static final float SENSITIVITY = 1.1f;
+    private static final float SENSITIVITY = 1.0f;
     private static final float PREEMPHASIS = 0.85f;
     private static final float TILT_MAX = 10.0f;
 
@@ -29,8 +29,11 @@ public final class RealtimeAudioAnalyzer {
     private static final float MIN_DB = -30.0f;
     private static final float RUNNING_MAX_FLOOR = 3.0f;
     private static final double RUNNING_MAX_FALL_DB_PER_SEC = 0.6;
-    private static final double SMOOTH_TAU_SEC = 0.045;
-    private static final double BASS_TAU_SEC = 0.015;
+
+    // Asymmetric temporal smoothing: responsive rise, calm/stable fall
+    private static final double ATTACK_TAU_SEC = 0.065;
+    private static final double RELEASE_TAU_SEC = 0.135;
+    private static final double BASS_TAU_SEC = 0.025;
 
     private static final int RING_SIZE = 0x40000; // 262,144 mono samples
     private static final int RING_MASK = RING_SIZE - 1;
@@ -54,9 +57,10 @@ public final class RealtimeAudioAnalyzer {
     private static long segmentStart;
     private static long trackFramesWritten;
     private static long headBase;
+    private static int segmentEpoch;
     private static long lastFeedElapsedMs;
 
-    // UI-thread FFT & smoothing state
+    // UI-thread FFT, head interpolation & smoothing state
     private static final float[] UI_RE = new float[N_FFT];
     private static final float[] UI_IM = new float[N_FFT];
     private static final float[] UI_RAW_BANDS = new float[NUM_BARS];
@@ -64,6 +68,9 @@ public final class RealtimeAudioAnalyzer {
     private static float runningMax = RUNNING_MAX_FLOOR;
     private static float bassLevel = 0f;
     private static long lastAnalyzeNanos;
+    private static int lastUiEpoch = -1;
+    private static long lastObservedHead = -1L;
+    private static long lastObservedHeadNanos;
 
     private static int fbSampleRate;
     private static int step = 1;
@@ -116,6 +123,7 @@ public final class RealtimeAudioAnalyzer {
                 segmentStart = written;
                 trackFramesWritten = 0L;
                 headBase = head;
+                segmentEpoch++;
             }
         }
     }
@@ -237,6 +245,7 @@ public final class RealtimeAudioAnalyzer {
         if (!trackPlaying && !playing) return false;
         if (SystemClock.elapsedRealtime() - lastFeedElapsedMs > 1500L && !trackPlaying) return false;
 
+        long nowNanos = System.nanoTime();
         int localSr;
         int localStep;
 
@@ -245,15 +254,27 @@ public final class RealtimeAudioAnalyzer {
             localSr = sampleRate;
             localStep = Math.max(1, (int) Math.round(localSr / TARGET_SR));
 
+            if (lastUiEpoch != segmentEpoch || head != lastObservedHead) {
+                lastUiEpoch = segmentEpoch;
+                lastObservedHead = head;
+                lastObservedHeadNanos = nowNanos;
+            }
+
+            long smoothHead = head;
+            if (trackPlaying && lastObservedHeadNanos > 0L) {
+                long dtHeadNanos = Math.max(0L, nowNanos - lastObservedHeadNanos);
+                long extra = Math.min(localSr / 20L, Math.round((dtHeadNanos / 1e9) * localSr));
+                smoothHead = head + extra;
+            }
+
             if (head < headBase) {
                 headBase = 0L;
             }
-            long playedFrames = Math.max(0L, head - headBase);
+            long playedFrames = Math.max(0L, smoothHead - headBase);
             if (playedFrames > trackFramesWritten) {
                 playedFrames = trackFramesWritten;
             }
 
-            // Small HAL output compensation (~35ms) clamped to segmentStart
             long halLatency = localSr / 28L;
             long sampleIdx = Math.max(segmentStart, segmentStart + playedFrames - halLatency);
             if (sampleIdx > written) sampleIdx = written;
@@ -296,7 +317,6 @@ public final class RealtimeAudioAnalyzer {
             UI_RAW_BANDS[b] = sum;
         }
 
-        long nowNanos = System.nanoTime();
         double dtSec = lastAnalyzeNanos == 0L
                 ? 0.016
                 : Math.min(1.0, Math.max(0.0, (nowNanos - lastAnalyzeNanos) / 1e9));
@@ -330,9 +350,13 @@ public final class RealtimeAudioAnalyzer {
             float bassAlpha = (float) (1.0 - Math.exp(-dtSec / BASS_TAU_SEC));
             bassLevel += (rawBass - bassLevel) * bassAlpha;
 
-            float smoothAlpha = (float) (1.0 - Math.exp(-dtSec / SMOOTH_TAU_SEC));
+            float attackAlpha = (float) (1.0 - Math.exp(-dtSec / ATTACK_TAU_SEC));
+            float releaseAlpha = (float) (1.0 - Math.exp(-dtSec / RELEASE_TAU_SEC));
             for (int b = 0; b < NUM_BARS; b++) {
-                UI_SMOOTHED[b] += (UI_RAW_BANDS[b] - UI_SMOOTHED[b]) * smoothAlpha;
+                float cur = UI_SMOOTHED[b];
+                float target = UI_RAW_BANDS[b];
+                float alpha = target >= cur ? attackAlpha : releaseAlpha;
+                UI_SMOOTHED[b] = cur + (target - cur) * alpha;
             }
         }
 
@@ -366,6 +390,7 @@ public final class RealtimeAudioAnalyzer {
         segmentStart = written;
         trackFramesWritten = 0L;
         headBase = readPlaybackHeadSafe(track);
+        segmentEpoch++;
     }
 
     private static long readPlaybackHeadSafe(AudioTrack track) {
@@ -413,6 +438,7 @@ public final class RealtimeAudioAnalyzer {
         segmentStart = 0L;
         trackFramesWritten = 0L;
         headBase = 0L;
+        segmentEpoch++;
         lastFeedElapsedMs = 0L;
         runningMax = RUNNING_MAX_FLOOR;
         bassLevel = 0f;

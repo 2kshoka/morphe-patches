@@ -269,6 +269,10 @@ public final class LiquidGlassTabBar {
         private final float[] tmpW = new float[1];
 
         private final HashSet<View> ancestorSet = new HashSet<>();
+        private final ArrayList<View> baseChain = new ArrayList<>();
+        private final int[] tmpLoc3 = new int[2];
+        private Drawable themeWindowBg;
+        private boolean baseLogged = false;
         private final WeakHashMap<View, Drawable> miniOriginalBg = new WeakHashMap<>();
         private final WeakHashMap<View, MiniPlayerGlassDrawable> miniDrawables = new WeakHashMap<>();
         private ViewGroup miniPager;
@@ -1572,6 +1576,56 @@ public final class LiquidGlassTabBar {
             }
         }
 
+                private void drawBackdropBase(Canvas c, View content, int winLeft, int winTop, int rootW, int rootH) {
+            baseChain.clear();
+            ViewParent p = content.getParent();
+            while (p instanceof View) {
+                baseChain.add((View) p);
+                p = p.getParent();
+            }
+            boolean any = false;
+            for (int i = baseChain.size() - 1; i >= 0; i--) {
+                View a = baseChain.get(i);
+                Drawable d = a.getBackground();
+                if (d == null || d.getBounds().isEmpty()) continue;
+                a.getLocationInWindow(tmpLoc3);
+                int save = c.save();
+                c.translate(tmpLoc3[0] - winLeft, tmpLoc3[1] - winTop);
+                d.draw(c);
+                c.restoreToCount(save);
+                any = true;
+            }
+            if (!any) {
+                if (themeWindowBg == null) {
+                    try {
+                        TypedValue tv = new TypedValue();
+                        Context ctx = content.getContext();
+                        if (ctx.getTheme().resolveAttribute(android.R.attr.windowBackground, tv, true)) {
+                            if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT
+                                    && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                                themeWindowBg = new ColorDrawable(tv.data);
+                            } else if (tv.resourceId != 0) {
+                                themeWindowBg = ctx.getDrawable(tv.resourceId);
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (themeWindowBg != null) {
+                    themeWindowBg.setBounds(0, 0, rootW, rootH);
+                    int save = c.save();
+                    c.translate(-winLeft, -winTop);
+                    themeWindowBg.draw(c);
+                    c.restoreToCount(save);
+                    any = true;
+                }
+            }
+            if (!baseLogged) {
+                baseLogged = true;
+                Log.i(TAG, "backdrop base drawn: " + any + ", parents with background: " + baseChain.size());
+            }
+                }
+
         private void captureBackdrop(RenderNode node, int winLeft, int winTop, int w, int h,
                                      View root, int rootW, int rootH) {
             if (w <= 0 || h <= 0) return;
@@ -1591,7 +1645,8 @@ public final class LiquidGlassTabBar {
 
             capturing = true;
             Canvas c = node.beginRecording(w, h);
-            try {
+              try {
+                drawBackdropBase(c, content, winLeft, winTop, rootW, rootH);
                 c.translate(dx, dy);
                 drawViewExcludingTargets(c, content, rl, rt, rr, rb, rootW, rootH);
             } catch (Throwable t) {

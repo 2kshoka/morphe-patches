@@ -1,4 +1,10 @@
-## [1.8.0-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.7.0...v1.8.0-dev.1) (2026-12-12)
+## [1.8.1](https://github.com/2kshoka/morphe-patches/compare/v1.8.0...v1.8.1) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* Wave stability and minor bugs ([2fef284](https://github.com/2kshoka/morphe-patches/commit/2fef284c097a1ba0b9cb7453b361ef3b456671ce))
+
+## [1.8.0](https://github.com/2kshoka/morphe-patches/compare/v1.7.0...v1.8.0) (2026-12-12)
 
 ### 🐛 Bug Fixes
 
@@ -17,6 +23,7 @@
 * add audio visualizer patch ([35d9387](https://github.com/2kshoka/morphe-patches/commit/35d9387ceb0577bbd132a887f0a082dfdaa7c4e4))
 * add AudioVisualizer patch ([2419b09](https://github.com/2kshoka/morphe-patches/commit/2419b09d3b7f6111e8a4de9f877b02069ba29194))
 * Map patch names to categories for SoundCloud patches ([8cdb7fb](https://github.com/2kshoka/morphe-patches/commit/8cdb7fbd7fca4503624193131c7ed1779d3b3e3f))
+* Merge pull request [#4](https://github.com/2kshoka/morphe-patches/issues/4) from 2kshoka/dev ([d0fa924](https://github.com/2kshoka/morphe-patches/commit/d0fa924956372e19cb2d5dafa675d698922ed5f1))
 
 ## [1.7.0-dev.15](https://github.com/2kshoka/morphe-patches/compare/v1.7.0-dev.14...v1.7.0-dev.15) (2026-12-12)
 
