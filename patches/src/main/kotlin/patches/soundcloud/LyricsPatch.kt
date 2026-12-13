@@ -6,8 +6,6 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
-import app.morphe.patcher.extensions.InstructionExtensions.removeInstructions
-import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
@@ -106,14 +104,36 @@ val syncedLyricsPatch = bytecodePatch(
             """.trimIndent(),
         )
 
-        // Populate LyricsBridge seek stubs without reflection or hardcoded method names.
-        patchSeekBridge("invokeLocalSeek", localPlaybackCls, localSeekMethod.name)
-        patchSeekBridge("invokeExoSeek", baseExoCls, exoSeekMethod.name)
+        // Rebuild seek bridges with guaranteed register counts: v0 local, p0=v1, p1=v2, p2=v3
+        replaceStubMethod(
+            "invokeLocalSeek",
+            registerCount = 4,
+            smaliBody = """
+                instance-of v0, p0, $localPlaybackCls
+                if-eqz v0, :done
+                check-cast p0, $localPlaybackCls
+                invoke-virtual { p0, p1, p2 }, $localPlaybackCls->${localSeekMethod.name}(J)V
+                :done
+                return-void
+            """,
+        )
+        replaceStubMethod(
+            "invokeExoSeek",
+            registerCount = 4,
+            smaliBody = """
+                instance-of v0, p0, $baseExoCls
+                if-eqz v0, :done
+                check-cast p0, $baseExoCls
+                invoke-virtual { p0, p1, p2 }, $baseExoCls->${exoSeekMethod.name}(J)V
+                :done
+                return-void
+            """,
+        )
 
-        // 3. Intercept standard Android SDK MediaSession.setMetadata & setPlaybackState (Rule 2).
+        // 3. Intercept standard Android SDK MediaSession.setMetadata & setPlaybackState
         interceptPlatformMediaSession()
 
-        // 4. Resolve PlayerTrackState & TrackItem accessors dynamically and populate LyricsBridge extractor stubs.
+        // 4. Resolve PlayerTrackState & TrackItem accessors dynamically and rebuild extractor stubs cleanly
         val playerTrackStateCls = "${SC_ROOT}playback/ui/PlayerTrackState;"
         val trackItemCls = "${SC_ROOT}foundation/domain/tracks/TrackItem;"
         val stateClassDef = mutableClassDefBy(playerTrackStateCls)
@@ -127,59 +147,148 @@ val syncedLyricsPatch = bytecodePatch(
         ).uniqueMatch().method
         val isCurrentField = resolveFirstBooleanFieldAfterString(stateToString, playerTrackStateCls, ", isCurrentTrack=")
 
-        patchObjectFieldExtractor("extractTrackItem", playerTrackStateCls, trackItemField.name, trackItemCls)
-        patchBooleanFieldExtractor("extractIsCurrentTrack", playerTrackStateCls, isCurrentField.name)
+        // registerCount = 3 => locals v0, v1; p0 = v2 (zero collision)
+        replaceStubMethod(
+            "extractTrackItem",
+            registerCount = 3,
+            smaliBody = """
+                instance-of v0, p0, $playerTrackStateCls
+                if-eqz v0, :ret_null
+                check-cast p0, $playerTrackStateCls
+                iget-object v0, p0, $playerTrackStateCls->${trackItemField.name}:$trackItemCls
+                return-object v0
+                :ret_null
+                const/4 v0, 0x0
+                return-object v0
+            """,
+        )
+        replaceStubMethod(
+            "extractIsCurrentTrack",
+            registerCount = 3,
+            smaliBody = """
+                instance-of v0, p0, $playerTrackStateCls
+                if-eqz v0, :ret_false
+                check-cast p0, $playerTrackStateCls
+                iget-boolean v0, p0, $playerTrackStateCls->${isCurrentField.name}:Z
+                return v0
+                :ret_false
+                const/4 v0, 0x0
+                return v0
+            """,
+        )
 
-        // TrackItem public getters (un-obfuscated Kotlin getters, verified against TrackItem.smali).
         val urnCls = "${SC_ROOT}foundation/domain/TrackUrn;"
-        patchStringGetterBridge("extractTrackTitle", trackItemCls, "getTitle", "Ljava/lang/String;")
-        patchStringGetterBridge("extractTrackArtist", trackItemCls, "getCreatorName", "Ljava/lang/String;")
-        patchLongGetterBridge("extractTrackDuration", trackItemCls, "getFullDuration")
-        patchUrnBridge("extractTrackUrn", trackItemCls, "getUrn", urnCls)
+        replaceStubMethod(
+            "extractTrackTitle",
+            registerCount = 3,
+            smaliBody = """
+                instance-of v0, p0, $trackItemCls
+                if-eqz v0, :ret_null
+                check-cast p0, $trackItemCls
+                invoke-virtual { p0 }, $trackItemCls->getTitle()Ljava/lang/String;
+                move-result-object v0
+                return-object v0
+                :ret_null
+                const/4 v0, 0x0
+                return-object v0
+            """,
+        )
+        replaceStubMethod(
+            "extractTrackArtist",
+            registerCount = 3,
+            smaliBody = """
+                instance-of v0, p0, $trackItemCls
+                if-eqz v0, :ret_null
+                check-cast p0, $trackItemCls
+                invoke-virtual { p0 }, $trackItemCls->getCreatorName()Ljava/lang/String;
+                move-result-object v0
+                return-object v0
+                :ret_null
+                const/4 v0, 0x0
+                return-object v0
+            """,
+        )
+        // registerCount = 4 => locals v0..v2 (v0..v1 safe for J return); p0 = v3
+        replaceStubMethod(
+            "extractTrackDuration",
+            registerCount = 4,
+            smaliBody = """
+                instance-of v0, p0, $trackItemCls
+                if-eqz v0, :ret_zero
+                check-cast p0, $trackItemCls
+                invoke-virtual { p0 }, $trackItemCls->getFullDuration()J
+                move-result-wide v0
+                return-wide v0
+                :ret_zero
+                const-wide/16 v0, 0x0
+                return-wide v0
+            """,
+        )
+        replaceStubMethod(
+            "extractTrackUrn",
+            registerCount = 3,
+            smaliBody = """
+                instance-of v0, p0, $trackItemCls
+                if-eqz v0, :ret_null
+                check-cast p0, $trackItemCls
+                invoke-virtual { p0 }, $trackItemCls->getUrn()$urnCls
+                move-result-object v0
+                if-eqz v0, :ret_null
+                invoke-virtual { v0 }, Ljava/lang/Object;->toString()Ljava/lang/String;
+                move-result-object v0
+                return-object v0
+                :ret_null
+                const/4 v0, 0x0
+                return-object v0
+            """,
+        )
 
-        // 5. Hook TrackPagePresenter lifecycle (bind, select, deselect, slide) without hardcoded R8 names.
+        // 5. Hook TrackPagePresenter lifecycle (public methods only)
         val presenterCls = "${SC_ROOT}playback/ui/TrackPagePresenter;"
         val playerItemCls = "${SC_ROOT}playback/ui/PlayerItem;"
         val playQueueItemCls = "${SC_ROOT}foundation/playqueue/PlayQueueItem;"
+        val presenterMut = mutableClassDefBy(presenterCls)
 
-        Fingerprint(
-            definingClass = presenterCls,
-            returnType = "V",
-            parameters = listOf("Landroid/view/View;", playerItemCls),
-        ).uniqueMatch().method.addInstruction(
+        presenterMut.methods.singleOrNull { m ->
+            m.implementation != null &&
+                AccessFlags.PUBLIC.isSet(m.accessFlags) &&
+                m.returnType == "V" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", playerItemCls)
+        }?.addInstruction(
             0,
             "invoke-static/range { p1 .. p2 }, $BRIDGE->onBindPlayerPage(Landroid/view/View;Ljava/lang/Object;)V",
-        )
+        ) ?: throw PatchException("TrackPagePresenter bind(View, PlayerItem) not found")
 
-        Fingerprint(
-            definingClass = presenterCls,
-            returnType = "V",
-            parameters = listOf("Landroid/view/View;", playQueueItemCls),
-        ).uniqueMatch().method.addInstruction(
+        presenterMut.methods.singleOrNull { m ->
+            m.implementation != null &&
+                AccessFlags.PUBLIC.isSet(m.accessFlags) &&
+                m.returnType == "V" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", playQueueItemCls)
+        }?.addInstruction(
             0,
             "invoke-static/range { p1 .. p1 }, $BRIDGE->onPageSelected(Landroid/view/View;)V",
-        )
+        ) ?: throw PatchException("TrackPagePresenter select(View, PlayQueueItem) not found")
 
-        val presenterMut = mutableClassDefBy(presenterCls)
-        val deselectMethod = presenterMut.methods.singleOrNull { m ->
+        presenterMut.methods.singleOrNull { m ->
             m.implementation != null &&
+                AccessFlags.PUBLIC.isSet(m.accessFlags) &&
                 m.returnType == "V" &&
                 m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;") &&
                 m.name != "onClick"
-        } ?: throw PatchException("TrackPagePresenter deselect(View) method not found or ambiguous")
-        deselectMethod.addInstruction(
+        }?.addInstruction(
             0,
             "invoke-static/range { p1 .. p1 }, $BRIDGE->onPageDeselected(Landroid/view/View;)V",
-        )
+        ) ?: throw PatchException("TrackPagePresenter deselect(View) not found")
 
-        Fingerprint(
-            definingClass = presenterCls,
-            returnType = "V",
-            parameters = listOf("Landroid/view/View;", "F"),
-        ).uniqueMatch().method.addInstruction(
+        presenterMut.methods.singleOrNull { m ->
+            m.implementation != null &&
+                AccessFlags.PUBLIC.isSet(m.accessFlags) &&
+                m.returnType == "V" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", "F")
+        }?.addInstruction(
             0,
             "invoke-static/range { p1 .. p2 }, $BRIDGE->onPlayerSlide(Landroid/view/View;F)V",
-        )
+        ) ?: throw PatchException("TrackPagePresenter slide(View, float) not found")
 
         // 6. Guard LockableBottomSheetBehavior so swiping down inside open lyrics closes lyrics instead of collapsing player.
         val behaviorCls = "${SC_ROOT}playback/ui/LockableBottomSheetBehavior;"
@@ -329,154 +438,27 @@ private fun resolveFirstBooleanFieldAfterString(
     throw PatchException("Could not resolve boolean field after '$marker' in $owner")
 }
 
-private fun app.morphe.patcher.patch.BytecodePatchContext.bridgeMethod(name: String): MutableMethod =
-    mutableClassDefBy(BRIDGE).methods.single { it.name == name }
-
-private fun app.morphe.patcher.patch.BytecodePatchContext.patchSeekBridge(
-    bridgeMethodName: String,
-    targetClass: String,
-    targetMethodName: String,
+private fun app.morphe.patcher.patch.BytecodePatchContext.replaceStubMethod(
+    methodName: String,
+    registerCount: Int,
+    smaliBody: String,
 ) {
-    val m = bridgeMethod(bridgeMethodName)
-    val count = m.instructions.count()
-    if (count > 1) m.removeInstructions(1, count - 1)
-    m.replaceInstruction(0, "check-cast p0, $targetClass")
-    m.addInstructions(
-        1,
-        """
-            invoke-virtual { p0, p1, p2 }, $targetClass->$targetMethodName(J)V
-            return-void
-        """.trimIndent(),
-    )
-}
-
-private fun app.morphe.patcher.patch.BytecodePatchContext.patchObjectFieldExtractor(
-    bridgeMethodName: String,
-    targetClass: String,
-    fieldName: String,
-    fieldType: String,
-) {
-    val m = bridgeMethod(bridgeMethodName)
-    val count = m.instructions.count()
-    if (count > 1) m.removeInstructions(1, count - 1)
-    m.replaceInstruction(0, "const/4 v0, 0x0")
-    m.addInstructionsWithLabels(
-        1,
-        """
-            instance-of v0, p0, $targetClass
-            if-eqz v0, :ret_null
-            check-cast p0, $targetClass
-            iget-object v0, p0, $targetClass->$fieldName:$fieldType
-            return-object v0
-            :ret_null
-            const/4 v0, 0x0
-            return-object v0
-        """.trimIndent(),
-    )
-}
-
-private fun app.morphe.patcher.patch.BytecodePatchContext.patchBooleanFieldExtractor(
-    bridgeMethodName: String,
-    targetClass: String,
-    fieldName: String,
-) {
-    val m = bridgeMethod(bridgeMethodName)
-    val count = m.instructions.count()
-    if (count > 1) m.removeInstructions(1, count - 1)
-    m.replaceInstruction(0, "const/4 v0, 0x0")
-    m.addInstructionsWithLabels(
-        1,
-        """
-            instance-of v0, p0, $targetClass
-            if-eqz v0, :ret_false
-            check-cast p0, $targetClass
-            iget-boolean v0, p0, $targetClass->$fieldName:Z
-            return v0
-            :ret_false
-            const/4 v0, 0x0
-            return v0
-        """.trimIndent(),
-    )
-}
-
-private fun app.morphe.patcher.patch.BytecodePatchContext.patchStringGetterBridge(
-    bridgeMethodName: String,
-    targetClass: String,
-    getterName: String,
-    returnType: String,
-) {
-    val m = bridgeMethod(bridgeMethodName)
-    val count = m.instructions.count()
-    if (count > 1) m.removeInstructions(1, count - 1)
-    m.replaceInstruction(0, "const/4 v0, 0x0")
-    m.addInstructionsWithLabels(
-        1,
-        """
-            instance-of v0, p0, $targetClass
-            if-eqz v0, :ret_null
-            check-cast p0, $targetClass
-            invoke-virtual { p0 }, $targetClass->$getterName()$returnType
-            move-result-object v0
-            return-object v0
-            :ret_null
-            const/4 v0, 0x0
-            return-object v0
-        """.trimIndent(),
-    )
-}
-
-private fun app.morphe.patcher.patch.BytecodePatchContext.patchLongGetterBridge(
-    bridgeMethodName: String,
-    targetClass: String,
-    getterName: String,
-) {
-    val m = bridgeMethod(bridgeMethodName)
-    val count = m.instructions.count()
-    if (count > 1) m.removeInstructions(1, count - 1)
-    m.replaceInstruction(0, "const-wide/16 v0, 0x0")
-    m.addInstructionsWithLabels(
-        1,
-        """
-            instance-of v0, p0, $targetClass
-            if-eqz v0, :ret_zero
-            check-cast p0, $targetClass
-            invoke-virtual { p0 }, $targetClass->$getterName()J
-            move-result-wide v0
-            return-wide v0
-            :ret_zero
-            const-wide/16 v0, 0x0
-            return-wide v0
-        """.trimIndent(),
-    )
-}
-
-private fun app.morphe.patcher.patch.BytecodePatchContext.patchUrnBridge(
-    bridgeMethodName: String,
-    targetClass: String,
-    getterName: String,
-    urnClass: String,
-) {
-    val m = bridgeMethod(bridgeMethodName)
-    val count = m.instructions.count()
-    if (count > 1) m.removeInstructions(1, count - 1)
-    m.replaceInstruction(0, "const/4 v0, 0x0")
-    m.addInstructionsWithLabels(
-        1,
-        """
-            instance-of v0, p0, $targetClass
-            if-eqz v0, :ret_null
-            check-cast p0, $targetClass
-            invoke-virtual { p0 }, $targetClass->$getterName()$urnClass
-            move-result-object v0
-            if-eqz v0, :ret_null
-            invoke-virtual { v0 }, Ljava/lang/Object;->toString()Ljava/lang/String;
-            move-result-object v0
-            return-object v0
-            :ret_null
-            const/4 v0, 0x0
-            return-object v0
-        """.trimIndent(),
-    )
+    val mutCls = mutableClassDefBy(BRIDGE)
+    val orig = mutCls.methods.singleOrNull { it.name == methodName }
+        ?: throw PatchException("LyricsBridge stub not found: $methodName")
+    val newMethod = ImmutableMethod(
+        orig.definingClass,
+        orig.name,
+        orig.parameterTypes.map { ImmutableMethodParameter(it.toString(), null, null) },
+        orig.returnType,
+        AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+        null,
+        null,
+        MutableMethodImplementation(registerCount),
+    ).toMutable()
+    newMethod.addInstructionsWithLabels(0, smaliBody.trimIndent())
+    mutCls.methods.remove(orig)
+    mutCls.methods.add(newMethod)
 }
 
 private fun app.morphe.patcher.patch.BytecodePatchContext.interceptPlatformMediaSession() {
