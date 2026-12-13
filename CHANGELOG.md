@@ -1,3 +1,10 @@
+## [1.9.0-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.1...v1.9.0-dev.2) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* Add InstructionExtensions import to LyricsPatch.kt ([be1a952](https://github.com/2kshoka/morphe-patches/commit/be1a952c02e0b42bb9acabdd20f1808a0b3f21cc))
+* fix sc crush ([c25d686](https://github.com/2kshoka/morphe-patches/commit/c25d6866e32989ed46ebb2e3fddf48b7511014b5))
+
 ## [1.9.0-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.8.1...v1.9.0-dev.1) (2026-12-13)
 
 ### 🐛 Bug Fixes
