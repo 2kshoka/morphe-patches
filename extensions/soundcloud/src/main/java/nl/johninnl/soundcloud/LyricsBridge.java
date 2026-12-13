@@ -3,6 +3,7 @@ package nl.johninnl.soundcloud.lyrics;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -12,6 +13,8 @@ import java.util.WeakHashMap;
 
 @SuppressWarnings("unused")
 public final class LyricsBridge {
+
+    private static final String TAG = "MorpheLyrics";
 
     private static final WeakHashMap<View, LyricsOverlayController> CONTROLLERS = new WeakHashMap<>();
     private static volatile WeakReference<Object> activeLocalPlayback = new WeakReference<>(null);
@@ -27,7 +30,6 @@ public final class LyricsBridge {
     private static volatile String metaArtist = "";
     private static volatile long metaDurationMs;
 
-    // Track per-gesture state for BelowThisTrack NestedScrollView conflict avoidance
     private static float detailsDownX;
     private static float detailsDownY;
     private static boolean detailsDownInTriggerZone;
@@ -102,14 +104,18 @@ public final class LyricsBridge {
         long clamped = Math.max(0L, positionMs);
         lastPositionMs = clamped;
         lastUpdateElapsedMs = android.os.SystemClock.elapsedRealtime();
-        Object local = activeLocalPlayback.get();
-        if (local != null) {
-            invokeLocalSeek(local, clamped);
-            return;
-        }
-        Object exo = activeExoPlayer.get();
-        if (exo != null) {
-            invokeExoSeek(exo, clamped);
+        try {
+            Object local = activeLocalPlayback.get();
+            if (local != null) {
+                invokeLocalSeek(local, clamped);
+                return;
+            }
+            Object exo = activeExoPlayer.get();
+            if (exo != null) {
+                invokeExoSeek(exo, clamped);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "seekTo error", t);
         }
     }
 
@@ -117,55 +123,71 @@ public final class LyricsBridge {
 
     public static void onBindPlayerPage(View pageView, Object playerTrackState) {
         if (pageView == null) return;
-        LyricsOverlayController ctrl = CONTROLLERS.get(pageView);
-        if (ctrl == null) {
-            ctrl = new LyricsOverlayController(pageView);
-            CONTROLLERS.put(pageView, ctrl);
-        }
+        try {
+            LyricsOverlayController ctrl = CONTROLLERS.get(pageView);
+            if (ctrl == null) {
+                ctrl = new LyricsOverlayController(pageView);
+                CONTROLLERS.put(pageView, ctrl);
+            }
 
-        Object trackItem = extractTrackItem(playerTrackState);
-        boolean isCurrent = extractIsCurrentTrack(playerTrackState);
-        if (trackItem != null) {
-            String title = extractTrackTitle(trackItem);
-            String artist = extractTrackArtist(trackItem);
-            long dur = extractTrackDuration(trackItem);
-            String urn = extractTrackUrn(trackItem);
-            ctrl.bindTrack(new LyricsModels.TrackInfo(urn, title, artist, dur));
-        } else if (isCurrent && !metaTitle.isEmpty()) {
-            ctrl.bindTrack(new LyricsModels.TrackInfo("", metaTitle, metaArtist, metaDurationMs));
-        }
+            Object trackItem = extractTrackItem(playerTrackState);
+            boolean isCurrent = extractIsCurrentTrack(playerTrackState);
+            if (trackItem != null) {
+                String title = extractTrackTitle(trackItem);
+                String artist = extractTrackArtist(trackItem);
+                long dur = extractTrackDuration(trackItem);
+                String urn = extractTrackUrn(trackItem);
+                ctrl.bindTrack(new LyricsModels.TrackInfo(urn, title, artist, dur));
+            } else if (isCurrent && !metaTitle.isEmpty()) {
+                ctrl.bindTrack(new LyricsModels.TrackInfo("", metaTitle, metaArtist, metaDurationMs));
+            }
 
-        if (isCurrent) {
-            activePageController = new WeakReference<>(ctrl);
+            if (isCurrent) {
+                activePageController = new WeakReference<>(ctrl);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "onBindPlayerPage error", t);
         }
     }
 
     public static void onPageSelected(View pageView) {
         if (pageView == null) return;
-        LyricsOverlayController prev = activePageController.get();
-        LyricsOverlayController next = CONTROLLERS.get(pageView);
-        if (prev != null && prev != next) {
-            prev.onPageDeselected();
-        }
-        if (next != null) {
-            activePageController = new WeakReference<>(next);
-            next.onPageSelected();
+        try {
+            LyricsOverlayController prev = activePageController.get();
+            LyricsOverlayController next = CONTROLLERS.get(pageView);
+            if (prev != null && prev != next) {
+                prev.onPageDeselected();
+            }
+            if (next != null) {
+                activePageController = new WeakReference<>(next);
+                next.onPageSelected();
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "onPageSelected error", t);
         }
     }
 
     public static void onPageDeselected(View pageView) {
         if (pageView == null) return;
-        LyricsOverlayController ctrl = CONTROLLERS.get(pageView);
-        if (ctrl != null) {
-            ctrl.onPageDeselected();
+        try {
+            LyricsOverlayController ctrl = CONTROLLERS.get(pageView);
+            if (ctrl != null) {
+                ctrl.onPageDeselected();
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "onPageDeselected error", t);
         }
     }
 
     public static void onPlayerSlide(View pageView, float slideOffset) {
         if (pageView == null) return;
-        LyricsOverlayController ctrl = CONTROLLERS.get(pageView);
-        if (ctrl != null) {
-            ctrl.onPlayerSlide(slideOffset);
+        try {
+            LyricsOverlayController ctrl = CONTROLLERS.get(pageView);
+            if (ctrl != null) {
+                ctrl.onPlayerSlide(slideOffset);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "onPlayerSlide error", t);
         }
     }
 
@@ -192,7 +214,6 @@ public final class LyricsBridge {
                 float dx = ev.getX() - detailsDownX;
                 float dy = ev.getY() - detailsDownY;
                 int slop = ViewConfiguration.get(detailsScrollView.getContext()).getScaledTouchSlop();
-                // Block NestedScrollView from stealing upward swipe on the artwork area
                 return -dy > slop && Math.abs(dy) > Math.abs(dx) * 1.15f;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
@@ -203,38 +224,38 @@ public final class LyricsBridge {
         }
     }
 
-    // ---------------------------------------------------------------- Patch-Filled Stubs (No R8 hardcode)
-    // Kept public on purpose: private empty stubs can be inlined by D8/R8 before LyricsPatch.kt rewrites them.
+    // ---------------------------------------------------------------- Patch-Filled Stubs
+    // Kept public and non-constant so R8/D8 won't inline or fold them before LyricsPatch.kt replaces them.
 
     public static void invokeLocalSeek(Object localPlayback, long positionMs) {
-        // Replaced at patch time by LyricsPatch.kt
+        if (positionMs == Long.MIN_VALUE && localPlayback != null) localPlayback.hashCode();
     }
 
     public static void invokeExoSeek(Object baseExoPlayer, long positionMs) {
-        // Replaced at patch time by LyricsPatch.kt
+        if (positionMs == Long.MIN_VALUE && baseExoPlayer != null) baseExoPlayer.hashCode();
     }
 
     public static Object extractTrackItem(Object playerTrackState) {
-        return null; // Replaced at patch time by LyricsPatch.kt
+        return playerTrackState == null ? null : new Object();
     }
 
     public static boolean extractIsCurrentTrack(Object playerTrackState) {
-        return false; // Replaced at patch time by LyricsPatch.kt
+        return System.nanoTime() == 0L && playerTrackState != null;
     }
 
     public static String extractTrackTitle(Object trackItem) {
-        return null; // Replaced at patch time by LyricsPatch.kt
+        return trackItem == null ? null : "";
     }
 
     public static String extractTrackArtist(Object trackItem) {
-        return null; // Replaced at patch time by LyricsPatch.kt
+        return trackItem == null ? null : "";
     }
 
     public static long extractTrackDuration(Object trackItem) {
-        return 0L; // Replaced at patch time by LyricsPatch.kt
+        return trackItem == null ? -1L : 0L;
     }
 
     public static String extractTrackUrn(Object trackItem) {
-        return null; // Replaced at patch time by LyricsPatch.kt
+        return trackItem == null ? null : "";
     }
 }
