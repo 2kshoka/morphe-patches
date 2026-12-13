@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.8.1",
+  "version": "1.9.0-dev.1",
   "patches": [
     {
       "name": "AMOLED dark theme",
@@ -447,6 +447,40 @@
     {
       "name": "Sleep timer in track menu",
       "description": "Adds a customizable sleep timer to SoundCloud with a circular time selector, saved presets, and one-tap controls to start, stop, or extend playback time.",
+      "default": true,
+      "category": "Playback & Features",
+      "compatiblePackages": [
+        {
+          "packageName": "com.soundcloud.android",
+          "name": "SoundCloud",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": null,
+          "signatures": [
+            "aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2"
+          ],
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "2026.12.03-release",
+              "versionCodes": {
+                "ARM64_V8A": 384050,
+                "ARMEABI_V7A": 384050,
+                "X86_64": 384050,
+                "X86": 384050
+              },
+              "isExperimental": false,
+              "minSdk": 29,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "Synced Lyrics Overlay",
+      "description": "Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, offline ICU romanization, 50ms sync offset, and scroll-to-seek.",
       "default": true,
       "category": "Playback & Features",
       "compatiblePackages": [

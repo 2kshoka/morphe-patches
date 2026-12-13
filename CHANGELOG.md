@@ -1,3 +1,14 @@
+## [1.9.0-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.8.1...v1.9.0-dev.1) (2026-12-13)
+
+### 🐛 Bug Fixes
+
+* Clean up imports in LyricsPatch.kt ([ecb4f79](https://github.com/2kshoka/morphe-patches/commit/ecb4f79bb71626ab147e3a4ccaed35fa227c5809))
+
+### ✨ New Features
+
+* Lyrics test ([6ddb7ca](https://github.com/2kshoka/morphe-patches/commit/6ddb7ca565170fba6f6d200436b6e499ceece0eb))
+* test lyrics patch ([0dfa24f](https://github.com/2kshoka/morphe-patches/commit/0dfa24f3cca4804e912f7ba312bd2c20867ca0d6))
+
 ## [1.8.1](https://github.com/2kshoka/morphe-patches/compare/v1.8.0...v1.8.1) (2026-12-13)
 
 ### 🐛 Bug Fixes
