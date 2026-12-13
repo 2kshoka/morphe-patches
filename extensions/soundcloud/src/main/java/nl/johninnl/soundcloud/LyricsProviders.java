@@ -30,10 +30,11 @@ public final class LyricsProviders {
         void onResult(LyricsModels.LyricsData data, boolean fromNetworkError);
     }
 
-    private static final int TIMEOUT_MS = 7500;
+    private static final int TIMEOUT_MS = 3500;
+    private static final long OVERALL_DEADLINE_MS = 8500L;
     private static final String USER_AGENT = "MorpheSoundCloudLyrics/1.0 (Android)";
-    private static final Pattern LRC_TS = Pattern.compile("\\G\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?]");
-    private static final Pattern INLINE_WORD_TAG = Pattern.compile("<\\d{1,3}:\\d{2}(?:\\.\\d{1,3})?>");
+    private static final Pattern LRC_TS = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]");
+    private static final Pattern INLINE_WORD_TAG = Pattern.compile("<\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?>");
 
     private static final ExecutorService EXEC = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "morphe-lyrics-net");
@@ -47,14 +48,12 @@ public final class LyricsProviders {
         if (track == null || !track.isValid() || cb == null) return;
         final String key = LyricsNormalizer.buildCacheKey(track.artist, track.title);
 
-        // 1. Check cache before any network call.
         LyricsModels.LyricsData cached = LyricsCache.get(ctx, key);
         if (cached != null && cached.hasContent()) {
             MAIN.post(() -> cb.onResult(cached, false));
             return;
         }
 
-        // 2. Deduplicate simultaneous requests for the same track.
         synchronized (IN_FLIGHT) {
             List<Callback> waiters = IN_FLIGHT.get(key);
             if (waiters != null) {
@@ -107,24 +106,36 @@ public final class LyricsProviders {
     }
 
     private static FetchOutcome fetchFromSources(LyricsModels.TrackInfo track) {
+        long deadline = android.os.SystemClock.elapsedRealtime() + OVERALL_DEADLINE_MS;
         List<LyricsNormalizer.SearchCandidate> candidates =
                 LyricsNormalizer.buildSearchCandidates(track.artist, track.title);
+
+        boolean anyServerResponded = false;
         boolean anyNetworkError = false;
         LyricsModels.LyricsData plainFallback = null;
 
         // Primary: LRCLIB
-        for (LyricsNormalizer.SearchCandidate cand : candidates) {
+        int lrclibTries = Math.min(candidates.size(), 3);
+        for (int i = 0; i < lrclibTries; i++) {
+            if (android.os.SystemClock.elapsedRealtime() > deadline) break;
+            LyricsNormalizer.SearchCandidate cand = candidates.get(i);
+
             HttpResult exact = queryLrclibGet(cand, track.durationMs);
             if (exact.networkError) anyNetworkError = true;
-            LyricsModels.LyricsData parsed = parseLrclibObject(exact.body, cand, track.durationMs, true);
+            else anyServerResponded = true;
+
+            LyricsModels.LyricsData parsed = parseLrclibObject(exact.body, track.artist, cand, track.durationMs, true);
             if (parsed != null) {
                 if (parsed.isSynced()) return new FetchOutcome(parsed, false);
                 if (plainFallback == null) plainFallback = parsed;
             }
 
+            if (android.os.SystemClock.elapsedRealtime() > deadline) break;
             HttpResult search = queryLrclibSearch(cand);
             if (search.networkError) anyNetworkError = true;
-            LyricsModels.LyricsData bestSearch = parseLrclibArray(search.body, cand, track.durationMs);
+            else anyServerResponded = true;
+
+            LyricsModels.LyricsData bestSearch = parseLrclibArray(search.body, track.artist, cand, track.durationMs);
             if (bestSearch != null) {
                 if (bestSearch.isSynced()) return new FetchOutcome(bestSearch, false);
                 if (plainFallback == null) plainFallback = bestSearch;
@@ -132,12 +143,14 @@ public final class LyricsProviders {
         }
 
         // Secondary: Lyrically (Paxsenix Apple Music API)
-        for (LyricsNormalizer.SearchCandidate cand : candidates) {
-            if (cand.artist.isEmpty() && candidates.size() > 1) {
-                // Still allow title-only search if artist-based failed, guarded by relevance check.
-            }
-            HttpResult lyRes = queryLyrically(cand, track.durationMs);
+        int lyrTries = Math.min(candidates.size(), 2);
+        for (int i = 0; i < lyrTries; i++) {
+            if (android.os.SystemClock.elapsedRealtime() > deadline) break;
+            LyricsNormalizer.SearchCandidate cand = candidates.get(i);
+            HttpResult lyRes = queryLyrically(track.artist, cand, track.durationMs);
             if (lyRes.networkError) anyNetworkError = true;
+            else anyServerResponded = true;
+
             if (lyRes.data != null && lyRes.data.hasContent()) {
                 if (lyRes.data.isSynced()) return new FetchOutcome(lyRes.data, false);
                 if (plainFallback == null) plainFallback = lyRes.data;
@@ -151,14 +164,20 @@ public final class LyricsProviders {
         // Tertiary plain-lyrics fallback: Lyrics.ovh
         for (LyricsNormalizer.SearchCandidate cand : candidates) {
             if (cand.artist.isEmpty()) continue;
+            if (android.os.SystemClock.elapsedRealtime() > deadline) break;
             HttpResult ovh = queryLyricsOvh(cand);
             if (ovh.networkError) anyNetworkError = true;
+            else anyServerResponded = true;
+
             if (ovh.data != null && ovh.data.hasContent()) {
                 return new FetchOutcome(ovh.data, false);
             }
+            break; // try primary artist+title only to stay well under deadline
         }
 
-        return new FetchOutcome(null, anyNetworkError);
+        // Report network error ONLY if NO source responded at all (e.g. offline / DNS fail / timeout on all).
+        boolean onlyNetworkFailure = !anyServerResponded && anyNetworkError;
+        return new FetchOutcome(null, onlyNetworkFailure);
     }
 
     // ---------------------------------------------------------------- LRCLIB
@@ -182,15 +201,14 @@ public final class LyricsProviders {
         if (cand.title.isEmpty()) return HttpResult.empty();
         try {
             String q = cand.artist.isEmpty() ? cand.title : (cand.artist + " " + cand.title);
-            String url = "https://lrclib.net/api/search?q=" + enc(q);
-            return httpGet(url);
+            return httpGet("https://lrclib.net/api/search?q=" + enc(q));
         } catch (Throwable t) {
             return HttpResult.error();
         }
     }
 
     private static LyricsModels.LyricsData parseLrclibArray(
-            String body, LyricsNormalizer.SearchCandidate cand, long durationMs) {
+            String body, String origArtist, LyricsNormalizer.SearchCandidate cand, long durationMs) {
         if (body == null || body.isEmpty()) return null;
         try {
             JSONArray arr = new JSONArray(body);
@@ -198,7 +216,7 @@ public final class LyricsProviders {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.optJSONObject(i);
                 if (obj == null) continue;
-                LyricsModels.LyricsData data = parseLrclibJson(obj, cand, durationMs, false);
+                LyricsModels.LyricsData data = parseLrclibJson(obj, origArtist, cand, durationMs, false);
                 if (data == null) continue;
                 if (data.isSynced()) return data;
                 if (plainBest == null) plainBest = data;
@@ -210,28 +228,31 @@ public final class LyricsProviders {
     }
 
     private static LyricsModels.LyricsData parseLrclibObject(
-            String body, LyricsNormalizer.SearchCandidate cand, long durationMs, boolean trustedExact) {
+            String body, String origArtist, LyricsNormalizer.SearchCandidate cand, long durationMs, boolean trustedExact) {
         if (body == null || body.isEmpty()) return null;
         try {
-            return parseLrclibJson(new JSONObject(body), cand, durationMs, trustedExact);
+            return parseLrclibJson(new JSONObject(body), origArtist, cand, durationMs, trustedExact);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
     private static LyricsModels.LyricsData parseLrclibJson(
-            JSONObject obj, LyricsNormalizer.SearchCandidate cand, long durationMs, boolean trustedExact) {
+            JSONObject obj, String origArtist, LyricsNormalizer.SearchCandidate cand, long durationMs, boolean trustedExact) {
         if (obj.optBoolean("instrumental", false)) return null;
         String tName = obj.optString("trackName", "");
         String aName = obj.optString("artistName", "");
         double durSec = obj.optDouble("duration", 0.0);
 
-        if (!trustedExact && !LyricsNormalizer.isRelevantMatch(cand.artist, cand.title, durationMs, aName, tName, durSec)) {
+        String checkArtist = cand.artist.isEmpty() ? "" : origArtist;
+        if (!trustedExact && !LyricsNormalizer.isRelevantMatch(checkArtist, cand.title, durationMs, aName, tName, durSec)) {
             return null;
         }
 
         List<LyricsModels.Line> synced = parseLrc(obj.optString("syncedLyrics", ""));
         String plain = obj.optString("plainLyrics", "").trim();
+        // Reject malformed 1-2 line credit-only LRC if plain lyrics exist or let plain serve as fallback
+        if (synced.size() < 3) synced = Collections.emptyList();
         if (synced.isEmpty() && plain.isEmpty()) return null;
 
         return new LyricsModels.LyricsData(
@@ -244,18 +265,18 @@ public final class LyricsProviders {
 
     // ---------------------------------------------------------------- Lyrically (Paxsenix Apple Music)
 
-    private static HttpResult queryLyrically(LyricsNormalizer.SearchCandidate cand, long durationMs) {
+    private static HttpResult queryLyrically(String origArtist, LyricsNormalizer.SearchCandidate cand, long durationMs) {
         try {
             String q = cand.artist.isEmpty() ? cand.title : (cand.artist + " " + cand.title);
             HttpResult searchRes = httpGet("https://lyrics.paxsenix.org/apple-music/search?q=" + enc(q));
-            if (searchRes.body == null || searchRes.body.isEmpty()) {
-                return searchRes.networkError ? HttpResult.error() : HttpResult.empty();
-            }
+            if (searchRes.networkError) return HttpResult.error();
+            if (searchRes.body == null || searchRes.body.isEmpty()) return HttpResult.empty();
 
             JSONArray arr = new JSONArray(searchRes.body);
             String bestId = null;
             String bestTitle = cand.title;
             String bestArtist = cand.artist;
+            String checkArtist = cand.artist.isEmpty() ? "" : origArtist;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject item = arr.optJSONObject(i);
                 if (item == null) continue;
@@ -264,7 +285,7 @@ public final class LyricsProviders {
                 String artist = item.optString("artistName", "");
                 double durMs = item.optDouble("duration", 0.0);
                 double durSec = durMs > 1000.0 ? durMs / 1000.0 : durMs;
-                if (!id.isEmpty() && LyricsNormalizer.isRelevantMatch(cand.artist, cand.title, durationMs, artist, name, durSec)) {
+                if (!id.isEmpty() && LyricsNormalizer.isRelevantMatch(checkArtist, cand.title, durationMs, artist, name, durSec)) {
                     bestId = id;
                     if (!name.isEmpty()) bestTitle = name;
                     if (!artist.isEmpty()) bestArtist = artist;
@@ -274,9 +295,8 @@ public final class LyricsProviders {
             if (bestId == null) return HttpResult.empty();
 
             HttpResult lyrRes = httpGet("https://lyrics.paxsenix.org/apple-music/lyrics?id=" + enc(bestId));
-            if (lyrRes.body == null || lyrRes.body.isEmpty()) {
-                return lyrRes.networkError ? HttpResult.error() : HttpResult.empty();
-            }
+            if (lyrRes.networkError) return HttpResult.error();
+            if (lyrRes.body == null || lyrRes.body.isEmpty()) return HttpResult.empty();
 
             JSONObject root = new JSONObject(lyrRes.body);
             List<LyricsModels.Line> lines = new ArrayList<>();
@@ -307,6 +327,7 @@ public final class LyricsProviders {
                 if (!rawPlain.isEmpty()) plain.append(rawPlain);
             }
 
+            if (lines.size() < 3) lines = Collections.emptyList();
             if (lines.isEmpty() && plain.length() == 0) return HttpResult.empty();
             Collections.sort(lines, Comparator.comparingLong(a -> a.timeMs));
 
@@ -318,7 +339,7 @@ public final class LyricsProviders {
                     LyricsModels.Source.LYRICALLY.label);
             return new HttpResult(200, null, false, data);
         } catch (Throwable t) {
-            return HttpResult.error();
+            return HttpResult.empty();
         }
     }
 
@@ -351,9 +372,8 @@ public final class LyricsProviders {
                     + enc(cand.artist).replace("+", "%20") + "/"
                     + enc(cand.title).replace("+", "%20");
             HttpResult res = httpGet(url);
-            if (res.body == null || res.body.isEmpty()) {
-                return res.networkError ? HttpResult.error() : HttpResult.empty();
-            }
+            if (res.networkError) return HttpResult.error();
+            if (res.body == null || res.body.isEmpty()) return HttpResult.empty();
             JSONObject obj = new JSONObject(res.body);
             String lyrics = obj.optString("lyrics", "").trim();
             if (lyrics.isEmpty()) return HttpResult.empty();
@@ -365,7 +385,7 @@ public final class LyricsProviders {
                     LyricsModels.Source.LYRICS_OVH.label);
             return new HttpResult(200, null, false, data);
         } catch (Throwable t) {
-            return HttpResult.error();
+            return HttpResult.empty();
         }
     }
 
@@ -374,13 +394,20 @@ public final class LyricsProviders {
     public static List<LyricsModels.Line> parseLrc(String lrc) {
         List<LyricsModels.Line> out = new ArrayList<>();
         if (lrc == null || lrc.trim().isEmpty()) return out;
-        String[] rows = lrc.split("\\r?\\n");
+        String cleanedLrc = lrc.replace("\uFEFF", "");
+        String[] rows = cleanedLrc.split("\\r?\\n");
         for (String row : rows) {
             String trimmed = row.trim();
+            if (!trimmed.startsWith("[")) continue;
             Matcher m = LRC_TS.matcher(trimmed);
             List<Long> stamps = new ArrayList<>();
-            int textStart = 0;
-            while (m.find()) {
+            int pos = 0;
+            while (pos < trimmed.length()) {
+                // Allow optional whitespace between chained tags like "[00:12.00] [00:45.00] Text"
+                while (pos < trimmed.length() && Character.isWhitespace(trimmed.charAt(pos))) pos++;
+                if (pos >= trimmed.length() || trimmed.charAt(pos) != '[') break;
+                m.region(pos, trimmed.length());
+                if (!m.lookingAt()) break;
                 try {
                     long mins = Long.parseLong(m.group(1));
                     long secs = Long.parseLong(m.group(2));
@@ -392,13 +419,13 @@ public final class LyricsProviders {
                         else ms = Long.parseLong(frac.substring(0, 3));
                     }
                     stamps.add(mins * 60_000L + secs * 1000L + ms);
-                    textStart = m.end();
+                    pos = m.end();
                 } catch (Throwable ignored) {
                     break;
                 }
             }
             if (stamps.isEmpty()) continue;
-            String text = INLINE_WORD_TAG.matcher(trimmed.substring(textStart)).replaceAll("").trim();
+            String text = INLINE_WORD_TAG.matcher(trimmed.substring(pos)).replaceAll("").trim();
             if (text.isEmpty()) continue;
             for (long t : stamps) {
                 out.add(new LyricsModels.Line(t, text));

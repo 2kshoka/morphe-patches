@@ -4,11 +4,33 @@ import android.icu.text.Transliterator;
 import android.os.Build;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 public final class LyricsRomanizer {
+
+    public enum ScriptType {
+        LATIN,
+        CYRILLIC,
+        JAPANESE,
+        KOREAN,
+        CHINESE,
+        OTHER_NON_LATIN
+    }
+
+    public static final class ScriptInfo {
+        public final boolean hasNonLatin;
+        public final boolean defaultRomanize;
+        public final ScriptType scriptType;
+
+        public ScriptInfo(boolean hasNonLatin, boolean defaultRomanize, ScriptType scriptType) {
+            this.hasNonLatin = hasNonLatin;
+            this.defaultRomanize = defaultRomanize;
+            this.scriptType = scriptType;
+        }
+    }
 
     private static final Map<String, String> LINE_CACHE = Collections.synchronizedMap(
             new LinkedHashMap<String, String>(256, 0.75f, true) {
@@ -18,14 +40,11 @@ public final class LyricsRomanizer {
                 }
             });
 
-    public static final class ScriptInfo {
-        public final boolean hasNonLatin;
-        public final boolean defaultRomanize;
+    private static final Map<String, String> KANA_2 = new HashMap<>();
+    private static final Map<Character, String> KANA_1 = new HashMap<>();
 
-        public ScriptInfo(boolean hasNonLatin, boolean defaultRomanize) {
-            this.hasNonLatin = hasNonLatin;
-            this.defaultRomanize = defaultRomanize;
-        }
+    static {
+        initKanaTables();
     }
 
     public static boolean isSupported() {
@@ -33,116 +52,266 @@ public final class LyricsRomanizer {
     }
 
     public static ScriptInfo inspect(LyricsModels.LyricsData data) {
-        if (!isSupported() || data == null) return new ScriptInfo(false, false);
-        int cyrillicCount = 0;
-        int otherNonLatinCount = 0;
+        if (data == null) return new ScriptInfo(false, false, ScriptType.LATIN);
 
+        int cyr = 0, kana = 0, hangul = 0, han = 0, other = 0;
         if (data.isSynced()) {
             for (LyricsModels.Line ln : data.syncedLines) {
-                int[] counts = countScripts(ln.text);
-                cyrillicCount += counts[0];
-                otherNonLatinCount += counts[1];
+                int[] c = countScripts(ln.text);
+                cyr += c[0];
+                kana += c[1];
+                hangul += c[2];
+                han += c[3];
+                other += c[4];
             }
         } else {
-            int[] counts = countScripts(data.plainLyrics);
-            cyrillicCount += counts[0];
-            otherNonLatinCount += counts[1];
+            int[] c = countScripts(data.plainLyrics);
+            cyr += c[0];
+            kana += c[1];
+            hangul += c[2];
+            han += c[3];
+            other += c[4];
         }
 
-        int totalNonLatin = cyrillicCount + otherNonLatinCount;
-        if (totalNonLatin < 4) return new ScriptInfo(false, false);
+        int total = cyr + kana + hangul + han + other;
+        if (total < 4) return new ScriptInfo(false, false, ScriptType.LATIN);
 
-        // Default ON for all non-Latin scripts EXCEPT Russian/Cyrillic-dominant lyrics.
-        boolean cyrillicDominant = cyrillicCount >= otherNonLatinCount;
-        return new ScriptInfo(true, !cyrillicDominant);
+        ScriptType type;
+        if (kana > 0) {
+            type = ScriptType.JAPANESE;
+        } else if (hangul >= han && hangul >= cyr && hangul >= other && hangul > 0) {
+            type = ScriptType.KOREAN;
+        } else if (cyr >= han && cyr >= other && cyr > 0) {
+            type = ScriptType.CYRILLIC;
+        } else if (han >= other && han > 0) {
+            type = ScriptType.CHINESE;
+        } else {
+            type = ScriptType.OTHER_NON_LATIN;
+        }
+
+        // For non-Japanese scripts we still require API 29+ ICU; Japanese Kana works on all APIs.
+        if (type != ScriptType.JAPANESE && !isSupported()) {
+            return new ScriptInfo(false, false, ScriptType.LATIN);
+        }
+
+        boolean defaultOn = type != ScriptType.CYRILLIC;
+        return new ScriptInfo(true, defaultOn, type);
     }
 
-    public static String romanizeLine(String text) {
-        if (text == null || text.isEmpty() || !isSupported()) return text;
-        String cached = LINE_CACHE.get(text);
+    public static String romanizeLine(String text, ScriptType scriptType) {
+        if (text == null || text.isEmpty()) return "";
+        String key = scriptType.ordinal() + ":" + text;
+        String cached = LINE_CACHE.get(key);
         if (cached != null) return cached;
 
-        String result = text;
+        String cleaned = cleanDisplayArtifacts(text);
+        String result = cleaned;
         try {
-            if (containsJapaneseKana(text)) {
-                result = Api29Transliterator.transliterateJapanese(text);
-            } else {
-                result = Api29Transliterator.transliterateAny(text);
+            if (scriptType == ScriptType.JAPANESE) {
+                // Convert Hiragana/Katakana cleanly to Hepburn Romaji; leave Kanji intact (Android ICU lacks Kanji readings and outputs Chinese Pinyin).
+                result = transliterateJapaneseKana(cleaned);
+            } else if (isSupported()) {
+                result = Api29Transliterator.transliterate(cleaned);
             }
             if (result == null || result.trim().isEmpty()) {
-                result = text;
+                result = cleaned;
             } else {
-                result = result.replaceAll("\\s+", " ").trim();
+                result = sanitizeTranslitOutput(result);
             }
         } catch (Throwable ignored) {
-            result = text;
+            result = cleaned;
         }
-        LINE_CACHE.put(text, result);
+
+        LINE_CACHE.put(key, result);
         return result;
     }
 
-    public static String romanizePlainBlock(String plain) {
-        if (plain == null || plain.isEmpty() || !isSupported()) return plain;
+    public static String romanizePlainBlock(String plain, ScriptType scriptType) {
+        if (plain == null || plain.isEmpty()) return "";
         String[] rows = plain.split("\\r?\\n");
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < rows.length; i++) {
             if (i > 0) sb.append('\n');
-            sb.append(romanizeLine(rows[i]));
+            sb.append(romanizeLine(rows[i], scriptType));
         }
         return sb.toString();
     }
 
+    private static String cleanDisplayArtifacts(String s) {
+        // Strip circled numbers (①②...) often used as duet tags and normalize full-width spaces
+        return s.replace('\u3000', ' ')
+                .replaceAll("[\\u2460-\\u2473\\u3251-\\u32BF]", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private static String sanitizeTranslitOutput(String s) {
+        return s.replace('\u02B9', '\'')
+                .replace('\u02BA', '"')
+                .replace('\u02BB', '\'')
+                .replace('\u02BC', '\'')
+                .replace('\u2032', '\'')
+                .replace("~", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private static String transliterateJapaneseKana(String input) {
+        StringBuilder sb = new StringBuilder(input.length() * 2);
+        int len = input.length();
+        boolean geminateNext = false;
+        String lastVowel = "";
+
+        for (int i = 0; i < len; ) {
+            char ch = input.charAt(i);
+            char norm = toHiragana(ch);
+
+            // Sokuon (っ / ッ): doubles the first consonant of the next Kana
+            if (norm == '\u3063') {
+                geminateNext = true;
+                i++;
+                continue;
+            }
+            // Chouonpu (ー): lengthens previous vowel
+            if (ch == '\u30FC') {
+                if (!lastVowel.isEmpty()) sb.append(lastVowel);
+                i++;
+                continue;
+            }
+
+            String romaji = null;
+            int step = 1;
+            if (i + 1 < len) {
+                char nextNorm = toHiragana(input.charAt(i + 1));
+                String pair = "" + norm + nextNorm;
+                romaji = KANA_2.get(pair);
+                if (romaji != null) step = 2;
+            }
+            if (romaji == null) {
+                romaji = KANA_1.get(norm);
+            }
+
+            if (romaji != null) {
+                // Separate Kanji -> Kana cleanly with a space if needed
+                if (sb.length() > 0 && isHanChar(sb.charAt(sb.length() - 1))) {
+                    sb.append(' ');
+                }
+                if (geminateNext && !romaji.isEmpty()) {
+                    char first = romaji.charAt(0);
+                    if (isConsonant(first)) {
+                        sb.append(first == 'c' && romaji.startsWith("ch") ? 't' : first);
+                    }
+                    geminateNext = false;
+                }
+                sb.append(romaji);
+                lastVowel = extractTrailingVowel(romaji);
+                i += step;
+            } else {
+                geminateNext = false;
+                lastVowel = "";
+                if (isHanChar(ch) && sb.length() > 0) {
+                    char prev = sb.charAt(sb.length() - 1);
+                    if (Character.isLetterOrDigit(prev) && !isHanChar(prev)) {
+                        sb.append(' ');
+                    }
+                }
+                sb.append(ch);
+                i++;
+            }
+        }
+        return sb.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    private static char toHiragana(char ch) {
+        if (ch >= '\u30A1' && ch <= '\u30F6') {
+            return (char) (ch - 0x60);
+        }
+        return ch;
+    }
+
+    private static boolean isHanChar(char ch) {
+        return Character.UnicodeScript.of(ch) == Character.UnicodeScript.HAN;
+    }
+
+    private static boolean isConsonant(char c) {
+        return "bcdfghjklmnpqrstvwxyz".indexOf(c) >= 0;
+    }
+
+    private static String extractTrailingVowel(String romaji) {
+        if (romaji.isEmpty()) return "";
+        char c = romaji.charAt(romaji.length() - 1);
+        return "aeiou".indexOf(c) >= 0 ? String.valueOf(c) : "";
+    }
+
     private static int[] countScripts(String text) {
-        int cyr = 0;
-        int other = 0;
-        if (text == null) return new int[]{0, 0};
+        int cyr = 0, kana = 0, hangul = 0, han = 0, other = 0;
+        if (text == null) return new int[]{0, 0, 0, 0, 0};
         for (int i = 0; i < text.length(); ) {
             int cp = text.codePointAt(i);
             i += Character.charCount(cp);
             if (!Character.isLetter(cp)) continue;
             Character.UnicodeScript script = Character.UnicodeScript.of(cp);
-            if (script == Character.UnicodeScript.CYRILLIC) {
-                cyr++;
-            } else if (script != Character.UnicodeScript.LATIN
+            if (script == Character.UnicodeScript.CYRILLIC) cyr++;
+            else if (script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA) kana++;
+            else if (script == Character.UnicodeScript.HANGUL) hangul++;
+            else if (script == Character.UnicodeScript.HAN) han++;
+            else if (script != Character.UnicodeScript.LATIN
                     && script != Character.UnicodeScript.COMMON
-                    && script != Character.UnicodeScript.INHERITED) {
-                other++;
-            }
+                    && script != Character.UnicodeScript.INHERITED) other++;
         }
-        return new int[]{cyr, other};
+        return new int[]{cyr, kana, hangul, han, other};
     }
 
-    private static boolean containsJapaneseKana(String text) {
-        for (int i = 0; i < text.length(); ) {
-            int cp = text.codePointAt(i);
-            i += Character.charCount(cp);
-            Character.UnicodeScript script = Character.UnicodeScript.of(cp);
-            if (script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA) {
-                return true;
-            }
-        }
-        return false;
+    private static void initKanaTables() {
+        String[][] single = {
+                {"あ","a"},{"い","i"},{"う","u"},{"え","e"},{"お","o"},
+                {"ぁ","a"},{"ぃ","i"},{"ぅ","u"},{"ぇ","e"},{"ぉ","o"},
+                {"か","ka"},{"き","ki"},{"く","ku"},{"け","ke"},{"こ","ko"},
+                {"さ","sa"},{"し","shi"},{"す","su"},{"せ","se"},{"そ","so"},
+                {"た","ta"},{"ち","chi"},{"つ","tsu"},{"て","te"},{"と","to"},
+                {"な","na"},{"に","ni"},{"ぬ","nu"},{"ね","ne"},{"の","no"},
+                {"は","ha"},{"ひ","hi"},{"ふ","fu"},{"へ","he"},{"ほ","ho"},
+                {"ま","ma"},{"み","mi"},{"む","mu"},{"め","me"},{"も","mo"},
+                {"や","ya"},{"ゆ","yu"},{"よ","yo"},{"ゃ","ya"},{"ゅ","yu"},{"ょ","yo"},
+                {"ら","ra"},{"り","ri"},{"る","ru"},{"れ","re"},{"ろ","ro"},
+                {"わ","wa"},{"ゐ","wi"},{"ゑ","we"},{"を","wo"},{"ん","n"},
+                {"が","ga"},{"ぎ","gi"},{"ぐ","gu"},{"げ","ge"},{"ご","go"},
+                {"ざ","za"},{"じ","ji"},{"ず","zu"},{"ぜ","ze"},{"ぞ","zo"},
+                {"だ","da"},{"ぢ","ji"},{"づ","zu"},{"で","de"},{"ど","do"},
+                {"ば","ba"},{"び","bi"},{"ぶ","bu"},{"べ","be"},{"ぼ","bo"},
+                {"ぱ","pa"},{"ぴ","pi"},{"ぷ","pu"},{"ぺ","pe"},{"ぽ","po"},
+                {"ゔ","vu"}
+        };
+        for (String[] p : single) KANA_1.put(p[0].charAt(0), p[1]);
+
+        String[][] combo = {
+                {"きゃ","kya"},{"きゅ","kyu"},{"きょ","kyo"},
+                {"しゃ","sha"},{"しゅ","shu"},{"しょ","sho"},{"しぇ","she"},
+                {"ちゃ","cha"},{"ちゅ","chu"},{"ちょ","cho"},{"ちぇ","che"},
+                {"にゃ","nya"},{"にゅ","nyu"},{"にょ","nyo"},
+                {"ひゃ","hya"},{"ひゅ","hyu"},{"ひょ","hyo"},
+                {"みゃ","mya"},{"みゅ","myu"},{"みょ","myo"},
+                {"りゃ","rya"},{"りゅ","ryu"},{"りょ","ryo"},
+                {"ぎゃ","gya"},{"ぎゅ","gyu"},{"ぎょ","gyo"},
+                {"じゃ","ja"},{"じゅ","ju"},{"じょ","jo"},{"じぇ","je"},
+                {"びゃ","bya"},{"びゅ","byu"},{"びょ","byo"},
+                {"ぴゃ","pya"},{"ぴゅ","pyu"},{"ぴょ","pyo"},
+                {"ふぁ","fa"},{"ふぃ","fi"},{"ふぇ","fe"},{"ふぉ","fo"},
+                {"てぃ","ti"},{"でぃ","di"},{"とぅ","tu"},{"どぅ","du"},
+                {"うぃ","wi"},{"うぇ","we"},{"うぉ","wo"},
+                {"ゔぁ","va"},{"ゔぃ","vi"},{"ゔぇ","ve"},{"ゔぉ","vo"}
+        };
+        for (String[] p : combo) KANA_2.put(p[0], p[1]);
     }
 
-    /** Isolated inner class so API < 29 verifiers never eagerly resolve android.icu.text.Transliterator. */
     private static final class Api29Transliterator {
         private static volatile Transliterator anyLatin;
-        private static volatile Transliterator jpLatin;
 
-        static String transliterateAny(String input) {
+        static String transliterate(String input) {
             Transliterator t = anyLatin;
             if (t == null) {
                 t = Transliterator.getInstance("Any-Latin; Latin-ASCII");
                 anyLatin = t;
-            }
-            return t.transliterate(input);
-        }
-
-        static String transliterateJapanese(String input) {
-            Transliterator t = jpLatin;
-            if (t == null) {
-                t = Transliterator.getInstance("Hiragana-Latin; Katakana-Latin; Any-Latin; Latin-ASCII");
-                jpLatin = t;
             }
             return t.transliterate(input);
         }
