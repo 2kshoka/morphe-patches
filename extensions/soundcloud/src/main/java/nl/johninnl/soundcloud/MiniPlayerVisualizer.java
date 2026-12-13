@@ -1,7 +1,6 @@
 package nl.johninnl.soundcloud;
 
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -23,13 +22,21 @@ final class MiniPlayerVisualizer {
     private static final int BLOOM_ALPHA = 120;
     private static final float BEAT_STRENGTH = 0.5f;
 
+    // Smooth fade-in / fade-out & silence gating
+    private static final double RISE_ENV_TAU_SEC = 0.095;
+    private static final double FALL_ENV_TAU_SEC = 0.150;
+    private static final double BAR_RELEASE_TAU_SEC = 0.090;
+    private static final float SILENCE_THRESHOLD = 0.005f;
+    private static final float SILENCE_HOLD_SEC = 0.35f;
+
     // BeatDetector constants for SRC_BASS (source = 0)
     private static final double BEAT_LAG_TAU_SEC = 0.07;
     private static final double BEAT_AVG_TAU_SEC = 0.6;
     private static final float BEAT_MIN_RISE = 0.035f;
     private static final float BEAT_DEV_RISE = 0.7f;
-    private static final long BEAT_MIN_INTERVAL_NANOS = 140_000_000L; // 140ms
+    private static final long BEAT_MIN_INTERVAL_NANOS = 140_000_000L;
 
+    private final float[] rawBars = new float[NUM_BARS];
     private final float[] bars = new float[NUM_BARS];
     private final float[] peaks = new float[NUM_BARS];
     private final int[] gradColors = new int[3];
@@ -47,7 +54,9 @@ final class MiniPlayerVisualizer {
     private float shaderMaxH;
     private int shaderColorHash;
 
-    // Beat detector state
+    // Envelope & beat detector state
+    private float activityEnv;
+    private float silentSec;
     private boolean beatPrimed;
     private boolean beatArmed;
     private float beatLag;
@@ -60,6 +69,8 @@ final class MiniPlayerVisualizer {
     MiniPlayerVisualizer() {
         wavePaint.setStyle(Paint.Style.FILL);
         peakPaint.setStyle(Paint.Style.STROKE);
+        peakPaint.setStrokeCap(Paint.Cap.ROUND);
+        peakPaint.setStrokeJoin(Paint.Join.ROUND);
         pulsePaint.setStyle(Paint.Style.STROKE);
     }
 
@@ -74,32 +85,64 @@ final class MiniPlayerVisualizer {
         long nowNanos = System.nanoTime();
         float dtSec = lastDrawNanos == 0L
                 ? (1f / 60f)
-                : Math.min(0.25f, Math.max(0.0001f, (nowNanos - lastDrawNanos) / 1_000_000_000f));
+                : Math.min(0.15f, Math.max(0.0001f, (nowNanos - lastDrawNanos) / 1_000_000_000f));
         lastDrawNanos = nowNanos;
 
-        boolean hasAudio = RealtimeAudioAnalyzer.sampleBands(bars);
-        boolean activeMotion = hasAudio;
+        boolean hasAudio = RealtimeAudioAnalyzer.sampleBands(rawBars);
+        float maxRaw = 0f;
+        if (hasAudio) {
+            for (int i = 0; i < NUM_BARS; i++) {
+                float v = Math.max(0f, Math.min(1f, rawBars[i]));
+                rawBars[i] = v;
+                if (v > maxRaw) maxRaw = v;
+            }
+            if (maxRaw < SILENCE_THRESHOLD) {
+                silentSec += dtSec;
+            } else {
+                silentSec = 0f;
+            }
+        } else {
+            silentSec += dtSec;
+        }
 
-        if (!hasAudio) {
-            // Smoothly decay bars to zero when paused / stopped
-            float decay = (float) Math.exp(-dtSec / 0.08);
+        boolean audible = hasAudio && silentSec < SILENCE_HOLD_SEC;
+        float targetEnv = audible ? 1.0f : 0.0f;
+        double envTau = audible ? RISE_ENV_TAU_SEC : FALL_ENV_TAU_SEC;
+        float envAlpha = (float) (1.0 - Math.exp(-dtSec / envTau));
+        activityEnv += (targetEnv - activityEnv) * envAlpha;
+        if (activityEnv < 0.004f && targetEnv == 0f) {
+            activityEnv = 0f;
+        }
+
+        if (hasAudio) {
+            // Gentle 3-tap spatial smoothing [0.15, 0.70, 0.15] to prevent spiky adjacent jitter
+            for (int i = 0; i < NUM_BARS; i++) {
+                float leftV = rawBars[Math.max(0, i - 1)];
+                float centerV = rawBars[i];
+                float rightV = rawBars[Math.min(NUM_BARS - 1, i + 1)];
+                float smoothed = 0.15f * leftV + 0.70f * centerV + 0.15f * rightV;
+                bars[i] = smoothed * activityEnv;
+            }
+            if (audible) {
+                float bass = RealtimeAudioAnalyzer.getBassLevel() * activityEnv;
+                if (updateBassBeat(bass, dtSec, nowNanos)) {
+                    pulse = 1.0f;
+                }
+            } else {
+                beatPrimed = false;
+            }
+        } else {
+            float decay = (float) Math.exp(-dtSec / BAR_RELEASE_TAU_SEC);
             for (int i = 0; i < NUM_BARS; i++) {
                 bars[i] *= decay;
-                if (bars[i] > 0.002f) activeMotion = true;
-                else bars[i] = 0f;
+                if (bars[i] < 0.002f) bars[i] = 0f;
             }
             beatPrimed = false;
-        } else {
-            float bass = RealtimeAudioAnalyzer.getBassLevel();
-            if (updateBassBeat(bass, dtSec, nowNanos)) {
-                pulse = 1.0f;
-            }
         }
 
         // Decay beat pulse
         pulse *= (float) Math.exp(-dtSec / 0.16);
-        if (pulse > 0.01f) activeMotion = true;
-        else pulse = 0f;
+        if (pulse < 0.01f) pulse = 0f;
 
         // Update peak-hold envelope
         float drop = PEAK_DROP_SPEED * dtSec * 60.0f;
@@ -110,49 +153,57 @@ final class MiniPlayerVisualizer {
             peaks[i] = Math.max(0f, Math.max(clamped, peaks[i] - drop));
             if (peaks[i] > 0.002f) hasPeaks = true;
         }
-        if (hasPeaks) activeMotion = true;
 
-        WidgetPaletteExtractor.PaletteColors palette = CoverPaletteTracker.resolveForPage(page);
-        if (CoverPaletteTracker.isFading()) activeMotion = true;
-
-        // Nothing visible -> skip draw work
-        if (!hasAudio && !hasPeaks && pulse <= 0.01f) {
+        // Completely settled & invisible -> stop redrawing until playback resumes
+        if (activityEnv <= 0f && !hasPeaks && pulse <= 0f) {
             return RealtimeAudioAnalyzer.isPlaying();
         }
 
+        WidgetPaletteExtractor.PaletteColors palette = CoverPaletteTracker.resolveForPage(page);
+
         float maxHPx = Math.min(rect.height(), MAX_HEIGHT_DP * density);
-        float minHPx = Math.min(maxHPx, MIN_HEIGHT_DP * density);
+        float minHPx = Math.min(maxHPx, MIN_HEIGHT_DP * density * activityEnv);
         float spanHPx = Math.max(0f, maxHPx - minHPx);
         float baseY = rect.bottom;
 
         // Vertical gradient by volume ("по громкости") using cover colors
         updateGradientShader(rect, maxHPx, palette);
         wavePaint.setShader(cachedShader);
+        wavePaint.setAlpha(Math.max(0, Math.min(255, Math.round(255f * activityEnv))));
 
-        // Colored bloom ("цвет полос", radius=8.0dp scaled subtly by pulse, alpha=120)
+        // Colored bloom ("цвет полос", radius=8.0dp, alpha=120) fading smoothly with activityEnv
         float glowR = (BLOOM_RADIUS_DP * (1.0f + 0.8f * pulse * BEAT_STRENGTH)) * density;
-        int bloomColor = WidgetPaletteExtractor.withAlpha(palette.primaryAccent, BLOOM_ALPHA);
-        wavePaint.setShadowLayer(glowR, 0f, 0f, bloomColor);
+        int bloomAlpha = Math.round(BLOOM_ALPHA * activityEnv);
+        if (glowR > 0.5f && bloomAlpha > 0) {
+            wavePaint.setShadowLayer(glowR, 0f, 0f,
+                    WidgetPaletteExtractor.withAlpha(palette.primaryAccent, bloomAlpha));
+        } else {
+            wavePaint.clearShadowLayer();
+        }
 
-        // Build quadratic Bezier paths for filled wave & peak-hold envelope
         buildWavePaths(rect.left, rect.width(), baseY, minHPx, spanHPx);
 
         // 1. Filled wave
         canvas.drawPath(wavePath, wavePaint);
 
-        // 2. Peak-hold glowing envelope above wave
-        if (hasPeaks) {
+        // 2. Peak-hold glowing envelope above wave (fades out cleanly with straight baseline)
+        int peakAlpha = Math.round(185f * activityEnv);
+        if (peakAlpha > 1) {
             peakPaint.setStrokeWidth(Math.max(1f, 1.3f * density));
-            int peakColor = WidgetPaletteExtractor.withAlpha(palette.likedTint, 185);
-            peakPaint.setColor(peakColor);
-            peakPaint.setShadowLayer(glowR * 0.6f, 0f, 0f,
-                    WidgetPaletteExtractor.withAlpha(palette.primaryAccent, 100));
+            peakPaint.setColor(WidgetPaletteExtractor.withAlpha(palette.likedTint, peakAlpha));
+            int peakShadowAlpha = Math.round(100f * activityEnv);
+            if (glowR > 0.5f && peakShadowAlpha > 0) {
+                peakPaint.setShadowLayer(glowR * 0.6f, 0f, 0f,
+                        WidgetPaletteExtractor.withAlpha(palette.primaryAccent, peakShadowAlpha));
+            } else {
+                peakPaint.clearShadowLayer();
+            }
             canvas.drawPath(peakPath, peakPaint);
         }
 
         // 3. Bass beat pulse around the inside of the glass capsule
-        if (pulse > 0.01f) {
-            float p = Math.min(1f, pulse * BEAT_STRENGTH);
+        if (pulse > 0.01f && activityEnv > 0.02f) {
+            float p = Math.min(1f, pulse * BEAT_STRENGTH * activityEnv);
             int pAlpha = Math.round(p * 255f);
             int pColor = WidgetPaletteExtractor.withAlpha(palette.primaryAccent, pAlpha);
             float strokeW = (1.5f + 1.5f * p) * density;
@@ -165,7 +216,11 @@ final class MiniPlayerVisualizer {
             canvas.drawRoundRect(pulseRect, r, r, pulsePaint);
         }
 
-        return activeMotion || RealtimeAudioAnalyzer.isPlaying();
+        return RealtimeAudioAnalyzer.isPlaying()
+                || activityEnv > 0f
+                || hasPeaks
+                || pulse > 0f
+                || CoverPaletteTracker.isFading();
     }
 
     private void updateGradientShader(RectF rect, float maxHPx, WidgetPaletteExtractor.PaletteColors pal) {
@@ -193,40 +248,37 @@ final class MiniPlayerVisualizer {
         wavePath.reset();
         peakPath.reset();
 
-        float stepX = width / NUM_BARS;
-        float halfStep = stepX * 0.5f;
+        // Span exact [left .. left + width] so wave & peak lines never clip abruptly inside the pill
+        float stepX = width / Math.max(1, NUM_BARS - 1);
 
-        float prevX = 0f;
+        float prevX = left;
         float prevY = baseY;
         float prevPeakY = baseY;
-        float firstX = 0f;
-        float lastX = left + width;
 
         for (int i = 0; i < NUM_BARS; i++) {
-            float x = left + i * stepX + halfStep;
+            float x = (i == NUM_BARS - 1) ? (left + width) : (left + i * stepX);
             float y = baseY - (minHPx + bars[i] * spanHPx);
             float py = baseY - (minHPx + peaks[i] * spanHPx);
 
             if (i == 0) {
-                firstX = x;
                 wavePath.moveTo(left, baseY);
                 wavePath.lineTo(x, y);
                 peakPath.moveTo(x, py);
+            } else if (i == NUM_BARS - 1) {
+                wavePath.quadTo(prevX, prevY, x, y);
+                peakPath.quadTo(prevX, prevPeakY, x, py);
             } else {
-                wavePath.quadTo(prevX, prevY, (prevX + x) * 0.5f, (prevY + y) * 0.5f);
-                peakPath.quadTo(prevX, prevPeakY, (prevX + x) * 0.5f, (prevPeakY + py) * 0.5f);
-                if (i == NUM_BARS - 1) {
-                    wavePath.lineTo(x, y);
-                    peakPath.lineTo(x, py);
-                }
+                float midX = (prevX + x) * 0.5f;
+                wavePath.quadTo(prevX, prevY, midX, (prevY + y) * 0.5f);
+                peakPath.quadTo(prevX, prevPeakY, midX, (prevPeakY + py) * 0.5f);
             }
             prevX = x;
             prevY = y;
             prevPeakY = py;
         }
 
-        wavePath.lineTo(lastX, baseY);
-        wavePath.lineTo(firstX, baseY);
+        wavePath.lineTo(left + width, baseY);
+        wavePath.lineTo(left, baseY);
         wavePath.close();
     }
 
