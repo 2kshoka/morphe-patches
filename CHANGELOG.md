@@ -1,3 +1,9 @@
+## [1.9.0-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.6...v1.9.0-dev.7) (2026-12-14)
+
+### 🐛 Bug Fixes
+
+* padding, translate etc. ([fedf2e0](https://github.com/2kshoka/morphe-patches/commit/fedf2e0bf81076cdba889ba286c7f8a86db7d63a))
+
 ## [1.9.0-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.5...v1.9.0-dev.6) (2026-12-14)
 
 ### 🐛 Bug Fixes

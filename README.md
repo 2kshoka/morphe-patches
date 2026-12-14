@@ -45,7 +45,7 @@ Official SoundCloud APKM builds with the same version and build number, signed w
 12 patches in total: 10 are on by default and 2 (Hide Cast icon, Hide Message icon) are opt-in.
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.9.0-dev.6](https://github.com/2kshoka/morphe-patches/releases/tag/v1.9.0-dev.6)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;16 patches total
+> **[v1.9.0-dev.7](https://github.com/2kshoka/morphe-patches/releases/tag/v1.9.0-dev.7)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;16 patches total
 <details open>
 <summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;16 patches</summary>
 <br>
@@ -72,7 +72,7 @@ Official SoundCloud APKM builds with the same version and build number, signed w
 | [Russian language](#russian-language) | Adds support for Russian UI resources and known server-provided interface labels, preserves content titles, and enables russian in app locale selection. | ON |  |
 | [Sleep timer in track menu](#sleep-timer-in-track-menu) | Adds a customizable sleep timer to SoundCloud with a circular time selector, saved presets, and one-tap controls to start, stop, or extend playback time. | ON |  |
 | [Smooth Waveform](#smooth-waveform) | Fixes 2 FPS waveform stuttering during playback by keeping 60 FPS ProgressAnimator active across power-saving/animation scales and increasing ExoPlayer progress polling from 500ms to 100ms. | ON |  |
-| [Synced Lyrics Overlay](#synced-lyrics-overlay) | Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, offline ICU romanization, 50ms sync offset, and scroll-to-seek. | ON |  |
+| [Synced Lyrics Overlay](#synced-lyrics-overlay) | Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, offline ICU romanization, 0.1s sync offset, and scroll-to-seek. | ON |  |
 
 </details>
 
