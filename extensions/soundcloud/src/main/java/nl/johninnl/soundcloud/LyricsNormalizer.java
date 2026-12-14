@@ -9,11 +9,9 @@ import java.util.regex.Pattern;
 
 public final class LyricsNormalizer {
 
-    private static final Pattern BRACKET_NOISE = Pattern.compile(
-            "(?i)\\s*[\\[(](?:[^\\])]*(?:remix|slowed|sped\\s*up|speed\\s*up|nightcore|extended|instrumental|"
-                    + "radio\\s*edit|reverb|tiktok|official|lyric(?:s)?|audio|video|mv|hd|hq|full|bass(?:\\s*boosted)?|"
-                    + "8d|lo-?fi|flip|bootleg|cover|live|acoustic|demo|remaster(?:ed)?|clean|explicit|feat\\.?|ft\\.?|prod\\.?)"
-                    + "[^\\])]*)[\\])]");
+    // Ignore ALL text inside parentheses/brackets: (...), [...], 【...】, （...）
+    private static final Pattern ALL_BRACKETS = Pattern.compile(
+            "\\s*(?:\\([^)]*\\)|\\[[^\\]]*]|【[^】]*】|（[^）]*）)");
 
     private static final Pattern TRAILING_TAGS = Pattern.compile(
             "(?i)\\s*(?:[-–—|/]\\s*)?(?<![\\p{L}\\p{N}])(?:slowed\\s*(?:\\+|&|and)?\\s*reverb|sped\\s*up|speed\\s*up|nightcore|"
@@ -50,7 +48,7 @@ public final class LyricsNormalizer {
     public static String cleanTitle(String raw) {
         if (raw == null) return "";
         String s = raw.replace('\u00A0', ' ').replace('|', ' ');
-        s = BRACKET_NOISE.matcher(s).replaceAll(" ");
+        s = ALL_BRACKETS.matcher(s).replaceAll(" ");
         s = TRAILING_TAGS.matcher(s).replaceAll(" ");
         s = FEAT_PATTERN.matcher(s).replaceAll(" ");
         s = s.replaceAll("[\\[\\]()]+", " ");
@@ -64,6 +62,7 @@ public final class LyricsNormalizer {
     public static String cleanArtist(String raw) {
         if (raw == null) return "";
         String s = raw.replace('\u00A0', ' ');
+        s = ALL_BRACKETS.matcher(s).replaceAll(" ");
         s = FEAT_PATTERN.matcher(s).replaceAll(" ");
         s = s.replaceAll("(?i)\\s*[-–—]\\s*topic$", "");
         s = MULTI_SPACE.matcher(s).replaceAll(" ").trim();
@@ -77,44 +76,58 @@ public final class LyricsNormalizer {
         return MULTI_SPACE.matcher(cleaned).replaceAll(" ").trim();
     }
 
-    public static String buildCacheKey(String artist, String title) {
-        String a = normalizeKeyPart(cleanArtist(artist));
-        String t = normalizeKeyPart(title);
-        return a + "::" + t;
-    }
-
-    public static List<SearchCandidate> buildSearchCandidates(String rawArtist, String rawTitle) {
-        LinkedHashSet<SearchCandidate> out = new LinkedHashSet<>();
-        String cArtist = cleanArtist(rawArtist);
+    /**
+     * If rawTitle has "Author - Title" (with spaces around dash), uses Author & Title for cache key
+     * and ignores the SoundCloud uploader completely.
+     */
+    public static String[] resolveEffectiveArtistAndTitle(String rawArtist, String rawTitle) {
         String cTitle = cleanTitle(rawTitle);
-
-        // If SoundCloud title is "Artist - Track", prioritize parsed split too.
         Matcher dash = DASH_SPLIT.matcher(cTitle);
         if (dash.find()) {
             String left = cleanArtist(cTitle.substring(0, dash.start()));
             String right = cleanTitle(cTitle.substring(dash.end()));
             if (!left.isEmpty() && !right.isEmpty()) {
-                out.add(new SearchCandidate(left, right));
+                return new String[]{left, right, "1"};
             }
         }
-        if (!cTitle.isEmpty()) {
-            out.add(new SearchCandidate(cArtist, cTitle));
+        return new String[]{cleanArtist(rawArtist), cTitle, "0"};
+    }
+
+    public static String buildCacheKey(String artist, String title) {
+        String[] resolved = resolveEffectiveArtistAndTitle(artist, title);
+        String a = normalizeKeyPart(resolved[0]);
+        String t = normalizeKeyPart(resolved[1]);
+        return a + "::" + t;
+    }
+
+    public static String buildEditableSearchQuery(String artist, String title) {
+        String[] resolved = resolveEffectiveArtistAndTitle(artist, title);
+        if (resolved[0].isEmpty()) return resolved[1];
+        if (resolved[1].isEmpty()) return resolved[0];
+        return resolved[0] + " - " + resolved[1];
+    }
+
+    public static List<SearchCandidate> buildSearchCandidates(String rawArtist, String rawTitle) {
+        LinkedHashSet<SearchCandidate> out = new LinkedHashSet<>();
+        String[] resolved = resolveEffectiveArtistAndTitle(rawArtist, rawTitle);
+        String effArtist = resolved[0];
+        String effTitle = resolved[1];
+
+        if (!effTitle.isEmpty()) {
+            out.add(new SearchCandidate(effArtist, effTitle));
         }
-        // Fallback: first word / primary artist if multiple artists separated by ',' or '&' or 'x'
-        if (cArtist.contains(",") || cArtist.contains("&") || cArtist.toLowerCase(Locale.ROOT).contains(" x ")) {
-            String primary = cArtist.split("[,&]|\\s+[xX]\\s+")[0].trim();
-            if (!primary.isEmpty() && !cTitle.isEmpty()) {
-                out.add(new SearchCandidate(primary, cTitle));
+        if (effArtist.contains(",") || effArtist.contains("&") || effArtist.toLowerCase(Locale.ROOT).contains(" x ")) {
+            String primary = effArtist.split("[,&]|\\s+[xX]\\s+")[0].trim();
+            if (!primary.isEmpty() && !effTitle.isEmpty()) {
+                out.add(new SearchCandidate(primary, effTitle));
             }
         }
-        // Fallback: title-only search
-        if (!cTitle.isEmpty()) {
-            out.add(new SearchCandidate("", cTitle));
+        if (!effTitle.isEmpty()) {
+            out.add(new SearchCandidate("", effTitle));
         }
         return new ArrayList<>(out);
     }
 
-    /** Rejects clearly irrelevant matches when title-only search hits another song. */
     public static boolean isRelevantMatch(
             String reqArtist,
             String reqTitle,
@@ -129,25 +142,23 @@ public final class LyricsNormalizer {
         boolean titleClose = nCandTitle.equals(nReqTitle)
                 || nCandTitle.contains(nReqTitle)
                 || nReqTitle.contains(nCandTitle)
-                || tokenOverlap(nReqTitle, nCandTitle) >= 0.6f;
+                || tokenOverlap(nReqTitle, nCandTitle) >= 0.7f;
         if (!titleClose) return false;
 
         String nReqArtist = normalizeKeyPart(cleanArtist(reqArtist));
         String nCandArtist = normalizeKeyPart(cleanArtist(candArtist));
-        boolean artistOk = nReqArtist.isEmpty() || nCandArtist.isEmpty()
+        boolean artistOk = !nReqArtist.isEmpty() && !nCandArtist.isEmpty()
+                && (nCandArtist.equals(nReqArtist)
                 || nCandArtist.contains(nReqArtist)
                 || nReqArtist.contains(nCandArtist)
-                || tokenOverlap(nReqArtist, nCandArtist) >= 0.5f;
+                || tokenOverlap(nReqArtist, nCandArtist) >= 0.6f);
 
-        if (reqDurationMs > 0 && candDurationSec > 0) {
+        if (!artistOk) {
+            if (!nReqArtist.isEmpty()) return false;
+            // Title-only fallback: must match duration within 10s
+            if (reqDurationMs <= 0 || candDurationSec <= 0) return false;
             long diffMs = Math.abs(reqDurationMs - Math.round(candDurationSec * 1000.0));
-            if (!artistOk && diffMs > 8000L) return false;
-            // Title-only candidate: nothing but the title confirms the match, so the length has to agree too.
-            if (nReqArtist.isEmpty() && diffMs > 10000L) return false;
-        } else if (!nReqArtist.isEmpty() && !nCandArtist.isEmpty() && !artistOk) {
-            // If title came as "Artist - Title", check against full raw title too
-            String full = normalizeKeyPart(reqTitle);
-            if (!full.contains(nCandArtist)) return false;
+            return diffMs <= 10000L;
         }
         return true;
     }

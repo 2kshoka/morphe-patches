@@ -18,7 +18,7 @@ public final class LyricsModels {
     public enum Source {
         LRCLIB("LRCLIB"),
         LYRICALLY("Lyrically"),
-        LYRICS_OVH("Lyrics.ovh"),
+        MANUAL("Custom"),
         CACHE("Cache");
 
         public final String label;
@@ -34,6 +34,7 @@ public final class LyricsModels {
         public final String matchedTitle;
         public final String matchedArtist;
         public final String sourceLabel;
+        public final boolean notFound;
 
         public LyricsData(
                 List<Line> syncedLines,
@@ -41,19 +42,51 @@ public final class LyricsModels {
                 String matchedTitle,
                 String matchedArtist,
                 String sourceLabel) {
+            this(syncedLines, plainLyrics, matchedTitle, matchedArtist, sourceLabel, false);
+        }
+
+        public LyricsData(
+                List<Line> syncedLines,
+                String plainLyrics,
+                String matchedTitle,
+                String matchedArtist,
+                String sourceLabel,
+                boolean notFound) {
             this.syncedLines = syncedLines == null ? Collections.emptyList() : Collections.unmodifiableList(syncedLines);
             this.plainLyrics = plainLyrics == null ? "" : plainLyrics;
             this.matchedTitle = matchedTitle == null ? "" : matchedTitle;
             this.matchedArtist = matchedArtist == null ? "" : matchedArtist;
             this.sourceLabel = sourceLabel == null ? "" : sourceLabel;
+            this.notFound = notFound;
+        }
+
+        public static LyricsData notFoundMarker(String title, String artist) {
+            return new LyricsData(Collections.emptyList(), "", title, artist, "", true);
         }
 
         public boolean isSynced() {
-            return !syncedLines.isEmpty();
+            return !notFound && !syncedLines.isEmpty();
         }
 
         public boolean hasContent() {
-            return !syncedLines.isEmpty() || !plainLyrics.trim().isEmpty();
+            return !notFound && (!syncedLines.isEmpty() || !plainLyrics.trim().isEmpty());
+        }
+
+        public String toEditableText() {
+            if (!syncedLines.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < syncedLines.size(); i++) {
+                    if (i > 0) sb.append('\n');
+                    Line ln = syncedLines.get(i);
+                    long ms = Math.max(0L, ln.timeMs);
+                    long mins = ms / 60_000L;
+                    long secs = (ms % 60_000L) / 1000L;
+                    long cs = (ms % 1000L) / 10L;
+                    sb.append(String.format(java.util.Locale.US, "[%02d:%02d.%02d] %s", mins, secs, cs, ln.text));
+                }
+                return sb.toString();
+            }
+            return plainLyrics;
         }
     }
 

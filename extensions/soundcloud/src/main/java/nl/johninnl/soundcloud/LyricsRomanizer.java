@@ -1,13 +1,28 @@
 package nl.johninnl.soundcloud.lyrics;
 
+import android.content.Context;
 import android.icu.text.Transliterator;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
+import org.json.JSONArray;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class LyricsRomanizer {
 
@@ -32,6 +47,17 @@ public final class LyricsRomanizer {
         }
     }
 
+    public interface BatchCallback {
+        void onRomanized(List<String> lines);
+    }
+
+    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "morphe-lyrics-ro");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
     private static final Map<String, String> LINE_CACHE = Collections.synchronizedMap(
             new LinkedHashMap<String, String>(256, 0.75f, true) {
                 @Override
@@ -52,7 +78,7 @@ public final class LyricsRomanizer {
     }
 
     public static ScriptInfo inspect(LyricsModels.LyricsData data) {
-        if (data == null) return new ScriptInfo(false, false, ScriptType.LATIN);
+        if (data == null || !data.hasContent()) return new ScriptInfo(false, false, ScriptType.LATIN);
 
         int cyr = 0, kana = 0, hangul = 0, han = 0, other = 0;
         if (data.isSynced()) {
@@ -89,7 +115,6 @@ public final class LyricsRomanizer {
             type = ScriptType.OTHER_NON_LATIN;
         }
 
-        // For non-Japanese scripts we still require API 29+ ICU; Japanese Kana works on all APIs.
         if (type != ScriptType.JAPANESE && !isSupported()) {
             return new ScriptInfo(false, false, ScriptType.LATIN);
         }
@@ -98,7 +123,58 @@ public final class LyricsRomanizer {
         return new ScriptInfo(true, defaultOn, type);
     }
 
-    public static String romanizeLine(String text, ScriptType scriptType) {
+    public static void romanizeTrackAsync(
+            Context ctx,
+            String cacheKey,
+            List<String> rawLines,
+            ScriptType scriptType,
+            BatchCallback cb) {
+        if (rawLines == null || rawLines.isEmpty() || cb == null) return;
+
+        List<String> cached = LyricsCache.getRomanized(ctx, cacheKey, rawLines.size());
+        if (cached != null) {
+            MAIN.post(() -> cb.onRomanized(cached));
+            return;
+        }
+
+        if (scriptType != ScriptType.JAPANESE && scriptType != ScriptType.CHINESE) {
+            List<String> local = new ArrayList<>(rawLines.size());
+            for (String s : rawLines) local.add(romanizeLineLocal(s, scriptType));
+            MAIN.post(() -> cb.onRomanized(local));
+            return;
+        }
+
+        EXEC.execute(() -> {
+            String sl = scriptType == ScriptType.JAPANESE ? "ja" : "zh-CN";
+            List<String> result = new ArrayList<>(rawLines.size());
+            boolean anyFromApi = false;
+
+            final int batchSize = 15;
+            for (int start = 0; start < rawLines.size(); start += batchSize) {
+                int end = Math.min(rawLines.size(), start + batchSize);
+                List<String> chunk = rawLines.subList(start, end);
+                List<String> apiOut = fetchGoogleDtRmBatch(chunk, sl);
+                if (apiOut != null && apiOut.size() == chunk.size()) {
+                    anyFromApi = true;
+                    for (int k = 0; k < apiOut.size(); k++) {
+                        String line = sanitizeTranslitOutput(apiOut.get(k));
+                        result.add(line.isEmpty() ? romanizeLineLocal(chunk.get(k), scriptType) : line);
+                    }
+                } else {
+                    for (String s : chunk) {
+                        result.add(romanizeLineLocal(s, scriptType));
+                    }
+                }
+            }
+
+            if (anyFromApi && result.size() == rawLines.size()) {
+                LyricsCache.putRomanized(ctx, cacheKey, result);
+            }
+            MAIN.post(() -> cb.onRomanized(result));
+        });
+    }
+
+    public static String romanizeLineLocal(String text, ScriptType scriptType) {
         if (text == null || text.isEmpty()) return "";
         String key = scriptType.ordinal() + ":" + text;
         String cached = LINE_CACHE.get(key);
@@ -108,7 +184,6 @@ public final class LyricsRomanizer {
         String result = cleaned;
         try {
             if (scriptType == ScriptType.JAPANESE) {
-                // Convert Hiragana/Katakana cleanly to Hepburn Romaji; leave Kanji intact (Android ICU lacks Kanji readings and outputs Chinese Pinyin).
                 result = transliterateJapaneseKana(cleaned);
             } else if (isSupported()) {
                 result = Api29Transliterator.transliterate(cleaned);
@@ -126,19 +201,69 @@ public final class LyricsRomanizer {
         return result;
     }
 
-    public static String romanizePlainBlock(String plain, ScriptType scriptType) {
-        if (plain == null || plain.isEmpty()) return "";
-        String[] rows = plain.split("\\r?\\n");
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < rows.length; i++) {
-            if (i > 0) sb.append('\n');
-            sb.append(romanizeLine(rows[i], scriptType));
+    private static List<String> fetchGoogleDtRmBatch(List<String> lines, String sl) {
+        HttpURLConnection conn = null;
+        try {
+            StringBuilder joined = new StringBuilder();
+            for (int i = 0; i < lines.size(); i++) {
+                if (i > 0) joined.append('\n');
+                String clean = cleanDisplayArtifacts(lines.get(i)).replace('\n', ' ');
+                joined.append(clean.isEmpty() ? "-" : clean);
+            }
+
+            URL url = new URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl="
+                    + sl + "&tl=en&dt=rm&ie=UTF-8&oe=UTF-8");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(3500);
+            conn.setReadTimeout(4500);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+
+            byte[] payload = ("q=" + URLEncoder.encode(joined.toString(), "UTF-8")).getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
+            if (conn.getResponseCode() != 200) return null;
+
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String row;
+                while ((row = br.readLine()) != null) sb.append(row);
+            }
+
+            JSONArray root = new JSONArray(sb.toString());
+            JSONArray segments = root.optJSONArray(0);
+            if (segments == null) return null;
+
+            StringBuilder fullRm = new StringBuilder();
+            for (int i = 0; i < segments.length(); i++) {
+                JSONArray seg = segments.optJSONArray(i);
+                if (seg == null) continue;
+                String rm = seg.optString(3, "");
+                if (rm.isEmpty()) rm = seg.optString(2, "");
+                if (!rm.isEmpty()) fullRm.append(rm);
+            }
+
+            String[] split = fullRm.toString().split("\\r?\\n", -1);
+            if (split.length != lines.size()) return null;
+
+            List<String> out = new ArrayList<>(split.length);
+            for (int i = 0; i < split.length; i++) {
+                String orig = cleanDisplayArtifacts(lines.get(i));
+                out.add(orig.isEmpty() ? "" : split[i].trim());
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
-        return sb.toString();
     }
 
     private static String cleanDisplayArtifacts(String s) {
-        // Strip circled numbers (①②...) often used as duet tags and normalize full-width spaces
         return s.replace('\u3000', ' ')
                 .replaceAll("[\\u2460-\\u2473\\u3251-\\u32BF]", "")
                 .replaceAll("\\s+", " ")
@@ -166,13 +291,11 @@ public final class LyricsRomanizer {
             char ch = input.charAt(i);
             char norm = toHiragana(ch);
 
-            // Sokuon (っ / ッ): doubles the first consonant of the next Kana
             if (norm == '\u3063') {
                 geminateNext = true;
                 i++;
                 continue;
             }
-            // Chouonpu (ー): lengthens previous vowel
             if (ch == '\u30FC') {
                 if (!lastVowel.isEmpty()) sb.append(lastVowel);
                 i++;
@@ -187,15 +310,10 @@ public final class LyricsRomanizer {
                 romaji = KANA_2.get(pair);
                 if (romaji != null) step = 2;
             }
-            if (romaji == null) {
-                romaji = KANA_1.get(norm);
-            }
+            if (romaji == null) romaji = KANA_1.get(norm);
 
             if (romaji != null) {
-                // Separate Kanji -> Kana cleanly with a space if needed
-                if (sb.length() > 0 && isHanChar(sb.charAt(sb.length() - 1))) {
-                    sb.append(' ');
-                }
+                if (sb.length() > 0 && isHanChar(sb.charAt(sb.length() - 1))) sb.append(' ');
                 if (geminateNext && !romaji.isEmpty()) {
                     char first = romaji.charAt(0);
                     if (isConsonant(first)) {
@@ -211,9 +329,7 @@ public final class LyricsRomanizer {
                 lastVowel = "";
                 if (isHanChar(ch) && sb.length() > 0) {
                     char prev = sb.charAt(sb.length() - 1);
-                    if (Character.isLetterOrDigit(prev) && !isHanChar(prev)) {
-                        sb.append(' ');
-                    }
+                    if (Character.isLetterOrDigit(prev) && !isHanChar(prev)) sb.append(' ');
                 }
                 sb.append(ch);
                 i++;
@@ -223,10 +339,7 @@ public final class LyricsRomanizer {
     }
 
     private static char toHiragana(char ch) {
-        if (ch >= '\u30A1' && ch <= '\u30F6') {
-            return (char) (ch - 0x60);
-        }
-        return ch;
+        return (ch >= '\u30A1' && ch <= '\u30F6') ? (char) (ch - 0x60) : ch;
     }
 
     private static boolean isHanChar(char ch) {
