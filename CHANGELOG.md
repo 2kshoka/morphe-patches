@@ -1,3 +1,9 @@
+## [1.9.0-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.5...v1.9.0-dev.6) (2026-12-14)
+
+### 🐛 Bug Fixes
+
+* add ru translate and fix romanizer ([2e0c936](https://github.com/2kshoka/morphe-patches/commit/2e0c936e4a13dda62aeaffc2ddbb8be3f2f43a82))
+
 ## [1.9.0-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.4...v1.9.0-dev.5) (2026-12-14)
 
 ### 🐛 Bug Fixes
