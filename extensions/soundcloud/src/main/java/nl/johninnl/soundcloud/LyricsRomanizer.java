@@ -10,19 +10,21 @@ import org.json.JSONArray;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class LyricsRomanizer {
 
@@ -51,8 +53,13 @@ public final class LyricsRomanizer {
         void onRomanized(List<String> lines);
     }
 
-    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor(r -> {
+    private static final ExecutorService COORD_EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "morphe-lyrics-ro");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final ExecutorService LINE_POOL = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "morphe-lyrics-ro-worker");
         t.setDaemon(true);
         return t;
     });
@@ -144,25 +151,29 @@ public final class LyricsRomanizer {
             return;
         }
 
-        EXEC.execute(() -> {
+        COORD_EXEC.execute(() -> {
             String sl = scriptType == ScriptType.JAPANESE ? "ja" : "zh-CN";
             List<String> result = new ArrayList<>(rawLines.size());
             boolean anyFromApi = false;
 
-            final int batchSize = 15;
+            final int batchSize = 8;
             for (int start = 0; start < rawLines.size(); start += batchSize) {
                 int end = Math.min(rawLines.size(), start + batchSize);
                 List<String> chunk = rawLines.subList(start, end);
-                List<String> apiOut = fetchGoogleDtRmBatch(chunk, sl);
-                if (apiOut != null && apiOut.size() == chunk.size()) {
-                    anyFromApi = true;
-                    for (int k = 0; k < apiOut.size(); k++) {
-                        String line = sanitizeTranslitOutput(apiOut.get(k));
-                        result.add(line.isEmpty() ? romanizeLineLocal(chunk.get(k), scriptType) : line);
-                    }
-                } else {
-                    for (String s : chunk) {
-                        result.add(romanizeLineLocal(s, scriptType));
+
+                List<String> apiOut = fetchGoogleBatchGet(chunk, sl);
+                if (apiOut == null || apiOut.size() != chunk.size()) {
+                    // Fallback: parallel per-line GET so Kanji + spaces never fail due to batch newline merging
+                    apiOut = fetchGooglePerLineParallel(chunk, sl);
+                }
+
+                for (int k = 0; k < chunk.size(); k++) {
+                    String apiLine = (apiOut != null && k < apiOut.size()) ? apiOut.get(k) : null;
+                    if (apiLine != null && !apiLine.trim().isEmpty()) {
+                        anyFromApi = true;
+                        result.add(sanitizeTranslitOutput(apiLine));
+                    } else {
+                        result.add(romanizeLineLocal(chunk.get(k), scriptType));
                     }
                 }
             }
@@ -201,30 +212,63 @@ public final class LyricsRomanizer {
         return result;
     }
 
-    private static List<String> fetchGoogleDtRmBatch(List<String> lines, String sl) {
+    private static List<String> fetchGoogleBatchGet(List<String> lines, String sl) {
+        StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) joined.append('\n');
+            String clean = cleanDisplayArtifacts(lines.get(i)).replace('\n', ' ');
+            joined.append(clean.isEmpty() ? "-" : clean);
+        }
+        String rawRm = queryGoogleSingleGet(joined.toString(), sl);
+        if (rawRm == null) return null;
+
+        String[] split = rawRm.split("\\r?\\n", -1);
+        if (split.length != lines.size()) return null;
+
+        List<String> out = new ArrayList<>(split.length);
+        for (int i = 0; i < split.length; i++) {
+            String orig = cleanDisplayArtifacts(lines.get(i));
+            out.add(orig.isEmpty() ? "" : split[i].trim());
+        }
+        return out;
+    }
+
+    private static List<String> fetchGooglePerLineParallel(List<String> lines, String sl) {
+        List<Future<String>> futures = new ArrayList<>(lines.size());
+        for (String line : lines) {
+            final String clean = cleanDisplayArtifacts(line);
+            futures.add(LINE_POOL.submit((Callable<String>) () -> {
+                if (clean.isEmpty()) return "";
+                // Skip network call if line has no Kanji/Han/non-ASCII letters that need dictionary lookup
+                if (sl.equals("ja") && !containsHanChar(clean)) {
+                    return transliterateJapaneseKana(clean);
+                }
+                return queryGoogleSingleGet(clean, sl);
+            }));
+        }
+        List<String> out = new ArrayList<>(lines.size());
+        for (Future<String> f : futures) {
+            try {
+                out.add(f.get());
+            } catch (Throwable t) {
+                out.add(null);
+            }
+        }
+        return out;
+    }
+
+    private static String queryGoogleSingleGet(String text, String sl) {
         HttpURLConnection conn = null;
         try {
-            StringBuilder joined = new StringBuilder();
-            for (int i = 0; i < lines.size(); i++) {
-                if (i > 0) joined.append('\n');
-                String clean = cleanDisplayArtifacts(lines.get(i)).replace('\n', ' ');
-                joined.append(clean.isEmpty() ? "-" : clean);
-            }
-
-            URL url = new URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl="
-                    + sl + "&tl=en&dt=rm&ie=UTF-8&oe=UTF-8");
+            String urlStr = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="
+                    + sl + "&tl=en&dt=t&dt=rm&ie=UTF-8&oe=UTF-8&q="
+                    + URLEncoder.encode(text, "UTF-8");
+            URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
+            conn.setRequestMethod("GET");
             conn.setConnectTimeout(3500);
-            conn.setReadTimeout(4500);
+            conn.setReadTimeout(4000);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0");
-            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
-
-            byte[] payload = ("q=" + URLEncoder.encode(joined.toString(), "UTF-8")).getBytes(StandardCharsets.UTF_8);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(payload);
-            }
             if (conn.getResponseCode() != 200) return null;
 
             StringBuilder sb = new StringBuilder();
@@ -242,25 +286,30 @@ public final class LyricsRomanizer {
             for (int i = 0; i < segments.length(); i++) {
                 JSONArray seg = segments.optJSONArray(i);
                 if (seg == null) continue;
-                String rm = seg.optString(3, "");
-                if (rm.isEmpty()) rm = seg.optString(2, "");
-                if (!rm.isEmpty()) fullRm.append(rm);
+                String rm = (seg.length() > 3 && !seg.isNull(3)) ? seg.optString(3, "") : "";
+                if (rm.isEmpty() && seg.length() > 2 && !seg.isNull(2)) {
+                    rm = seg.optString(2, "");
+                }
+                if (!rm.isEmpty() && !"null".equalsIgnoreCase(rm)) {
+                    fullRm.append(rm);
+                }
             }
-
-            String[] split = fullRm.toString().split("\\r?\\n", -1);
-            if (split.length != lines.size()) return null;
-
-            List<String> out = new ArrayList<>(split.length);
-            for (int i = 0; i < split.length; i++) {
-                String orig = cleanDisplayArtifacts(lines.get(i));
-                out.add(orig.isEmpty() ? "" : split[i].trim());
-            }
-            return out;
+            String res = fullRm.toString().trim();
+            return res.isEmpty() ? null : res;
         } catch (Throwable ignored) {
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static boolean containsHanChar(String s) {
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN) return true;
+        }
+        return false;
     }
 
     private static String cleanDisplayArtifacts(String s) {
@@ -271,7 +320,9 @@ public final class LyricsRomanizer {
     }
 
     private static String sanitizeTranslitOutput(String s) {
-        return s.replace('\u02B9', '\'')
+        String decomposed = Normalizer.normalize(s, Normalizer.Form.NFD)
+                .replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
+        return decomposed.replace('\u02B9', '\'')
                 .replace('\u02BA', '"')
                 .replace('\u02BB', '\'')
                 .replace('\u02BC', '\'')
