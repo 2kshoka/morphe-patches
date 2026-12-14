@@ -1,3 +1,11 @@
+## [1.9.0-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.4...v1.9.0-dev.5) (2026-12-14)
+
+### 🐛 Bug Fixes
+
+* add wave fox patch ([894fa67](https://github.com/2kshoka/morphe-patches/commit/894fa674bfc4a588d45c1b5e6ef378d6fd43ef61))
+* Remove unused import in SmoothWaveformPatch.kt ([2b12940](https://github.com/2kshoka/morphe-patches/commit/2b12940538bdc8b9ba0748c8f950f96c662d8ff0))
+* Reorder expected opt-in patches in verify_mpp.sh ([bdd878c](https://github.com/2kshoka/morphe-patches/commit/bdd878c6b92716ce0780ca9139e46ee01058a2d0))
+
 ## [1.9.0-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.3...v1.9.0-dev.4) (2026-12-14)
 
 ### 🐛 Bug Fixes
