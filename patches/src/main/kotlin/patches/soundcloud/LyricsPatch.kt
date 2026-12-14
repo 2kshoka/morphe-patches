@@ -6,12 +6,12 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patcher.util.smali.ExternalLabel
-import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
@@ -36,7 +36,7 @@ private const val BRIDGE = "${EXT_PKG}LyricsBridge;"
 @Suppress("unused")
 val syncedLyricsPatch = bytecodePatch(
     name = "Synced Lyrics Overlay",
-    description = "Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, offline ICU romanization, 50ms sync offset, and scroll-to-seek.",
+    description = "Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, offline ICU romanization, 0.1s sync offset, and scroll-to-seek.",
     default = true,
 ) {
     compatibleWith(soundcloud)
@@ -45,7 +45,7 @@ val syncedLyricsPatch = bytecodePatch(
     extendWith("extensions/soundcloud.mpe")
 
     execute {
-        // 1. Capture BaseExoPlayer instance & wire dynamic seek bridge (no hardcoded obfuscated method names).
+        // 1. Capture BaseExoPlayer instance & wire dynamic seek bridge
         val baseExoCls = "${SC_ROOT}exoplayer/BaseExoPlayer;"
         val playbackItemCls = "${SC_ROOT}playback/core/PlaybackItem;"
         Fingerprint(
@@ -64,7 +64,7 @@ val syncedLyricsPatch = bytecodePatch(
             strings = listOf("seek("),
         ).uniqueMatch().method
 
-        // 2. Capture LocalPlayback, resolve ProgressChangeEvent fields dynamically via toString(), and wire local seek bridge.
+        // 2. Capture LocalPlayback, resolve ProgressChangeEvent fields dynamically via toString(), and wire seek bridge
         val localPlaybackCls = "${SC_ROOT}playback/players/playback/local/LocalPlayback;"
         val progressEventCls = "${SC_ROOT}playback/core/event/ProgressChangeEvent;"
 
@@ -105,7 +105,6 @@ val syncedLyricsPatch = bytecodePatch(
             """.trimIndent(),
         )
 
-        // Rebuild seek bridges with guaranteed register counts: v0 local, p0=v1, p1=v2, p2=v3
         replaceStubMethod(
             "invokeLocalSeek",
             registerCount = 4,
@@ -131,10 +130,10 @@ val syncedLyricsPatch = bytecodePatch(
             """,
         )
 
-        // 3. Intercept standard Android SDK MediaSession.setMetadata & setPlaybackState
+        // 3. Intercept Android SDK MediaSession.setMetadata & setPlaybackState
         interceptPlatformMediaSession()
 
-        // 4. Resolve PlayerTrackState & TrackItem accessors dynamically and rebuild extractor stubs cleanly
+        // 4. Resolve PlayerTrackState & TrackItem accessors dynamically
         val playerTrackStateCls = "${SC_ROOT}playback/ui/PlayerTrackState;"
         val trackItemCls = "${SC_ROOT}foundation/domain/tracks/TrackItem;"
         val stateClassDef = mutableClassDefBy(playerTrackStateCls)
@@ -148,7 +147,6 @@ val syncedLyricsPatch = bytecodePatch(
         ).uniqueMatch().method
         val isCurrentField = resolveFirstBooleanFieldAfterString(stateToString, playerTrackStateCls, ", isCurrentTrack=")
 
-        // registerCount = 3 => locals v0, v1; p0 = v2 (zero collision)
         replaceStubMethod(
             "extractTrackItem",
             registerCount = 3,
@@ -209,7 +207,6 @@ val syncedLyricsPatch = bytecodePatch(
                 return-object v0
             """,
         )
-        // registerCount = 4 => locals v0..v2 (v0..v1 safe for J return); p0 = v3
         replaceStubMethod(
             "extractTrackDuration",
             registerCount = 4,
@@ -244,7 +241,7 @@ val syncedLyricsPatch = bytecodePatch(
             """,
         )
 
-        // 5. Hook TrackPagePresenter lifecycle (public methods only)
+        // 5. Hook TrackPagePresenter lifecycle
         val presenterCls = "${SC_ROOT}playback/ui/TrackPagePresenter;"
         val playerItemCls = "${SC_ROOT}playback/ui/PlayerItem;"
         val playQueueItemCls = "${SC_ROOT}foundation/playqueue/PlayQueueItem;"
@@ -260,15 +257,16 @@ val syncedLyricsPatch = bytecodePatch(
             "invoke-static/range { p1 .. p2 }, $BRIDGE->onBindPlayerPage(Landroid/view/View;Ljava/lang/Object;)V",
         ) ?: throw PatchException("TrackPagePresenter bind(View, PlayerItem) not found")
 
-        presenterMut.methods.singleOrNull { m ->
+        // Hook select() and slide() BEFORE every return-void so SoundCloud finishes its alpha/visibility updates first -> zero 1-frame flash!
+        val selectMethod = presenterMut.methods.singleOrNull { m ->
             m.implementation != null &&
                 AccessFlags.PUBLIC.isSet(m.accessFlags) &&
                 m.returnType == "V" &&
                 m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", playQueueItemCls)
-        }?.addInstruction(
-            0,
+        } ?: throw PatchException("TrackPagePresenter select(View, PlayQueueItem) not found")
+        selectMethod.insertBeforeEveryReturnVoid(
             "invoke-static/range { p1 .. p1 }, $BRIDGE->onPageSelected(Landroid/view/View;)V",
-        ) ?: throw PatchException("TrackPagePresenter select(View, PlayQueueItem) not found")
+        )
 
         presenterMut.methods.singleOrNull { m ->
             m.implementation != null &&
@@ -281,40 +279,49 @@ val syncedLyricsPatch = bytecodePatch(
             "invoke-static/range { p1 .. p1 }, $BRIDGE->onPageDeselected(Landroid/view/View;)V",
         ) ?: throw PatchException("TrackPagePresenter deselect(View) not found")
 
-        presenterMut.methods.singleOrNull { m ->
+        val slideMethod = presenterMut.methods.singleOrNull { m ->
             m.implementation != null &&
                 AccessFlags.PUBLIC.isSet(m.accessFlags) &&
                 m.returnType == "V" &&
                 m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", "F")
-        }?.addInstruction(
-            0,
+        } ?: throw PatchException("TrackPagePresenter slide(View, float) not found")
+        slideMethod.insertBeforeEveryReturnVoid(
             "invoke-static/range { p1 .. p2 }, $BRIDGE->onPlayerSlide(Landroid/view/View;F)V",
-        ) ?: throw PatchException("TrackPagePresenter slide(View, float) not found")
+        )
 
-        // 6. Guard LockableBottomSheetBehavior so swiping down inside open lyrics closes lyrics instead of collapsing player.
+        // 6. Guard ALL LockableBottomSheetBehavior entry points (onInterceptTouchEvent, onTouchEvent, onStartNestedScroll)
         val behaviorCls = "${SC_ROOT}playback/ui/LockableBottomSheetBehavior;"
+        val behaviorMut = mutableClassDefBy(behaviorCls)
+
         val interceptMethod = Fingerprint(
             definingClass = behaviorCls,
             returnType = "Z",
             strings = listOf("Cannot handle onInterceptTouchEvent"),
         ).uniqueMatch().method
-        if (interceptMethod.localRegisterCount() < 1) {
-            throw PatchException("LockableBottomSheetBehavior onInterceptTouchEvent lacks a local register")
-        }
-        val firstInsn = interceptMethod.getInstruction(0)
-        interceptMethod.addInstructionsWithLabels(
-            0,
-            """
-                invoke-static {}, $BRIDGE->shouldBlockPlayerCollapse()Z
-                move-result v0
-                if-eqz v0, :allow_collapse_check
-                const/4 v0, 0x0
-                return v0
-            """.trimIndent(),
-            ExternalLabel("allow_collapse_check", firstInsn),
-        )
+        interceptMethod.insertCollapseGuard()
 
-        // 7. Guard PlayerTrackDetailsNestedScrollView (BelowThisTrack) so upward swipe on artwork opens lyrics cleanly.
+        val touchMethod = Fingerprint(
+            definingClass = behaviorCls,
+            returnType = "Z",
+            strings = listOf("Cannot handle onTouchEvent"),
+        ).uniqueMatch().method
+        touchMethod.insertCollapseGuard()
+
+        val nestedStartMethod = behaviorMut.methods.singleOrNull { m ->
+            m.implementation != null &&
+                m.returnType == "Z" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf(
+                    "Landroidx/coordinatorlayout/widget/CoordinatorLayout;",
+                    "Landroid/view/View;",
+                    "Landroid/view/View;",
+                    "Landroid/view/View;",
+                    "I",
+                    "I",
+                )
+        } ?: throw PatchException("LockableBottomSheetBehavior onStartNestedScroll not found")
+        nestedStartMethod.insertCollapseGuard()
+
+        // 7. Guard PlayerTrackDetailsNestedScrollView (BelowThisTrack)
         val detailsScrollCls = "${SC_ROOT}playback/ui/trackdetails/PlayerTrackDetailsNestedScrollView;"
         mutableClassDefByOrNull(detailsScrollCls)?.let { scrollMut ->
             val motionEvent = "Landroid/view/MotionEvent;"
@@ -374,6 +381,38 @@ val syncedLyricsPatch = bytecodePatch(
 }
 
 // ---------------------------------------------------------------- Helpers
+
+private fun MutableMethod.insertCollapseGuard() {
+    if (localRegisterCount() < 1) {
+        throw PatchException("$definingClass->$name lacks a local register")
+    }
+    val firstInsn = getInstruction(0)
+    addInstructionsWithLabels(
+        0,
+        """
+            invoke-static {}, $BRIDGE->shouldBlockPlayerCollapse()Z
+            move-result v0
+            if-eqz v0, :allow_collapse_check
+            const/4 v0, 0x0
+            return v0
+        """.trimIndent(),
+        ExternalLabel("allow_collapse_check", firstInsn),
+    )
+}
+
+private fun MutableMethod.insertBeforeEveryReturnVoid(callSmali: String) {
+    val indices = instructions.withIndex()
+        .filter { it.value.opcode == Opcode.RETURN_VOID }
+        .map { it.index }
+        .sortedDescending()
+    if (indices.isEmpty()) {
+        throw PatchException("return-void not found in $definingClass->$name")
+    }
+    for (idx in indices) {
+        replaceInstruction(idx, callSmali)
+        addInstruction(idx + 1, "return-void")
+    }
+}
 
 private fun Instruction.methodRefOrNull(): MethodReference? =
     (this as? ReferenceInstruction)?.reference as? MethodReference
