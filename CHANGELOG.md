@@ -1,3 +1,9 @@
+## [1.9.0-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.7...v1.9.0-dev.8) (2026-12-15)
+
+### 🐛 Bug Fixes
+
+* lyrics patch fix ([1b47fcc](https://github.com/2kshoka/morphe-patches/commit/1b47fcc7ddcaabb579473e478b7311642c7eb22f))
+
 ## [1.9.0-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.6...v1.9.0-dev.7) (2026-12-14)
 
 ### 🐛 Bug Fixes

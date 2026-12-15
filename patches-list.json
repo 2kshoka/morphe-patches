@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.9.0-dev.7",
+  "version": "1.9.0-dev.8",
   "patches": [
     {
       "name": "AMOLED dark theme",
@@ -514,7 +514,7 @@
     },
     {
       "name": "Synced Lyrics Overlay",
-      "description": "Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, offline ICU romanization, 0.1s sync offset, and scroll-to-seek.",
+      "description": "Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, Google romanization, 0.1s sync offset, slowed/speed-up sync, and built-in LRC editor.",
       "default": true,
       "category": "Playback & Features",
       "compatiblePackages": [
