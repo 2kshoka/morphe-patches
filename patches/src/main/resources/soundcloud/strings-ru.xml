@@ -21,6 +21,8 @@
     <string name="morphe_lyrics_btn_save">Сохранить</string>
     <string name="morphe_lyrics_btn_search_online">Искать онлайн</string>
     <string name="morphe_lyrics_btn_cancel">Отмена</string>
+    <string name="morphe_lyrics_speed_sync">Slowed / Speed Up синхронизация</string>
+    <string name="morphe_lyrics_btn_back">Назад</string>
     <string name="abc_action_bar_home_description">На главную</string>
     <string name="abc_action_bar_up_description">Назад</string>
     <string name="abc_action_menu_overflow_description">Ещё</string>
