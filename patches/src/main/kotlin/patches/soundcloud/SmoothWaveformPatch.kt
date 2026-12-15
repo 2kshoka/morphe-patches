@@ -17,6 +17,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import patches.shared.uniqueMatch
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 
 private const val SC_ROOT = "Lcom/soundcloud/android/"
 private const val HELPER = "Lnl/johninnl/soundcloud/SmoothWaveformHelper;"
@@ -51,6 +52,14 @@ val smoothWaveformPatch = bytecodePatch(
         }
         if (boolValueIdx < 0) {
             throw PatchException("Boolean.booleanValue() check not found in ProgressController")
+        }
+        val driftConstIdx = handleStateMethod.instructions.indexOfFirst { insn ->
+            insn.opcode == Opcode.CONST_HIGH16 &&
+                (insn as? NarrowLiteralInstruction)?.narrowLiteral == 0x3f800000
+        }
+        if (driftConstIdx >= 0) {
+            val regDrift = (handleStateMethod.instructions.elementAt(driftConstIdx) as OneRegisterInstruction).registerA
+            handleStateMethod.replaceInstruction(driftConstIdx, "const/high16 v$regDrift, 0x41c00000")
         }
         val boolInsn = handleStateMethod.instructions.elementAt(boolValueIdx) as FiveRegisterInstruction
         val reg = boolInsn.registerC
