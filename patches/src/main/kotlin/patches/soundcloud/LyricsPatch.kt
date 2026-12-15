@@ -36,7 +36,7 @@ private const val BRIDGE = "${EXT_PKG}LyricsBridge;"
 @Suppress("unused")
 val syncedLyricsPatch = bytecodePatch(
     name = "Synced Lyrics Overlay",
-    description = "Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, offline ICU romanization, 0.1s sync offset, and scroll-to-seek.",
+    description = "Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, Google romanization, 0.1s sync offset, slowed/speed-up sync, and built-in LRC editor.",
     default = true,
 ) {
     compatibleWith(soundcloud)
@@ -45,7 +45,7 @@ val syncedLyricsPatch = bytecodePatch(
     extendWith("extensions/soundcloud.mpe")
 
     execute {
-        // 1. Capture BaseExoPlayer instance & wire dynamic seek bridge
+        // 1. BaseExoPlayer instance & seek bridge
         val baseExoCls = "${SC_ROOT}exoplayer/BaseExoPlayer;"
         val playbackItemCls = "${SC_ROOT}playback/core/PlaybackItem;"
         Fingerprint(
@@ -64,7 +64,7 @@ val syncedLyricsPatch = bytecodePatch(
             strings = listOf("seek("),
         ).uniqueMatch().method
 
-        // 2. Capture LocalPlayback, resolve ProgressChangeEvent fields dynamically via toString(), and wire seek bridge
+        // 2. LocalPlayback progress & seek bridge
         val localPlaybackCls = "${SC_ROOT}playback/players/playback/local/LocalPlayback;"
         val progressEventCls = "${SC_ROOT}playback/core/event/ProgressChangeEvent;"
 
@@ -257,7 +257,6 @@ val syncedLyricsPatch = bytecodePatch(
             "invoke-static/range { p1 .. p2 }, $BRIDGE->onBindPlayerPage(Landroid/view/View;Ljava/lang/Object;)V",
         ) ?: throw PatchException("TrackPagePresenter bind(View, PlayerItem) not found")
 
-        // Hook select() and slide() BEFORE every return-void so SoundCloud finishes its alpha/visibility updates first -> zero 1-frame flash!
         val selectMethod = presenterMut.methods.singleOrNull { m ->
             m.implementation != null &&
                 AccessFlags.PUBLIC.isSet(m.accessFlags) &&
@@ -289,25 +288,24 @@ val syncedLyricsPatch = bytecodePatch(
             "invoke-static/range { p1 .. p2 }, $BRIDGE->onPlayerSlide(Landroid/view/View;F)V",
         )
 
-        // 6. Guard ALL LockableBottomSheetBehavior entry points (onInterceptTouchEvent, onTouchEvent, onStartNestedScroll)
+        // 6. Guard ALL 5 LockableBottomSheetBehavior entry points (touch + nested scroll + fling)
         val behaviorCls = "${SC_ROOT}playback/ui/LockableBottomSheetBehavior;"
         val behaviorMut = mutableClassDefBy(behaviorCls)
 
-        val interceptMethod = Fingerprint(
+        Fingerprint(
             definingClass = behaviorCls,
             returnType = "Z",
             strings = listOf("Cannot handle onInterceptTouchEvent"),
-        ).uniqueMatch().method
-        interceptMethod.insertCollapseGuard()
+        ).uniqueMatch().method.insertBooleanCollapseGuard()
 
-        val touchMethod = Fingerprint(
+        Fingerprint(
             definingClass = behaviorCls,
             returnType = "Z",
             strings = listOf("Cannot handle onTouchEvent"),
-        ).uniqueMatch().method
-        touchMethod.insertCollapseGuard()
+        ).uniqueMatch().method.insertBooleanCollapseGuard()
 
-        val nestedStartMethod = behaviorMut.methods.singleOrNull { m ->
+        // onStartNestedScroll(CoordinatorLayout, View, View, View, int, int)Z
+        behaviorMut.methods.singleOrNull { m ->
             m.implementation != null &&
                 m.returnType == "Z" &&
                 m.parameterTypes.map(CharSequence::toString) == listOf(
@@ -318,8 +316,38 @@ val syncedLyricsPatch = bytecodePatch(
                     "I",
                     "I",
                 )
-        } ?: throw PatchException("LockableBottomSheetBehavior onStartNestedScroll not found")
-        nestedStartMethod.insertCollapseGuard()
+        }?.insertBooleanCollapseGuard()
+            ?: throw PatchException("LockableBottomSheetBehavior onStartNestedScroll not found")
+
+        // onNestedPreFling(CoordinatorLayout, View, View, float, float)Z
+        behaviorMut.methods.singleOrNull { m ->
+            m.implementation != null &&
+                m.returnType == "Z" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf(
+                    "Landroidx/coordinatorlayout/widget/CoordinatorLayout;",
+                    "Landroid/view/View;",
+                    "Landroid/view/View;",
+                    "F",
+                    "F",
+                )
+        }?.insertBooleanCollapseGuard()
+            ?: throw PatchException("LockableBottomSheetBehavior onNestedPreFling not found")
+
+        // onNestedPreScroll(int, int, int, View, View, CoordinatorLayout, int[])V
+        behaviorMut.methods.singleOrNull { m ->
+            m.implementation != null &&
+                m.returnType == "V" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf(
+                    "I",
+                    "I",
+                    "I",
+                    "Landroid/view/View;",
+                    "Landroid/view/View;",
+                    "Landroidx/coordinatorlayout/widget/CoordinatorLayout;",
+                    "[I",
+                )
+        }?.insertVoidCollapseGuard()
+            ?: throw PatchException("LockableBottomSheetBehavior onNestedPreScroll not found")
 
         // 7. Guard PlayerTrackDetailsNestedScrollView (BelowThisTrack)
         val detailsScrollCls = "${SC_ROOT}playback/ui/trackdetails/PlayerTrackDetailsNestedScrollView;"
@@ -382,7 +410,7 @@ val syncedLyricsPatch = bytecodePatch(
 
 // ---------------------------------------------------------------- Helpers
 
-private fun MutableMethod.insertCollapseGuard() {
+private fun MutableMethod.insertBooleanCollapseGuard() {
     if (localRegisterCount() < 1) {
         throw PatchException("$definingClass->$name lacks a local register")
     }
@@ -397,6 +425,23 @@ private fun MutableMethod.insertCollapseGuard() {
             return v0
         """.trimIndent(),
         ExternalLabel("allow_collapse_check", firstInsn),
+    )
+}
+
+private fun MutableMethod.insertVoidCollapseGuard() {
+    if (localRegisterCount() < 1) {
+        throw PatchException("$definingClass->$name lacks a local register")
+    }
+    val firstInsn = getInstruction(0)
+    addInstructionsWithLabels(
+        0,
+        """
+            invoke-static {}, $BRIDGE->shouldBlockPlayerCollapse()Z
+            move-result v0
+            if-eqz v0, :allow_collapse_void
+            return-void
+        """.trimIndent(),
+        ExternalLabel("allow_collapse_void", firstInsn),
     )
 }
 
