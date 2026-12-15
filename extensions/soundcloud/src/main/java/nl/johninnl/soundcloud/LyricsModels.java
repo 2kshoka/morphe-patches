@@ -2,6 +2,7 @@ package nl.johninnl.soundcloud.lyrics;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 public final class LyricsModels {
 
@@ -35,6 +36,7 @@ public final class LyricsModels {
         public final String matchedArtist;
         public final String sourceLabel;
         public final boolean notFound;
+        public final long originalDurationMs;
 
         public LyricsData(
                 List<Line> syncedLines,
@@ -42,7 +44,7 @@ public final class LyricsModels {
                 String matchedTitle,
                 String matchedArtist,
                 String sourceLabel) {
-            this(syncedLines, plainLyrics, matchedTitle, matchedArtist, sourceLabel, false);
+            this(syncedLines, plainLyrics, matchedTitle, matchedArtist, sourceLabel, false, 0L);
         }
 
         public LyricsData(
@@ -51,17 +53,29 @@ public final class LyricsModels {
                 String matchedTitle,
                 String matchedArtist,
                 String sourceLabel,
-                boolean notFound) {
+                long originalDurationMs) {
+            this(syncedLines, plainLyrics, matchedTitle, matchedArtist, sourceLabel, false, originalDurationMs);
+        }
+
+        public LyricsData(
+                List<Line> syncedLines,
+                String plainLyrics,
+                String matchedTitle,
+                String matchedArtist,
+                String sourceLabel,
+                boolean notFound,
+                long originalDurationMs) {
             this.syncedLines = syncedLines == null ? Collections.emptyList() : Collections.unmodifiableList(syncedLines);
             this.plainLyrics = plainLyrics == null ? "" : plainLyrics;
             this.matchedTitle = matchedTitle == null ? "" : matchedTitle;
             this.matchedArtist = matchedArtist == null ? "" : matchedArtist;
             this.sourceLabel = sourceLabel == null ? "" : sourceLabel;
             this.notFound = notFound;
+            this.originalDurationMs = originalDurationMs;
         }
 
         public static LyricsData notFoundMarker(String title, String artist) {
-            return new LyricsData(Collections.emptyList(), "", title, artist, "", true);
+            return new LyricsData(Collections.emptyList(), "", title, artist, "", true, 0L);
         }
 
         public boolean isSynced() {
@@ -82,7 +96,7 @@ public final class LyricsModels {
                     long mins = ms / 60_000L;
                     long secs = (ms % 60_000L) / 1000L;
                     long cs = (ms % 1000L) / 10L;
-                    sb.append(String.format(java.util.Locale.US, "[%02d:%02d.%02d] %s", mins, secs, cs, ln.text));
+                    sb.append(String.format(Locale.US, "[%02d:%02d.%02d] %s", mins, secs, cs, ln.text));
                 }
                 return sb.toString();
             }

@@ -12,13 +12,17 @@ import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.Layout;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -28,6 +32,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -40,6 +45,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class LyricsOverlayController {
 
@@ -47,6 +54,7 @@ public final class LyricsOverlayController {
     private static final long SCROLL_SEEK_IDLE_MS = 220L;
     private static final long UI_SEARCH_TIMEOUT_MS = 10000L;
     private static final float WAVEFORM_SCALE_Y = 0.56f;
+    private static final Pattern LINE_TS_PREFIX = Pattern.compile("^\\s*\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?]");
 
     private static volatile String persistedOpenTrackKey = "";
 
@@ -85,6 +93,7 @@ public final class LyricsOverlayController {
     private LinearLayout toolsRow;
     private TextView headerTitleView;
     private TextView headerSubView;
+    private LinearLayout offsetPill;
     private TextView offsetMinusBtn;
     private TextView offsetCenterBtn;
     private TextView offsetPlusBtn;
@@ -97,6 +106,7 @@ public final class LyricsOverlayController {
     private LinearLayout statusBox;
     private TextView statusTextView;
     private LinearLayout statusActionsRow;
+    private TextView statusBackBtn;
 
     private View centerGuideLine;
     private TextView centerTimeBadge;
@@ -115,6 +125,8 @@ public final class LyricsOverlayController {
 
     private boolean scrollSeekMode;
     private int syncOffsetMs;
+    private boolean speedSyncEnabled;
+    private double speedScaleFactor = 1.0; // actualTrackMs / originalLyricsMs (>1 = slowed, <1 = speed up)
     private int activeFetchToken;
 
     private final List<TextView> lineViews = new ArrayList<>();
@@ -132,6 +144,17 @@ public final class LyricsOverlayController {
     private ObjectAnimator scrollAnimator;
     private float cachedWaveDeltaY = Float.NaN;
 
+    // Offset hold auto-repeat
+    private int holdDeltaMs;
+    private final Runnable offsetHoldRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (holdDeltaMs == 0) return;
+            stepOffset(holdDeltaMs);
+            main.postDelayed(this, 75L);
+        }
+    };
+
     private final Runnable resumeAutoScrollTask = () -> {
         userScrolling = false;
         updateReturnFabVisibility();
@@ -142,7 +165,7 @@ public final class LyricsOverlayController {
     private final Runnable scrollSeekIdleTask = () -> {
         if (scrollSeekMode && !isFingerOnScroll && pendingScrollSeekIdx >= 0
                 && currentLyrics != null && pendingScrollSeekIdx < currentLyrics.syncedLines.size()) {
-            long targetMs = Math.max(0L, currentLyrics.syncedLines.get(pendingScrollSeekIdx).timeMs - syncOffsetMs);
+            long targetMs = Math.max(0L, effectiveLineTimeMs(currentLyrics.syncedLines.get(pendingScrollSeekIdx)) - syncOffsetMs);
             LyricsBridge.seekTo(targetMs);
             userScrolling = false;
             updateReturnFabVisibility();
@@ -181,6 +204,10 @@ public final class LyricsOverlayController {
         return openProgress > 0.02f;
     }
 
+    public boolean isOpenAndVisible() {
+        return isOpen() && isShownOnScreen() && !isMiniPlayerShowing();
+    }
+
     public void bindTrack(LyricsModels.TrackInfo track) {
         if (track == null || !track.isValid()) return;
         String newKey = LyricsNormalizer.buildCacheKey(track.artist, track.title);
@@ -196,6 +223,7 @@ public final class LyricsOverlayController {
             this.romanizeFetchInFlight = false;
             this.activeLineIdx = -1;
             this.userScrolling = false;
+            recomputeSpeedSyncState();
         }
 
         if (newKey.equals(persistedOpenTrackKey)) {
@@ -218,9 +246,9 @@ public final class LyricsOverlayController {
     }
 
     public void onPlayerSlide(float slideOffset) {
-        if (slideOffset < 0.96f) {
+        if (slideOffset < 0.95f) {
             if (boundTrackKey.equals(persistedOpenTrackKey)) {
-                float fade = Math.max(0f, Math.min(1f, (slideOffset - 0.72f) / 0.24f));
+                float fade = Math.max(0f, Math.min(1f, (slideOffset - 0.70f) / 0.25f));
                 applyTransitionProgress(fade);
             } else if (isOpen()) {
                 hideVisualOverlayOnly();
@@ -232,10 +260,10 @@ public final class LyricsOverlayController {
         }
     }
 
-    /** Runs synchronously (called right before TrackPagePresenter.a/l return) so there is zero 1-frame flash. */
     private void restoreOpenSync() {
         if (boundTrackKey.isEmpty() || !boundTrackKey.equals(persistedOpenTrackKey)) return;
         if (isMiniPlayerShowing()) return;
+        LyricsBridge.markActiveController(this);
         if (!isOpen()) {
             prepareOverlayForOpen();
             applyTransitionProgress(1f);
@@ -262,6 +290,7 @@ public final class LyricsOverlayController {
             scrollAnimator.cancel();
             scrollAnimator = null;
         }
+        stopOffsetHold();
         main.removeCallbacks(tickerTask);
         main.removeCallbacks(resumeAutoScrollTask);
         main.removeCallbacks(scrollSeekIdleTask);
@@ -275,7 +304,38 @@ public final class LyricsOverlayController {
         hideVisualOverlayOnly();
     }
 
-    // ---------------------------------------------------------------- Localization (strings.xml + ru auto-fallback)
+    // ---------------------------------------------------------------- Slowed / Speed Up Sync Math
+
+    private long getActualTrackDurationMs() {
+        if (boundTrack != null && boundTrack.durationMs > 0L) return boundTrack.durationMs;
+        return LyricsBridge.getLastDurationMs();
+    }
+
+    private void recomputeSpeedSyncState() {
+        Boolean override = LyricsCache.getSpeedSyncOverride(ctx, boundTrackKey);
+        boolean autoDetected = boundTrack != null && LyricsNormalizer.isSpeedModifiedTitle(boundTrack.title);
+        this.speedSyncEnabled = override != null ? override : autoDetected;
+
+        long actualMs = getActualTrackDurationMs();
+        long origMs = currentLyrics != null ? currentLyrics.originalDurationMs : 0L;
+        if (speedSyncEnabled && actualMs > 10_000L && origMs > 10_000L) {
+            double ratio = (double) actualMs / (double) origMs;
+            if (ratio >= 0.45 && ratio <= 2.20 && Math.abs(ratio - 1.0) > 0.025) {
+                this.speedScaleFactor = ratio;
+                return;
+            }
+        }
+        this.speedScaleFactor = 1.0;
+    }
+
+    private long effectiveLineTimeMs(LyricsModels.Line ln) {
+        if (!speedSyncEnabled || Math.abs(speedScaleFactor - 1.0) < 0.005) {
+            return ln.timeMs;
+        }
+        return Math.round(ln.timeMs * speedScaleFactor);
+    }
+
+    // ---------------------------------------------------------------- Localization
 
     private String str(String resName, String enFallback, String ruFallback) {
         int id = ctx.getResources().getIdentifier(resName, "string", ctx.getPackageName());
@@ -349,7 +409,6 @@ public final class LyricsOverlayController {
         blurFallbackView.setAlpha(0f);
         host.addView(blurFallbackView, insertIdx, matchParentParams(host));
 
-        // dimScrimView sits behind waveform & bottomBar; high drag threshold prevents accidental close when tapping under waveform
         dimScrimView = new View(ctx);
         dimScrimView.setBackgroundColor(0x9908080B);
         dimScrimView.setVisibility(View.GONE);
@@ -403,6 +462,7 @@ public final class LyricsOverlayController {
         headerSubView.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(headerSubView);
 
+        // Single tools row: ( - | 0.0s | + )    [Aa] [Sync] [Edit]
         toolsRow = new LinearLayout(ctx);
         toolsRow.setOrientation(LinearLayout.HORIZONTAL);
         toolsRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -412,12 +472,8 @@ public final class LyricsOverlayController {
         headerBar.addView(toolsRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        offsetMinusBtn = createOffsetStepBtn("-0.1s", -100, 0);
-        toolsRow.addView(offsetMinusBtn);
-        offsetCenterBtn = createOffsetStepBtn("0.0s", 0, dp(3));
-        toolsRow.addView(offsetCenterBtn);
-        offsetPlusBtn = createOffsetStepBtn("+0.1s", 100, dp(3));
-        toolsRow.addView(offsetPlusBtn);
+        offsetPill = createCombinedOffsetPill();
+        toolsRow.addView(offsetPill);
 
         View spacer = new View(ctx);
         toolsRow.addView(spacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
@@ -443,7 +499,7 @@ public final class LyricsOverlayController {
             updateReturnFabVisibility();
         });
         LinearLayout.LayoutParams ssLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        ssLp.leftMargin = dp(4);
+        ssLp.leftMargin = dp(5);
         toolsRow.addView(scrollSeekBtn, ssLp);
 
         editBtn = createIconPill(new EditPencilDrawable());
@@ -451,7 +507,7 @@ public final class LyricsOverlayController {
         updateViewPillStyle(editBtn, false);
         editBtn.setOnClickListener(v -> openEditLyricsDialog());
         LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-        edLp.leftMargin = dp(4);
+        edLp.leftMargin = dp(5);
         toolsRow.addView(editBtn, edLp);
 
         FrameLayout bodyBox = new FrameLayout(ctx);
@@ -514,6 +570,19 @@ public final class LyricsOverlayController {
                 str("morphe_lyrics_btn_retry", "Retry", "Повторить"),
                 v -> retryFreshSearch(), dp(8)));
 
+        statusBackBtn = createStatusActionBtn(
+                str("morphe_lyrics_btn_back", "Back", "Назад"),
+                v -> {
+                    if (currentLyrics != null && currentLyrics.hasContent()) {
+                        applyLoadedLyrics(currentLyrics);
+                    }
+                }, 0);
+        statusBackBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        backLp.topMargin = dp(10);
+        statusBox.addView(statusBackBtn, backLp);
+
         bodyBox.addView(statusBox, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -549,6 +618,110 @@ public final class LyricsOverlayController {
         fabLp.rightMargin = dp(18);
         fabLp.bottomMargin = dp(10);
         bodyBox.addView(returnFab, fabLp);
+    }
+
+    /** Single unified pill: ( - | 0.0s | + ) with hold-to-repeat on - and +. */
+    private LinearLayout createCombinedOffsetPill() {
+        LinearLayout pill = new LinearLayout(ctx);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x28FFFFFF);
+        bg.setCornerRadius(dp(16));
+        pill.setBackground(bg);
+        pill.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+
+        offsetMinusBtn = createOffsetSegment("-", dp(30), 16f);
+        offsetMinusBtn.setOnTouchListener(new HoldRepeatTouchListener(-100));
+        pill.addView(offsetMinusBtn);
+
+        pill.addView(createPillDivider());
+
+        offsetCenterBtn = createOffsetSegment("0.0s", dp(46), 12f);
+        offsetCenterBtn.setOnClickListener(v -> {
+            if (boundTrack == null) return;
+            syncOffsetMs = 0;
+            LyricsCache.setOffsetMs(ctx, boundTrackKey, 0);
+            refreshOffsetLabel();
+            updateActiveLineFromPlayback();
+        });
+        pill.addView(offsetCenterBtn);
+
+        pill.addView(createPillDivider());
+
+        offsetPlusBtn = createOffsetSegment("+", dp(30), 16f);
+        offsetPlusBtn.setOnTouchListener(new HoldRepeatTouchListener(100));
+        pill.addView(offsetPlusBtn);
+
+        return pill;
+    }
+
+    private TextView createOffsetSegment(String label, int minWidthPx, float textSp) {
+        TextView tv = new TextView(ctx);
+        tv.setText(label);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setMinWidth(minWidthPx);
+        tv.setPadding(dp(6), 0, dp(6), 0);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+        return tv;
+    }
+
+    private View createPillDivider() {
+        View div = new View(ctx);
+        div.setBackgroundColor(0x33FFFFFF);
+        div.setLayoutParams(new LinearLayout.LayoutParams(dp(1), dp(16)));
+        return div;
+    }
+
+    private final class HoldRepeatTouchListener implements View.OnTouchListener {
+        private final int deltaMs;
+
+        HoldRepeatTouchListener(int deltaMs) {
+            this.deltaMs = deltaMs;
+        }
+
+        @Override
+        public boolean onTouch(View v, MotionEvent ev) {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.setBackgroundColor(0x28FFFFFF);
+                    stepOffset(deltaMs);
+                    holdDeltaMs = deltaMs;
+                    main.removeCallbacks(offsetHoldRunnable);
+                    main.postDelayed(offsetHoldRunnable, 350L);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (ev.getX() < 0 || ev.getX() > v.getWidth() || ev.getY() < 0 || ev.getY() > v.getHeight()) {
+                        v.setBackgroundColor(0x00000000);
+                        stopOffsetHold();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.setBackgroundColor(0x00000000);
+                    stopOffsetHold();
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    private void stopOffsetHold() {
+        holdDeltaMs = 0;
+        main.removeCallbacks(offsetHoldRunnable);
+    }
+
+    private void stepOffset(int deltaMs) {
+        if (boundTrack == null) return;
+        syncOffsetMs = Math.max(-15000, Math.min(15000, syncOffsetMs + deltaMs));
+        LyricsCache.setOffsetMs(ctx, boundTrackKey, syncOffsetMs);
+        refreshOffsetLabel();
+        updateActiveLineFromPlayback();
     }
 
     private TextView createStatusActionBtn(String label, View.OnClickListener listener, int leftMarginPx) {
@@ -603,32 +776,6 @@ public final class LyricsOverlayController {
             bg.setColor(0x28FFFFFF);
         }
         v.setBackground(bg);
-    }
-
-    private TextView createOffsetStepBtn(String label, int deltaMs, int leftMarginPx) {
-        TextView b = new TextView(ctx);
-        b.setText(label);
-        b.setGravity(Gravity.CENTER);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(0xEEFFFFFF);
-        b.setPadding(dp(8), dp(4), dp(8), dp(4));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x28FFFFFF);
-        bg.setCornerRadius(dp(16));
-        b.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-        lp.leftMargin = leftMarginPx;
-        b.setLayoutParams(lp);
-        b.setOnClickListener(v -> {
-            if (boundTrack == null) return;
-            syncOffsetMs = (deltaMs == 0) ? 0 : Math.max(-15000, Math.min(15000, syncOffsetMs + deltaMs));
-            LyricsCache.setOffsetMs(ctx, boundTrackKey, syncOffsetMs);
-            refreshOffsetLabel();
-            updateActiveLineFromPlayback();
-        });
-        return b;
     }
 
     private ImageView createReturnFab() {
@@ -765,6 +912,100 @@ public final class LyricsOverlayController {
         @Override public int getIntrinsicHeight() { return dp(18); }
     }
 
+    private final class ClockStampDrawable extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ClockStampDrawable() {
+            p.setColor(0xFFFFFFFF);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeWidth(dp(1.6f));
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            float cx = getBounds().exactCenterX();
+            float cy = getBounds().exactCenterY();
+            float r = dp(6.2f);
+            canvas.drawCircle(cx, cy, r, p);
+            canvas.drawLine(cx, cy, cx, cy - dp(3.5f), p);
+            canvas.drawLine(cx, cy, cx + dp(2.6f), cy + dp(1.5f), p);
+        }
+
+        @Override public void setAlpha(int alpha) { p.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter cf) { p.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return dp(20); }
+        @Override public int getIntrinsicHeight() { return dp(20); }
+    }
+
+    /**
+     * Custom EditText drawing vertical gutter markers `|` directly on Canvas without altering text:
+     * - Orange `|` on the active untimed line where cursor sits
+     * - Gray `|` on all other untimed lines
+     * - No marker on lines that already start with `[mm:ss.xx]` (appears automatically if erased).
+     */
+    private final class LyricsEditorEditText extends EditText {
+        private final Paint activeMarkerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint inactiveMarkerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        LyricsEditorEditText(Context context) {
+            super(context);
+            activeMarkerPaint.setColor(0xFFFF5500);
+            activeMarkerPaint.setStrokeWidth(dp(2.6f));
+            activeMarkerPaint.setStrokeCap(Paint.Cap.ROUND);
+
+            inactiveMarkerPaint.setColor(0x66FFFFFF);
+            inactiveMarkerPaint.setStrokeWidth(dp(2.0f));
+            inactiveMarkerPaint.setStrokeCap(Paint.Cap.ROUND);
+
+            setPadding(dp(18), dp(8), dp(8), dp(8));
+            addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) { invalidate(); }
+            });
+        }
+
+        @Override
+        protected void onSelectionChanged(int selStart, int selEnd) {
+            super.onSelectionChanged(selStart, selEnd);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            Layout layout = getLayout();
+            Editable ed = getText();
+            if (layout == null || ed == null) return;
+
+            String full = ed.toString();
+            int len = full.length();
+            int sel = Math.max(0, Math.min(len, getSelectionStart()));
+            int padTop = getTotalPaddingTop();
+            float markerX = dp(7);
+
+            int paraStart = 0;
+            while (paraStart <= len) {
+                int nl = full.indexOf('\n', paraStart);
+                int paraEnd = nl >= 0 ? nl : len;
+                String paraText = full.substring(paraStart, paraEnd);
+
+                if (!paraText.trim().isEmpty() && !LINE_TS_PREFIX.matcher(paraText).find()) {
+                    int lineIdx = layout.getLineForOffset(Math.min(paraStart, Math.max(0, len)));
+                    float top = layout.getLineTop(lineIdx) + padTop + dp(2);
+                    float bottom = layout.getLineBottom(lineIdx) + padTop - dp(2);
+                    boolean isCursorHere = sel >= paraStart && sel <= paraEnd;
+                    canvas.drawLine(markerX, top, markerX, bottom, isCursorHere ? activeMarkerPaint : inactiveMarkerPaint);
+                }
+
+                if (nl < 0) break;
+                paraStart = nl + 1;
+            }
+        }
+    }
+
     private ViewGroup.LayoutParams matchParentParams(ViewGroup host) {
         if (host instanceof RelativeLayout) {
             return new RelativeLayout.LayoutParams(
@@ -774,7 +1015,7 @@ public final class LyricsOverlayController {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
     }
 
-    // ---------------------------------------------------------------- Dialogs
+    // ---------------------------------------------------------------- Dialogs (Horizontal bar + LRC Timestamping)
 
     private void applyWhiteDialogButtons(AlertDialog dlg) {
         dlg.setOnShowListener(d -> {
@@ -832,7 +1073,12 @@ public final class LyricsOverlayController {
 
     private void openEditLyricsDialog() {
         if (boundTrack == null) return;
-        final EditText editor = new EditText(ctx);
+
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        final LyricsEditorEditText editor = new LyricsEditorEditText(ctx);
         editor.setTextColor(0xFFFFFFFF);
         editor.setHintTextColor(0x88FFFFFF);
         editor.setHint(str("morphe_lyrics_dialog_edit_hint",
@@ -840,43 +1086,158 @@ public final class LyricsOverlayController {
                 "Вставьте обычный текст или LRC ([00:12.34] строка)…"));
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         editor.setMinLines(8);
-        editor.setMaxLines(14);
+        editor.setMaxLines(13);
         editor.setGravity(Gravity.TOP | Gravity.START);
         editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         if (currentLyrics != null && currentLyrics.hasContent()) {
             editor.setText(currentLyrics.toEditableText());
         }
+        root.addView(editor, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        FrameLayout box = new FrameLayout(ctx);
-        box.setPadding(dp(18), dp(10), dp(18), dp(4));
-        box.addView(editor);
+        // Slowed / Speed Up sync toggle right above the horizontal action bar
+        final CheckBox speedSyncCheck = new CheckBox(ctx);
+        speedSyncCheck.setTextColor(0xEEFFFFFF);
+        speedSyncCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        String speedLabel = str("morphe_lyrics_speed_sync",
+                "Slowed / Speed Up sync", "Slowed / Speed Up синхронизация");
+        long actualMs = getActualTrackDurationMs();
+        long origMs = currentLyrics != null ? currentLyrics.originalDurationMs : 0L;
+        if (actualMs > 10_000L && origMs > 10_000L) {
+            double coef = (double) origMs / (double) actualMs;
+            speedLabel += String.format(Locale.US, " (×%.2f)", coef);
+        }
+        speedSyncCheck.setText(speedLabel);
+        speedSyncCheck.setChecked(speedSyncEnabled);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cbLp.topMargin = dp(8);
+        cbLp.bottomMargin = dp(8);
+        root.addView(speedSyncCheck, cbLp);
+
+        // Single horizontal bar: [⏱]  [Search]  [Cancel]  [Save]
+        LinearLayout btnBar = new LinearLayout(ctx);
+        btnBar.setOrientation(LinearLayout.HORIZONTAL);
+        btnBar.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(btnBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ImageView stampBtn = new ImageView(ctx);
+        stampBtn.setScaleType(ImageView.ScaleType.CENTER);
+        stampBtn.setImageDrawable(new ClockStampDrawable());
+        GradientDrawable stampBg = new GradientDrawable();
+        stampBg.setColor(0x99FF5500);
+        stampBg.setStroke(dp(1), 0xCCFF5500);
+        stampBg.setCornerRadius(dp(16));
+        stampBtn.setBackground(stampBg);
+        stampBtn.setOnClickListener(v -> stampCurrentTimeIntoEditor(editor));
+        btnBar.addView(stampBtn, new LinearLayout.LayoutParams(dp(38), dp(34)));
+
+        View btnSpacer = new View(ctx);
+        btnBar.addView(btnSpacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
 
         String title = (currentLyrics != null && currentLyrics.hasContent())
                 ? str("morphe_lyrics_dialog_edit_title", "Edit lyrics", "Редактировать текст")
                 : str("morphe_lyrics_dialog_enter_title", "Enter lyrics", "Ввести текст");
 
-        AlertDialog dlg = new AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        final AlertDialog dlg = new AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(title)
-                .setView(box)
-                .setPositiveButton(str("morphe_lyrics_btn_save", "Save", "Сохранить"), (d, w) -> {
-                    String raw = editor.getText().toString().trim();
-                    if (raw.isEmpty()) return;
-                    List<LyricsModels.Line> synced = LyricsProviders.parseLrc(raw);
-                    LyricsModels.LyricsData custom = new LyricsModels.LyricsData(
-                            synced,
-                            synced.isEmpty() ? raw : "",
-                            boundTrack.title,
-                            boundTrack.artist,
-                            LyricsModels.Source.MANUAL.label);
-                    LyricsCache.put(ctx, boundTrackKey, custom);
-                    applyLoadedLyrics(custom);
-                })
-                .setNeutralButton(str("morphe_lyrics_btn_search_online", "Search online", "Искать онлайн"),
-                        (d, w) -> openManualSearchDialog())
-                .setNegativeButton(str("morphe_lyrics_btn_cancel", "Cancel", "Отмена"), null)
+                .setView(root)
                 .create();
-        applyWhiteDialogButtons(dlg);
+
+        btnBar.addView(createDialogInlineBtn(
+                str("morphe_lyrics_btn_search", "Search", "Найти"), 0x28FFFFFF, v -> {
+                    dlg.dismiss();
+                    openManualSearchDialog();
+                }, 0));
+
+        btnBar.addView(createDialogInlineBtn(
+                str("morphe_lyrics_btn_cancel", "Cancel", "Отмена"), 0x28FFFFFF, v -> dlg.dismiss(), dp(6)));
+
+        btnBar.addView(createDialogInlineBtn(
+                str("morphe_lyrics_btn_save", "Save", "Сохранить"), 0x99FF5500, v -> {
+                    LyricsCache.setSpeedSyncOverride(ctx, boundTrackKey, speedSyncCheck.isChecked());
+                    String raw = editor.getText().toString().trim();
+                    if (!raw.isEmpty()) {
+                        List<LyricsModels.Line> synced = LyricsProviders.parseLrc(raw);
+                        long keepOrigDur = currentLyrics != null ? currentLyrics.originalDurationMs : 0L;
+                        String label = (currentLyrics != null && !currentLyrics.sourceLabel.isEmpty() && !synced.isEmpty())
+                                ? currentLyrics.sourceLabel
+                                : LyricsModels.Source.MANUAL.label;
+                        LyricsModels.LyricsData custom = new LyricsModels.LyricsData(
+                                synced,
+                                synced.isEmpty() ? raw : "",
+                                boundTrack.title,
+                                boundTrack.artist,
+                                label,
+                                keepOrigDur);
+                        LyricsCache.put(ctx, boundTrackKey, custom);
+                        applyLoadedLyrics(custom);
+                    } else if (currentLyrics != null && currentLyrics.hasContent()) {
+                        recomputeSpeedSyncState();
+                        updateActiveLineFromPlayback();
+                    }
+                    dlg.dismiss();
+                }, dp(6)));
+
         dlg.show();
+    }
+
+    private TextView createDialogInlineBtn(String text, int bgColor, View.OnClickListener onClick, int leftMarginPx) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(11), dp(7), dp(11), dp(7));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(16));
+        tv.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        lp.leftMargin = leftMarginPx;
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(onClick);
+        return tv;
+    }
+
+    private void stampCurrentTimeIntoEditor(LyricsEditorEditText editor) {
+        Editable ed = editor.getText();
+        if (ed == null) return;
+        String text = ed.toString();
+        int len = text.length();
+        int sel = Math.max(0, Math.min(len, editor.getSelectionStart()));
+
+        int lineStart = text.lastIndexOf('\n', Math.max(0, sel - 1));
+        lineStart = lineStart < 0 ? 0 : lineStart + 1;
+        int lineEnd = text.indexOf('\n', lineStart);
+        if (lineEnd < 0) lineEnd = len;
+
+        long nowMs = Math.max(0L, LyricsBridge.getCurrentPositionMs());
+        long mins = nowMs / 60_000L;
+        long secs = (nowMs % 60_000L) / 1000L;
+        long cs = (nowMs % 1000L) / 10L;
+        String tag = String.format(Locale.US, "[%02d:%02d.%02d] ", mins, secs, cs);
+
+        String para = text.substring(lineStart, lineEnd);
+        Matcher existing = LINE_TS_PREFIX.matcher(para);
+        int insertedEnd;
+        if (existing.find()) {
+            ed.replace(lineStart, lineStart + existing.end(), tag.trim());
+            insertedEnd = lineStart + tag.trim().length();
+        } else {
+            ed.insert(lineStart, tag);
+            insertedEnd = lineEnd + tag.length();
+        }
+
+        // Advance cursor to the next line so timing multiple lines in a row is effortless
+        String updated = ed.toString();
+        int nextNl = updated.indexOf('\n', Math.min(insertedEnd, updated.length()));
+        if (nextNl >= 0 && nextNl + 1 <= updated.length()) {
+            editor.setSelection(nextNl + 1);
+        }
     }
 
     private void retryFreshSearch() {
@@ -961,6 +1322,7 @@ public final class LyricsOverlayController {
                     isDraggingOpenClose = false;
                     boolean shouldOpen = openProgress > 0.22f || vy < -600f;
                     persistedOpenTrackKey = shouldOpen ? boundTrackKey : "";
+                    if (shouldOpen) LyricsBridge.markActiveController(LyricsOverlayController.this);
                     animateTo(shouldOpen ? 1f : 0f);
                     return true;
             }
@@ -1078,11 +1440,8 @@ public final class LyricsOverlayController {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
-            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && getParent() != null) {
-                // Keep vertical scroll inside lyrics when not at very top
-                if (canScrollVertically(-1)) {
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                }
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && getParent() != null && canScrollVertically(-1)) {
+                getParent().requestDisallowInterceptTouchEvent(true);
             }
             if (closeDetector.onTouch(this, ev)) return true;
             return super.onInterceptTouchEvent(ev);
@@ -1194,11 +1553,11 @@ public final class LyricsOverlayController {
             toolsRow.setPadding(0, 0, rightSafe, dp(2));
         }
 
-        // Exact shrunken waveform visual top (no underestimation -> lyrics never touch waveform bars)
+        // Measure ONLY the actual visible WaveformView (not oversized waveformContainer!)
         int bottomLimit = computeShrunkenWaveformVisualTop();
         int bottomMargin = bottomLimit > 0
-                ? Math.max(dp(90), rootView.getHeight() - bottomLimit + dp(14))
-                : dp(155);
+                ? Math.max(dp(80), rootView.getHeight() - bottomLimit + dp(8))
+                : dp(140);
 
         ViewGroup.LayoutParams lp = overlayRoot.getLayoutParams();
         if (lp instanceof ViewGroup.MarginLayoutParams) {
@@ -1225,14 +1584,10 @@ public final class LyricsOverlayController {
             bottomBarTop = rootView.getHeight() - dp(68);
         }
 
-        int waveH = waveformVisibleView != null && waveformVisibleView.getHeight() > 0
+        // Use waveformVisibleView (track_page_waveform) actual height (~136dp * 0.56 = ~76dp)
+        int visH = waveformVisibleView != null && waveformVisibleView.getHeight() > 0
                 ? Math.round(waveformVisibleView.getHeight() * WAVEFORM_SCALE_Y)
-                : 0;
-        int contH = waveformContainer != null && waveformContainer.getHeight() > 0
-                ? Math.round(waveformContainer.getHeight() * WAVEFORM_SCALE_Y)
-                : 0;
-        int visH = Math.max(waveH, contH);
-        if (visH <= 0) visH = dp(76);
+                : dp(76);
         return bottomBarTop - visH;
     }
 
@@ -1283,6 +1638,7 @@ public final class LyricsOverlayController {
                 transitionAnimator = null;
                 if (openProgress >= 0.99f) {
                     persistedOpenTrackKey = boundTrackKey;
+                    LyricsBridge.markActiveController(LyricsOverlayController.this);
                     overlayRoot.post(() -> updateOverlayMargins());
                     main.removeCallbacks(tickerTask);
                     main.post(tickerTask);
@@ -1404,6 +1760,7 @@ public final class LyricsOverlayController {
         this.romanizedSyncedLines = null;
         this.romanizedPlainBlock = null;
         this.romanizeFetchInFlight = false;
+        recomputeSpeedSyncState();
 
         LyricsRomanizer.ScriptInfo script = LyricsRomanizer.inspect(data);
         this.hasNonLatin = script.hasNonLatin;
@@ -1416,9 +1773,7 @@ public final class LyricsOverlayController {
         updateTextPillStyle(romanizeBtn, romanized);
 
         boolean isSynced = data.isSynced();
-        offsetMinusBtn.setVisibility(isSynced ? View.VISIBLE : View.GONE);
-        offsetCenterBtn.setVisibility(isSynced ? View.VISIBLE : View.GONE);
-        offsetPlusBtn.setVisibility(isSynced ? View.VISIBLE : View.GONE);
+        offsetPill.setVisibility(isSynced ? View.VISIBLE : View.GONE);
         scrollSeekBtn.setVisibility(isSynced ? View.VISIBLE : View.GONE);
         updateViewPillStyle(scrollSeekBtn, scrollSeekMode);
         refreshOffsetLabel();
@@ -1432,6 +1787,7 @@ public final class LyricsOverlayController {
         }
         headerSubView.setText(sub);
         statusBox.setVisibility(View.GONE);
+        scrollView.setVisibility(View.VISIBLE);
 
         overlayRoot.post(this::updateOverlayMargins);
 
@@ -1447,8 +1803,15 @@ public final class LyricsOverlayController {
 
     private void showStatus(String msg, boolean showActionButtons) {
         if (statusBox == null) return;
+        // Hide existing lyrics scrollView so status text NEVER overlaps existing lyrics!
+        if (scrollView != null) scrollView.setVisibility(View.GONE);
+        hideScrollSeekGuide();
+        if (returnFab != null) returnFab.setVisibility(View.GONE);
+
         statusTextView.setText(msg);
         statusActionsRow.setVisibility(showActionButtons ? View.VISIBLE : View.GONE);
+        boolean canGoBack = showActionButtons && currentLyrics != null && currentLyrics.hasContent();
+        statusBackBtn.setVisibility(canGoBack ? View.VISIBLE : View.GONE);
         statusBox.setVisibility(View.VISIBLE);
     }
 
@@ -1504,7 +1867,8 @@ public final class LyricsOverlayController {
         activeLineIdx = -1;
         if (currentLyrics == null || !currentLyrics.hasContent()) return;
 
-        int sh = scrollView != null ? scrollView.getHeight() : 0;
+        scrollView.setVisibility(View.VISIBLE);
+        int sh = scrollView.getHeight();
         applyDynamicCenterPadding(sh);
 
         if (currentLyrics.isSynced()) {
@@ -1514,6 +1878,8 @@ public final class LyricsOverlayController {
                 if (hasNonLatin && romanized) {
                     if (romanizedSyncedLines != null && i < romanizedSyncedLines.size()) {
                         display = romanizedSyncedLines.get(i);
+                    } else if (scriptType == LyricsRomanizer.ScriptType.JAPANESE || scriptType == LyricsRomanizer.ScriptType.CHINESE) {
+                        display = ln.text; // Wait for Google API result (no local Android library fallback for Japanese)
                     } else {
                         display = LyricsRomanizer.romanizeLineLocal(ln.text, scriptType);
                     }
@@ -1529,9 +1895,9 @@ public final class LyricsOverlayController {
                 tv.setLineSpacing(dp(3), 1.08f);
                 tv.setPadding(0, dp(8), 0, dp(8));
                 tv.setClickable(true);
-                final long targetTimeMs = ln.timeMs;
+                final LyricsModels.Line lineRef = ln;
                 tv.setOnClickListener(v -> {
-                    long seekPos = Math.max(0L, targetTimeMs - syncOffsetMs);
+                    long seekPos = Math.max(0L, effectiveLineTimeMs(lineRef) - syncOffsetMs);
                     LyricsBridge.seekTo(seekPos);
                     userScrolling = false;
                     hideScrollSeekGuide();
@@ -1548,6 +1914,8 @@ public final class LyricsOverlayController {
             if (hasNonLatin && romanized) {
                 if (romanizedPlainBlock != null) {
                     block = romanizedPlainBlock;
+                } else if (scriptType == LyricsRomanizer.ScriptType.JAPANESE || scriptType == LyricsRomanizer.ScriptType.CHINESE) {
+                    block = currentLyrics.plainLyrics;
                 } else {
                     StringBuilder sb = new StringBuilder();
                     String[] rows = currentLyrics.plainLyrics.split("\\r?\\n");
@@ -1588,7 +1956,7 @@ public final class LyricsOverlayController {
 
         int found = -1;
         for (int i = 0; i < lines.size(); i++) {
-            if (lines.get(i).timeMs <= pos + 180L) {
+            if (effectiveLineTimeMs(lines.get(i)) <= pos + 180L) {
                 found = i;
             } else {
                 break;
@@ -1698,7 +2066,7 @@ public final class LyricsOverlayController {
         }
         if (bestIdx >= 0 && bestIdx < currentLyrics.syncedLines.size()) {
             pendingScrollSeekIdx = bestIdx;
-            long ms = Math.max(0L, currentLyrics.syncedLines.get(bestIdx).timeMs - syncOffsetMs);
+            long ms = Math.max(0L, effectiveLineTimeMs(currentLyrics.syncedLines.get(bestIdx)) - syncOffsetMs);
             centerGuideLine.setVisibility(View.VISIBLE);
             centerTimeBadge.setText(formatTime(ms));
             centerTimeBadge.setVisibility(View.VISIBLE);

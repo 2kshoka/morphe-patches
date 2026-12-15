@@ -21,6 +21,7 @@ public final class LyricsCache {
     private static final String KEY_LYRICS_PREFIX = "lyr_";
     private static final String KEY_RO_PREFIX = "ro_";
     private static final String KEY_OFFSET_PREFIX = "offset_";
+    private static final String KEY_SPEED_SYNC_PREFIX = "spdsync_";
     private static final String KEY_SCROLL_SEEK = "scroll_seek_enabled";
 
     private static final Map<String, LyricsModels.LyricsData> MEM_CACHE = Collections.synchronizedMap(
@@ -71,7 +72,8 @@ public final class LyricsCache {
                     obj.optString("title", ""),
                     obj.optString("artist", ""),
                     obj.optString("source", "Cache"),
-                    false);
+                    false,
+                    obj.optLong("origDur", 0L));
             if (!data.hasContent()) return null;
             MEM_CACHE.put(cacheKey, data);
             return data;
@@ -93,6 +95,7 @@ public final class LyricsCache {
             obj.put("artist", data.matchedArtist);
             obj.put("source", data.sourceLabel);
             obj.put("plain", data.plainLyrics);
+            obj.put("origDur", data.originalDurationMs);
             JSONArray arr = new JSONArray();
             for (LyricsModels.Line ln : data.syncedLines) {
                 JSONObject item = new JSONObject();
@@ -104,7 +107,6 @@ public final class LyricsCache {
 
             String hash = sha256(cacheKey);
             SharedPreferences.Editor ed = dataPrefs(ctx).edit().putString(KEY_LYRICS_PREFIX + hash, obj.toString());
-            // Clear stale romanization when lyrics are overwritten/edited
             ROMANIZED_MEM.remove(cacheKey);
             ed.remove(KEY_RO_PREFIX + hash);
             ed.apply();
@@ -170,6 +172,20 @@ public final class LyricsCache {
         if (ctx == null || cacheKey == null || cacheKey.isEmpty()) return;
         int clamped = Math.max(-15000, Math.min(15000, offsetMs));
         settingsPrefs(ctx).edit().putInt(KEY_OFFSET_PREFIX + sha256(cacheKey), clamped).apply();
+    }
+
+    /** Returns null for auto-detect by title, Boolean.TRUE/FALSE if overridden by user in editor. */
+    public static Boolean getSpeedSyncOverride(Context ctx, String cacheKey) {
+        if (ctx == null || cacheKey == null || cacheKey.isEmpty()) return null;
+        int val = settingsPrefs(ctx).getInt(KEY_SPEED_SYNC_PREFIX + sha256(cacheKey), -1);
+        if (val == 1) return Boolean.TRUE;
+        if (val == 0) return Boolean.FALSE;
+        return null;
+    }
+
+    public static void setSpeedSyncOverride(Context ctx, String cacheKey, boolean enabled) {
+        if (ctx == null || cacheKey == null || cacheKey.isEmpty()) return;
+        settingsPrefs(ctx).edit().putInt(KEY_SPEED_SYNC_PREFIX + sha256(cacheKey), enabled ? 1 : 0).apply();
     }
 
     public static boolean isScrollSeekEnabled(Context ctx) {

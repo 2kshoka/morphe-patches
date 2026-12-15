@@ -9,12 +9,14 @@ import java.util.regex.Pattern;
 
 public final class LyricsNormalizer {
 
-    // Ignore ALL text inside parentheses/brackets: (...), [...], 【...】, （...）
     private static final Pattern ALL_BRACKETS = Pattern.compile(
             "\\s*(?:\\([^)]*\\)|\\[[^\\]]*]|【[^】]*】|（[^）]*）)");
 
+    private static final Pattern SPEED_MOD_TAG = Pattern.compile(
+            "(?i)(?:\\bslowed\\b|\\breverb\\b|\\bspeed\\s*up\\b|\\bsped\\s*up\\b|\\bnight\\s*core\\b|\\bnoghtcore\\b|\\bpitched\\b|\\bchopped\\b|\\bscrewed\\b)");
+
     private static final Pattern TRAILING_TAGS = Pattern.compile(
-            "(?i)\\s*(?:[-–—|/]\\s*)?(?<![\\p{L}\\p{N}])(?:slowed\\s*(?:\\+|&|and)?\\s*reverb|sped\\s*up|speed\\s*up|nightcore|"
+            "(?i)\\s*(?:[-–—|/]\\s*)?(?<![\\p{L}\\p{N}])(?:slowed\\s*(?:\\+|&|and)?\\s*reverb|sped\\s*up|speed\\s*up|nightcore|noghtcore|"
                     + "extended\\s*(?:mix|version)?|radio\\s*edit|instrumental|official\\s*(?:audio|video|lyric\\s*video)?|"
                     + "remaster(?:ed)?(?:\\s*\\d{4})?|prod\\.?\\s+by\\s+.+|(?:feat|ft)\\.?\\s+.+)$");
 
@@ -43,6 +45,10 @@ public final class LyricsNormalizer {
         public int hashCode() {
             return (artist.toLowerCase(Locale.ROOT) + "::" + title.toLowerCase(Locale.ROOT)).hashCode();
         }
+    }
+
+    public static boolean isSpeedModifiedTitle(String rawTitle) {
+        return rawTitle != null && SPEED_MOD_TAG.matcher(rawTitle).find();
     }
 
     public static String cleanTitle(String raw) {
@@ -76,10 +82,6 @@ public final class LyricsNormalizer {
         return MULTI_SPACE.matcher(cleaned).replaceAll(" ").trim();
     }
 
-    /**
-     * If rawTitle has "Author - Title" (with spaces around dash), uses Author & Title for cache key
-     * and ignores the SoundCloud uploader completely.
-     */
     public static String[] resolveEffectiveArtistAndTitle(String rawArtist, String rawTitle) {
         String cTitle = cleanTitle(rawTitle);
         Matcher dash = DASH_SPLIT.matcher(cTitle);
@@ -134,7 +136,8 @@ public final class LyricsNormalizer {
             long reqDurationMs,
             String candArtist,
             String candTitle,
-            double candDurationSec) {
+            double candDurationSec,
+            boolean allowSpeedMismatch) {
         String nReqTitle = normalizeKeyPart(reqTitle);
         String nCandTitle = normalizeKeyPart(candTitle);
         if (nReqTitle.isEmpty() || nCandTitle.isEmpty()) return false;
@@ -155,9 +158,13 @@ public final class LyricsNormalizer {
 
         if (!artistOk) {
             if (!nReqArtist.isEmpty()) return false;
-            // Title-only fallback: must match duration within 10s
             if (reqDurationMs <= 0 || candDurationSec <= 0) return false;
-            long diffMs = Math.abs(reqDurationMs - Math.round(candDurationSec * 1000.0));
+            long candMs = Math.round(candDurationSec * 1000.0);
+            if (allowSpeedMismatch) {
+                double ratio = (double) reqDurationMs / (double) candMs;
+                return ratio >= 0.45 && ratio <= 2.20;
+            }
+            long diffMs = Math.abs(reqDurationMs - candMs);
             return diffMs <= 10000L;
         }
         return true;

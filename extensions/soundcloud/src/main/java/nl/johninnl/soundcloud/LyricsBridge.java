@@ -36,8 +36,6 @@ public final class LyricsBridge {
 
     private LyricsBridge() {}
 
-    // ---------------------------------------------------------------- Playback & Seek
-
     public static void onExoPlayerActive(Object baseExoPlayer) {
         if (baseExoPlayer != null) {
             activeExoPlayer = new WeakReference<>(baseExoPlayer);
@@ -70,7 +68,10 @@ public final class LyricsBridge {
             if (title != null && !title.trim().isEmpty()) {
                 metaTitle = title.trim();
                 metaArtist = artist != null ? artist.trim() : "";
-                if (dur > 0L) metaDurationMs = dur;
+                if (dur > 0L) {
+                    metaDurationMs = dur;
+                    lastDurationMs = dur;
+                }
             }
         }
     }
@@ -100,6 +101,10 @@ public final class LyricsBridge {
         return base;
     }
 
+    public static long getLastDurationMs() {
+        return lastDurationMs > 0L ? lastDurationMs : metaDurationMs;
+    }
+
     public static void seekTo(long positionMs) {
         long clamped = Math.max(0L, positionMs);
         lastPositionMs = clamped;
@@ -119,7 +124,11 @@ public final class LyricsBridge {
         }
     }
 
-    // ---------------------------------------------------------------- Page Lifecycle & Touch Guards
+    public static void markActiveController(LyricsOverlayController ctrl) {
+        if (ctrl != null) {
+            activePageController = new WeakReference<>(ctrl);
+        }
+    }
 
     public static void onBindPlayerPage(View pageView, Object playerTrackState) {
         if (pageView == null) return;
@@ -142,7 +151,7 @@ public final class LyricsBridge {
                 ctrl.bindTrack(new LyricsModels.TrackInfo("", metaTitle, metaArtist, metaDurationMs));
             }
 
-            if (isCurrent) {
+            if (isCurrent || ctrl.isOpenAndVisible()) {
                 activePageController = new WeakReference<>(ctrl);
             }
         } catch (Throwable t) {
@@ -185,6 +194,9 @@ public final class LyricsBridge {
             LyricsOverlayController ctrl = CONTROLLERS.get(pageView);
             if (ctrl != null) {
                 ctrl.onPlayerSlide(slideOffset);
+                if (slideOffset >= 0.95f && ctrl.isOpenAndVisible()) {
+                    activePageController = new WeakReference<>(ctrl);
+                }
             }
         } catch (Throwable t) {
             Log.e(TAG, "onPlayerSlide error", t);
@@ -193,12 +205,18 @@ public final class LyricsBridge {
 
     public static boolean shouldBlockPlayerCollapse() {
         LyricsOverlayController ctrl = activePageController.get();
-        return ctrl != null && ctrl.isOpen();
+        if (ctrl != null && ctrl.isOpenAndVisible()) return true;
+        for (LyricsOverlayController c : CONTROLLERS.values()) {
+            if (c != null && c.isOpenAndVisible()) {
+                activePageController = new WeakReference<>(c);
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean shouldBlockDetailsScroll(View detailsScrollView, MotionEvent ev) {
-        LyricsOverlayController ctrl = activePageController.get();
-        if (ctrl != null && ctrl.isOpen()) {
+        if (shouldBlockPlayerCollapse()) {
             return true;
         }
         if (detailsScrollView == null || ev == null) return false;
@@ -225,7 +243,6 @@ public final class LyricsBridge {
     }
 
     // ---------------------------------------------------------------- Patch-Filled Stubs
-    // Kept public and non-constant so R8/D8 won't inline or fold them before LyricsPatch.kt replaces them.
 
     public static void invokeLocalSeek(Object localPlayback, long positionMs) {
         if (positionMs == Long.MIN_VALUE && localPlayback != null) localPlayback.hashCode();
