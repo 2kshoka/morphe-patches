@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-16T16:45:42",
-  "description": "## [1.9.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.10...v1.9.0-dev.11) (2026-12-16)\n\n### 🐛 Bug Fixes\n\n* ui and bugs ([60fff90](https://github.com/2kshoka/morphe-patches/commit/60fff90f95a0ef82a49dca40de91430512ce4c65))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.9.0-dev.11/patches-1.9.0-dev.11.mpp",
+  "created_at": "2026-12-16T18:26:56",
+  "description": "## [1.9.0-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.11...v1.9.0-dev.12) (2026-12-16)\n\n### 🐛 Bug Fixes\n\n* fix crossfade and upd to 12.04 ([c4120fa](https://github.com/2kshoka/morphe-patches/commit/c4120fa907d36cc325e4de79778bd202b4f16237))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.9.0-dev.12/patches-1.9.0-dev.12.mpp",
   "signature_download_url": "",
-  "version": "1.9.0-dev.11",
+  "version": "1.9.0-dev.12",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

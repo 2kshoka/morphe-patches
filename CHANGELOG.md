@@ -1,3 +1,9 @@
+## [1.9.0-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.11...v1.9.0-dev.12) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* fix crossfade and upd to 12.04 ([c4120fa](https://github.com/2kshoka/morphe-patches/commit/c4120fa907d36cc325e4de79778bd202b4f16237))
+
 ## [1.9.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.10...v1.9.0-dev.11) (2026-12-16)
 
 ### 🐛 Bug Fixes
