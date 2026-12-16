@@ -934,7 +934,7 @@ private fun BytecodePatchContext.hookBaseExoPlayer() {
         it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf(playbackItemType)
     }
     playMethod.addInstruction(0, "invoke-static/range { p0 .. p1 }, $BRIDGE->onPlay($OBJECT$OBJECT)V")
-    playMethod.insertBeforeEveryReturnVoid("invoke-static/range { p0 .. p1 }, $BRIDGE->onAfterPlay($OBJECT$OBJECT)V")
+    playMethod.insertBeforeEveryReturnVoid("invoke-static/range { p0 .. p0 }, $BRIDGE->onAfterPlay($OBJECT)V")
 
     baseCls.methods.singleOrNull {
         it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf("F")
