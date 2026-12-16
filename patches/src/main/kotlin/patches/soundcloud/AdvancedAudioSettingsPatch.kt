@@ -192,8 +192,7 @@ val advancedAudioSettingsPatch = bytecodePatch(
     }
 }
 
-context(context: BytecodePatchContext)
-private fun hookTrackBottomSheetMenu() {
+private fun BytecodePatchContext.hookTrackBottomSheetMenu() {
     val mapperCls = mutableClassDefBy("${SC_ROOT}features/bottomsheet/track/TrackBottomSheetDataMapper\$from\$1\$3;")
     val mapper = mapperCls.methods.singleOrNull { m ->
         m.implementation != null &&
@@ -325,8 +324,7 @@ private fun hookTrackBottomSheetMenu() {
     )
 }
 
-context(context: BytecodePatchContext)
-private fun findAudioProcessorChainClass(): MutableClass {
+private fun BytecodePatchContext.findAudioProcessorChainClass(): MutableClass {
     val exact = mutableClassDefByOrNull("Landroidx/media3/exoplayer/audio/DefaultAudioSink\$DefaultAudioProcessorChain;")
     if (exact != null) return exact
 
@@ -339,7 +337,6 @@ private fun findAudioProcessorChainClass(): MutableClass {
     return mutableClassDefBy(foundType ?: throw PatchException("Media3 DefaultAudioProcessorChain not found"))
 }
 
-context(context: BytecodePatchContext)
 private fun resolveAudioProcessorType(chainCls: MutableClass): String {
     val ctor = chainCls.methods.firstOrNull {
         it.name == "<init>" && it.parameterTypes.size == 1 && it.parameterTypes[0].startsWith("[L")
@@ -347,9 +344,8 @@ private fun resolveAudioProcessorType(chainCls: MutableClass): String {
     return ctor.parameterTypes[0].toString().removePrefix("[")
 }
 
-context(context: BytecodePatchContext)
-private fun resolveAudioFormatType(audioProcessorType: String): String {
-    val iface = classDefByOrNull(audioProcessorType)
+private fun BytecodePatchContext.resolveAudioFormatType(audioProcessorType: String): String {
+    val iface = mutableClassDefByOrNull(audioProcessorType)
         ?: throw PatchException("AudioProcessor class not found: $audioProcessorType")
     val cfg = iface.methods.firstOrNull { m ->
         m.parameterTypes.size == 1 &&
@@ -360,19 +356,18 @@ private fun resolveAudioFormatType(audioProcessorType: String): String {
     return cfg.returnType
 }
 
-context(context: BytecodePatchContext)
-private fun rewriteAudioProcessorStubs(
+private fun BytecodePatchContext.rewriteAudioProcessorStubs(
     bridgeCls: MutableClass,
     audioProcessorType: String,
     audioFormatType: String,
 ) {
-    val procDef = classDefByOrNull(audioProcessorType)
+    val procDef = mutableClassDefByOrNull(audioProcessorType)
         ?: throw PatchException("Missing AudioProcessor: $audioProcessorType")
     val emptyBufField = procDef.fields.singleOrNull {
         AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "Ljava/nio/ByteBuffer;"
     } ?: throw PatchException("AudioProcessor EMPTY_BUFFER field not found")
 
-    val fmtDef = classDefByOrNull(audioFormatType)
+    val fmtDef = mutableClassDefByOrNull(audioFormatType)
         ?: throw PatchException("Missing AudioFormat: $audioFormatType")
     val notSetField = fmtDef.fields.singleOrNull {
         AccessFlags.STATIC.isSet(it.accessFlags) && it.type == audioFormatType
@@ -467,10 +462,9 @@ private fun rewriteAudioProcessorStubs(
     )
 }
 
-context(context: BytecodePatchContext)
-private fun rewriteExoAndPlaybackStubs(bridgeCls: MutableClass) {
+private fun BytecodePatchContext.rewriteExoAndPlaybackStubs(bridgeCls: MutableClass) {
     val baseType = "${SC_ROOT}exoplayer/BaseExoPlayer;"
-    val baseDef = classDefByOrNull(baseType) ?: throw PatchException("BaseExoPlayer not found")
+    val baseDef = mutableClassDefByOrNull(baseType) ?: throw PatchException("BaseExoPlayer not found")
     val playbackItemType = "${SC_ROOT}playback/core/PlaybackItem;"
     val fadeOutType = "${SC_ROOT}playback/core/PlaybackItem\$FadeOut;"
     val adItemType = "${SC_ROOT}playback/core/ads/AdPlaybackItem;"
@@ -490,18 +484,17 @@ private fun rewriteExoAndPlaybackStubs(bridgeCls: MutableClass) {
     val eventListenerClsType = "${SC_ROOT}exoplayer/BaseExoPlayer\$exoPlayerEventListener\$1;"
     val listenerField = baseDef.fields.single { it.type == eventListenerClsType }
 
-    val eventListenerDef = classDefByOrNull(eventListenerClsType)
+    val eventListenerDef = mutableClassDefByOrNull(eventListenerClsType)
         ?: throw PatchException("BaseExoPlayer\$exoPlayerEventListener\$1 not found")
     val listenerBaseField = eventListenerDef.fields.single { it.type == baseType }
 
-    // Find lazy ExoPlayer factory lambda class dynamically by checking which Function0 calls BaseExoPlayer->createMethod
     val baseCtor = baseDef.methods.first { it.name == "<init>" && it.implementation != null }
     val baseCtorInsns = baseCtor.implementation!!.instructions.toList()
     val lazyLambdaInvoke = baseCtorInsns.indices
         .filter { baseCtorInsns[it].opcode == Opcode.NEW_INSTANCE }
         .mapNotNull { idx ->
             val type = ((baseCtorInsns[idx] as ReferenceInstruction).reference as TypeReference).type
-            classDefByOrNull(type)?.methods?.firstOrNull { m ->
+            mutableClassDefByOrNull(type)?.methods?.firstOrNull { m ->
                 m.name == "invoke" && m.parameterTypes.isEmpty() && m.returnType == OBJECT &&
                     m.implementation?.instructions?.any { insn ->
                         val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
@@ -531,7 +524,7 @@ private fun rewriteExoAndPlaybackStubs(bridgeCls: MutableClass) {
         if (mr != null && mr.definingClass.contains("AnalyticsCollector") && mr.returnType == "V" && mr.parameterTypes.size == 1) mr else null
     }
 
-    val playerDef = classDefByOrNull(playerType) ?: throw PatchException("Media3 Player not found")
+    val playerDef = mutableClassDefByOrNull(playerType) ?: throw PatchException("Media3 Player not found")
     val removeListenerRef = playerDef.methods.single {
         it.parameterTypes.map(CharSequence::toString) == listOf(listenerType) &&
             it.returnType == "V" &&
@@ -558,10 +551,10 @@ private fun rewriteExoAndPlaybackStubs(bridgeCls: MutableClass) {
         } else null
     }
 
-    val exoDef = classDefByOrNull(exoPlayerType) ?: throw PatchException("Media3 ExoPlayer not found")
+    val exoDef = mutableClassDefByOrNull(exoPlayerType) ?: throw PatchException("Media3 ExoPlayer not found")
     val releaseExoMethod = exoDef.methods.single { it.name == "release" && it.parameterTypes.isEmpty() }
 
-    val piDef = classDefByOrNull(playbackItemType) ?: throw PatchException("PlaybackItem not found")
+    val piDef = mutableClassDefByOrNull(playbackItemType) ?: throw PatchException("PlaybackItem not found")
     val urnType = "${SC_ROOT}foundation/domain/Urn;"
     val getUrnMethod = piDef.methods.single { it.returnType == urnType && it.parameterTypes.isEmpty() }
     val getDurationMethod = piDef.methods.single {
@@ -800,7 +793,7 @@ private fun rewriteExoAndPlaybackStubs(bridgeCls: MutableClass) {
     )
 
     val progressEventType = "${SC_ROOT}playback/core/event/ProgressChangeEvent;"
-    val peDef = classDefByOrNull(progressEventType)
+    val peDef = mutableClassDefByOrNull(progressEventType)
         ?: throw PatchException("ProgressChangeEvent not found")
     val peInsns = peDef.methods.firstOrNull { it.name == "toString" && it.implementation != null }
         ?.implementation?.instructions?.toList().orEmpty()
@@ -841,13 +834,12 @@ private fun rewriteExoAndPlaybackStubs(bridgeCls: MutableClass) {
     )
 }
 
-context(context: BytecodePatchContext)
-private fun rewriteQueueStubs(bridgeCls: MutableClass) {
+private fun BytecodePatchContext.rewriteQueueStubs(bridgeCls: MutableClass) {
     val qmType = "${SC_ROOT}features/playqueue/PlayQueueManager;"
     val pqType = "${SC_ROOT}foundation/playqueue/PlayQueue;"
     val repeatType = "${SC_ROOT}foundation/domain/playqueue/RepeatMode;"
 
-    val qmDef = classDefByOrNull(qmType) ?: throw PatchException("PlayQueueManager not found")
+    val qmDef = mutableClassDefByOrNull(qmType) ?: throw PatchException("PlayQueueManager not found")
     val getQueueMethod = qmDef.methods.single {
         it.returnType == pqType && it.parameterTypes.isEmpty() && !AccessFlags.STATIC.isSet(it.accessFlags)
     }
@@ -907,8 +899,7 @@ private fun rewriteQueueStubs(bridgeCls: MutableClass) {
     )
 }
 
-context(context: BytecodePatchContext)
-private fun hookBaseExoPlayer() {
+private fun BytecodePatchContext.hookBaseExoPlayer() {
     val baseType = "${SC_ROOT}exoplayer/BaseExoPlayer;"
     val baseCls = mutableClassDefBy(baseType)
     val exoPlayerType = "Landroidx/media3/exoplayer/ExoPlayer;"
@@ -974,8 +965,7 @@ private fun hookBaseExoPlayer() {
     )
 }
 
-context(context: BytecodePatchContext)
-private fun hookLocalPlaybackProgress() {
+private fun BytecodePatchContext.hookLocalPlaybackProgress() {
     val lpCls = mutableClassDefBy("${SC_ROOT}playback/players/playback/local/LocalPlayback;")
     val peType = "${SC_ROOT}playback/core/event/ProgressChangeEvent;"
     lpCls.methods.single {
@@ -984,15 +974,13 @@ private fun hookLocalPlaybackProgress() {
     }.addInstruction(0, "invoke-static/range { p1 .. p1 }, $BRIDGE->onProgressEvent($OBJECT)V")
 }
 
-context(context: BytecodePatchContext)
-private fun hookPlayQueueManager() {
+private fun BytecodePatchContext.hookPlayQueueManager() {
     val qmCls = mutableClassDefByOrNull("${SC_ROOT}features/playqueue/PlayQueueManager;") ?: return
     val ctor = qmCls.methods.firstOrNull { it.name == "<init>" && it.implementation != null } ?: return
     ctor.insertBeforeEveryReturnVoid("invoke-static/range { p0 .. p0 }, $BRIDGE->setQueueManager($OBJECT)V")
 }
 
-context(context: BytecodePatchContext)
-private fun hookMediaMetadata() {
+private fun BytecodePatchContext.hookMediaMetadata() {
     val metaCompat = "Landroid/support/v4/media/MediaMetadataCompat;"
     classDefForEach { cls ->
         if (!cls.type.startsWith("${SC_ROOT}playback/")) return@classDefForEach
@@ -1048,8 +1036,7 @@ private fun MutableMethod.insertBeforeEveryReturnVoid(smaliLine: String) {
     }
 }
 
-context(context: BytecodePatchContext)
-private fun findAppMethod(
+private fun BytecodePatchContext.findAppMethod(
     startDescriptor: String,
     name: String,
     params: List<String>,
