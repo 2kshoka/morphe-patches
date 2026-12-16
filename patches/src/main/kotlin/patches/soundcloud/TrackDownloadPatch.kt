@@ -15,6 +15,7 @@ import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.TryBlock
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OffsetInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -469,10 +470,6 @@ val trackDownloadPatch = bytecodePatch(
             throw PatchException("ApiCollection.getNextPageLink not found")
         }
 
-        // В 2026.12.x R8 закрыл и поле, и геттер TrackItem в UserProfileOperations$Playable
-        // (private / package-private), так что читать их снаружи нельзя (IllegalAccessError).
-        // Поэтому добавляем в сам Playable публичный final-метод morpheGetTrack(),
-        // который читает своё же поле/геттер легально, а мост вызывает уже его.
         val playableMut = mutableClassDefBy(PLAYABLE)
         val playableTrackFields = playableMut.fields.filter {
             it.type == TRACK_ITEM && !AccessFlags.STATIC.isSet(it.accessFlags)
@@ -1183,40 +1180,171 @@ val trackDownloadPatch = bytecodePatch(
                 psInsns[it].methodRef()?.definingClass == COMPOSABLE_LAMBDA_KT
             } ?: throw PatchException("ProfileScreenKt actions ComposableLambdaKt wrapper not found")
 
-            val actionsLambdaType = (actionsWrapIdx - 1 downTo 0).firstNotNullOfOrNull { idx ->
+            val actionsNewIdx = (actionsWrapIdx - 1 downTo 0).firstOrNull { idx ->
                 val insn = psInsns[idx]
-                if (insn.opcode == Opcode.NEW_INSTANCE) {
-                    insn.typeRef()?.type?.takeIf { !it.startsWith("Landroidx/") && !it.startsWith("Lkotlin/") }
-                } else null
+                insn.opcode == Opcode.NEW_INSTANCE &&
+                    insn.typeRef()?.type?.let { !it.startsWith("Landroidx/") && !it.startsWith("Lkotlin/") } == true
             } ?: throw PatchException("ProfileScreenKt ActionRowScope lambda class not found")
 
-            val actionsLambdaClass = mutableClassDefBy(actionsLambdaType)
-            val actionsMethod = actionsLambdaClass.methods.singleOrNull { m ->
-                val insns = m.implementation?.instructions ?: return@singleOrNull false
-                val hasScope = insns.any { it.opcode == Opcode.CHECK_CAST && it.typeRef()?.type == ACTION_ROW_SCOPE }
-                val hasCast = insns.any { it.opcode == Opcode.CHECK_CAST && it.typeRef()?.type == CAST_INSTALLER }
-                hasScope && hasCast
-            } ?: throw PatchException("ProfileScreenKt ActionRowScope method not found in $actionsLambdaType")
+            val actionsLambdaType = psInsns[actionsNewIdx].typeRef()!!.type
 
-            val amInsns = actionsMethod.instructions.toList()
-            val scopeCastIdx = amInsns.indexOfFirst {
-                it.opcode == Opcode.CHECK_CAST && it.typeRef()?.type == ACTION_ROW_SCOPE
-            }
-            val castCallIdx = (scopeCastIdx until amInsns.size).firstOrNull { idx ->
-                amInsns[idx].methodRef()?.let { ref ->
-                    ref.definingClass == ACTION_ROW_SCOPE &&
-                        ref.parameterTypes.any { it.toString() == CAST_INSTALLER } &&
-                        ref.parameterTypes.any { it.toString() == COMPOSER }
+            val actionsInitIdx = (actionsNewIdx + 1 until actionsWrapIdx).firstOrNull { idx ->
+                psInsns[idx].methodRef()?.let { ref ->
+                    ref.definingClass == actionsLambdaType && ref.name == "<init>"
                 } == true
-            } ?: throw PatchException("ActionRowScope Cast installer call not found in $actionsLambdaType")
+            }
+            val lambdaTag: Int? = actionsInitIdx?.let { initIdx ->
+                val initInsn = psInsns[initIdx]
+                val initRef = initInsn.methodRef()!!
+                val lastParam = initRef.parameterTypes.lastOrNull()?.toString()
+                if (lastParam == "B" || lastParam == "I" || lastParam == "S") {
+                    val tagReg = initInsn.argumentRegister(initRef.parameterTypes.size)
+                    (initIdx - 1 downTo maxOf(0, initIdx - 15)).firstNotNullOfOrNull { idx ->
+                        val insn = psInsns[idx]
+                        if (insn is OneRegisterInstruction && insn.registerA == tagReg &&
+                            insn.opcode in setOf(Opcode.CONST_4, Opcode.CONST_16, Opcode.CONST)
+                        ) {
+                            (insn as? NarrowLiteralInstruction)?.narrowLiteral
+                        } else null
+                    }
+                } else null
+            }
 
-            val castCallRef = amInsns[castCallIdx].methodRef()!!
-            val composerParamPos = castCallRef.parameterTypes.indexOfFirst { it.toString() == COMPOSER }
-            val composerReg = amInsns[castCallIdx].argumentRegister(1 + composerParamPos)
+            data class ProfileActionsCandidate(
+                val method: MutableMethod,
+                val insertIdx: Int,
+                val composerReg: Int,
+                val hasCastCall: Boolean,
+                val hasOverflowOrProfile: Boolean,
+            )
 
-            actionsMethod.addInstructions(
-                castCallIdx,
-                "invoke-static/range {v$composerReg .. v$composerReg}, $HELPER->renderProfileDownloadButton($OBJECT)V",
+            fun findCandidateInSlice(
+                method: MutableMethod,
+                insns: List<Instruction>,
+                from: Int,
+                to: Int,
+            ): ProfileActionsCandidate? {
+                val castCallIdx = (from..to).firstOrNull { idx ->
+                    insns[idx].methodRef()?.let { ref ->
+                        ref.definingClass == ACTION_ROW_SCOPE &&
+                            ref.parameterTypes.any { it.toString() == CAST_INSTALLER } &&
+                            ref.parameterTypes.any { it.toString() == COMPOSER }
+                    } == true
+                }
+                val overflowCallIdx = (from..to).firstOrNull { idx ->
+                    insns[idx].methodRef()?.let { ref ->
+                        ref.definingClass == TOP_APP_BAR_KT &&
+                            ref.parameterTypes.any { it.toString() == COMPOSER }
+                    } == true
+                }
+                val insertIdx = castCallIdx ?: overflowCallIdx ?: return null
+                val callInsn = insns[insertIdx]
+                val callRef = callInsn.methodRef()!!
+                val composerPos = callRef.parameterTypes.indexOfFirst { it.toString() == COMPOSER }
+                val isStaticInvoke = callInsn.opcode == Opcode.INVOKE_STATIC || callInsn.opcode == Opcode.INVOKE_STATIC_RANGE
+                val composerReg = callInsn.argumentRegister((if (isStaticInvoke) 0 else 1) + composerPos)
+                val hasProfileRef = (from..to).any { idx ->
+                    insns[idx].fieldRef()?.definingClass == PROFILE_SCREEN_KT
+                }
+                return ProfileActionsCandidate(
+                    method = method,
+                    insertIdx = insertIdx,
+                    composerReg = composerReg,
+                    hasCastCall = castCallIdx != null,
+                    hasOverflowOrProfile = overflowCallIdx != null || hasProfileRef,
+                )
+            }
+
+            val actionsLambdaClass = mutableClassDefBy(actionsLambdaType)
+            var chosen: ProfileActionsCandidate? = null
+
+            // 1) Пытаемся выйти ровно на нужную ветку switch по тегу из ProfileScreenKt
+            if (lambdaTag != null) {
+                val invokeMethod = actionsLambdaClass.methods.firstOrNull {
+                    it.name == "invoke" && it.parameterTypes.size == 3
+                }
+                if (invokeMethod != null) {
+                    val invInsns = invokeMethod.instructions.toList()
+                    val addrByIdx = IntArray(invInsns.size)
+                    val idxByAddr = HashMap<Int, Int>(invInsns.size)
+                    var addr = 0
+                    for (i in invInsns.indices) {
+                        addrByIdx[i] = addr
+                        idxByAddr[addr] = i
+                        addr += invInsns[i].codeUnits
+                    }
+                    val switchIdx = invInsns.indexOfFirst {
+                        it.opcode == Opcode.PACKED_SWITCH || it.opcode == Opcode.SPARSE_SWITCH
+                    }
+                    if (switchIdx >= 0) {
+                        val switchInsn = invInsns[switchIdx] as OffsetInstruction
+                        val payloadIdx = idxByAddr[addrByIdx[switchIdx] + switchInsn.codeOffset]
+                        val payload = payloadIdx?.let { invInsns.getOrNull(it) as? SwitchPayload }
+                        val targetOffset = payload?.switchElements?.firstOrNull { it.key == lambdaTag }?.offset
+                        val branchIdx = targetOffset?.let { idxByAddr[addrByIdx[switchIdx] + it] }
+                        if (branchIdx != null) {
+                            val branchEnd = (branchIdx until invInsns.size).firstOrNull {
+                                invInsns[it].opcode == Opcode.RETURN_OBJECT ||
+                                    invInsns[it].opcode in setOf(Opcode.GOTO, Opcode.GOTO_16, Opcode.GOTO_32)
+                            } ?: invInsns.lastIndex
+                            val delegatedHelper = (branchIdx..branchEnd).firstNotNullOfOrNull { idx ->
+                                val ref = invInsns[idx].methodRef()
+                                if (ref != null && ref.definingClass == actionsLambdaType && ref.name != "invoke") {
+                                    actionsLambdaClass.methods.firstOrNull { m ->
+                                        m.name == ref.name &&
+                                            m.parameterTypes.map(CharSequence::toString) == ref.parameterTypes.map(CharSequence::toString)
+                                    }
+                                } else null
+                            }
+                            chosen = if (delegatedHelper != null) {
+                                val hInsns = delegatedHelper.instructions.toList()
+                                findCandidateInSlice(delegatedHelper, hInsns, 0, hInsns.lastIndex)
+                            } else {
+                                findCandidateInSlice(invokeMethod, invInsns, branchIdx, branchEnd)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2) Фолбэк: сканируем все методы (и слайсы CHECK_CAST ActionRowScope) в классе лямбды
+            if (chosen == null) {
+                val candidates = mutableListOf<ProfileActionsCandidate>()
+                for (m in actionsLambdaClass.methods) {
+                    val mInsns = m.implementation?.instructions?.toList() ?: continue
+                    val scopeIndices = mInsns.indices.filter {
+                        mInsns[it].opcode == Opcode.CHECK_CAST && mInsns[it].typeRef()?.type == ACTION_ROW_SCOPE
+                    }
+                    if (scopeIndices.isEmpty()) {
+                        findCandidateInSlice(m, mInsns, 0, mInsns.lastIndex)?.let(candidates::add)
+                    } else {
+                        for (scopeIdx in scopeIndices) {
+                            val endIdx = (scopeIdx until mInsns.size).firstOrNull {
+                                mInsns[it].opcode == Opcode.RETURN_OBJECT
+                            } ?: mInsns.lastIndex
+                            findCandidateInSlice(m, mInsns, scopeIdx, endIdx)?.let(candidates::add)
+                        }
+                    }
+                }
+                chosen = candidates.firstOrNull { it.hasCastCall && it.hasOverflowOrProfile }
+                    ?: candidates.firstOrNull { it.hasCastCall }
+                    ?: candidates.firstOrNull { it.hasOverflowOrProfile }
+            }
+
+            val resolved = chosen ?: run {
+                val mDesc = actionsLambdaClass.methods.joinToString(";") { m ->
+                    val refs = (m.implementation?.instructions ?: emptyList())
+                        .mapNotNull { it.methodRef()?.definingClass ?: it.typeRef()?.type }
+                        .distinct()
+                        .joinToString(",")
+                    "${m.name}:[$refs]"
+                }
+                throw PatchException("ProfileScreenKt ActionRowScope method not found in $actionsLambdaType (tag=$lambdaTag): $mDesc")
+            }
+
+            resolved.method.addInstructions(
+                resolved.insertIdx,
+                "invoke-static/range {v${resolved.composerReg} .. v${resolved.composerReg}}, $HELPER->renderProfileDownloadButton($OBJECT)V",
             )
         }
     }
