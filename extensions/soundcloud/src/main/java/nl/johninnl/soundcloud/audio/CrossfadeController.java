@@ -8,6 +8,9 @@ import java.util.WeakHashMap;
 
 /**
  * True overlapping Dual-ExoPlayer Crossfade controller.
+ *
+ * Track A keeps playing and fading out smoothly via cos(t * pi/2) on its detached ExoPlayer
+ * while Track B starts on a fresh ExoPlayer and fades in parallel via sin(t * pi/2).
  */
 public final class CrossfadeController {
 
@@ -17,9 +20,9 @@ public final class CrossfadeController {
 
     private static WeakReference<Object> activeBaseExoRef = new WeakReference<>(null);
     private static WeakReference<Object> activeItemRef = new WeakReference<>(null);
-    private static String currentUrn;
     private static boolean isPlaying;
     private static boolean triggeredForCurrentItem;
+    private static boolean emittingSyntheticEnd;
 
     private static Object fadingOutExo;
     private static AudioDspProcessor fadingOutDsp;
@@ -45,11 +48,13 @@ public final class CrossfadeController {
 
     public static void onPlay(Object baseExoPlayer, Object playbackItem) {
         MAIN.removeCallbacks(MONITOR_TASK);
-        String urn = PlaybackBridge.extractItemUrn(playbackItem);
+        // If user manually switched tracks while an overlap was running, smoothly duck the old track
+        if (!pendingFadeIn) {
+            cancelFadingOutFast(180L);
+        }
         synchronized (LOCK) {
             activeBaseExoRef = new WeakReference<>(baseExoPlayer);
             activeItemRef = new WeakReference<>(playbackItem);
-            currentUrn = urn;
             triggeredForCurrentItem = false;
             isPlaying = true;
         }
@@ -59,14 +64,17 @@ public final class CrossfadeController {
     public static void onAfterPlay(Object baseExoPlayer) {
         if (pendingFadeIn) {
             pendingFadeIn = false;
-            AudioDspProcessor dsp = activeDsp;
-            if (dsp != null && pendingFadeInMs > 0L) {
-                dsp.configureFadeIn(pendingFadeInMs);
+            long fadeMs = pendingFadeInMs;
+            if (fadeMs > 0L) {
+                AudioDspProcessor.startFadeInOnAllExcept(fadingOutDsp, fadeMs);
             }
         }
     }
 
     public static void onStateChanged(Object baseExoPlayer, boolean playWhenReady, int state) {
+        // Ignore the synthetic STATE_ENDED we emitted ourselves to start Track B!
+        if (emittingSyntheticEnd) return;
+
         synchronized (LOCK) {
             if (activeBaseExoRef.get() == baseExoPlayer || activeBaseExoRef.get() == null) {
                 activeBaseExoRef = new WeakReference<>(baseExoPlayer);
@@ -78,7 +86,7 @@ public final class CrossfadeController {
         } else {
             MAIN.removeCallbacks(MONITOR_TASK);
             if (state == 4 || state == 1) {
-                cancelFadingOutFast(100L);
+                cancelFadingOutFast(120L);
             }
         }
     }
@@ -90,7 +98,7 @@ public final class CrossfadeController {
     }
 
     public static void onSeek() {
-        cancelFadingOutFast(80L);
+        cancelFadingOutFast(100L);
         synchronized (LOCK) {
             triggeredForCurrentItem = false;
         }
@@ -102,7 +110,7 @@ public final class CrossfadeController {
             isPlaying = false;
         }
         MAIN.removeCallbacks(MONITOR_TASK);
-        cancelFadingOutFast(120L);
+        cancelFadingOutFast(140L);
     }
 
     public static void onResume() {
@@ -258,11 +266,17 @@ public final class CrossfadeController {
         pendingFadeIn = true;
         pendingFadeInMs = fadeMs;
 
-        startFadeOutWatchdog(oldExo, fadeMs);
-        PlaybackBridge.emitPlaybackEnded(base);
+        startFadeOutWatchdog(oldExo, oldDsp, fadeMs);
+
+        emittingSyntheticEnd = true;
+        try {
+            PlaybackBridge.emitPlaybackEnded(base);
+        } finally {
+            emittingSyntheticEnd = false;
+        }
     }
 
-    private static void startFadeOutWatchdog(final Object exoToRelease, final long fadeMs) {
+    private static void startFadeOutWatchdog(final Object exoToRelease, final AudioDspProcessor oldDsp, final long fadeMs) {
         Runnable task = new Runnable() {
             @Override
             public void run() {
@@ -277,13 +291,17 @@ public final class CrossfadeController {
                 if (currentFading != exoToRelease) return;
 
                 double t = dur > 0 ? Math.min(1.0, (double) elapsed / dur) : 1.0;
-                float vol = (float) Math.cos(t * (Math.PI * 0.5));
-                try {
-                    PlaybackBridge.setExoVolume(exoToRelease, Math.max(0f, vol));
-                } catch (Throwable ignored) {
+                // Only apply ExoPlayer volume ramp if DSP fade-out isn't handling it (avoids cos^2 dip)
+                if (oldDsp == null) {
+                    float vol = (float) Math.cos(t * (Math.PI * 0.5));
+                    try {
+                        PlaybackBridge.setExoVolume(exoToRelease, Math.max(0f, vol));
+                    } catch (Throwable ignored) {
+                    }
                 }
 
-                if (t >= 1.0) {
+                // Wait extra ~220ms after 0.0 so kernel AudioTrack tail drains cleanly
+                if (elapsed >= dur + 220L) {
                     synchronized (LOCK) {
                         if (fadingOutExo == exoToRelease) {
                             fadingOutExo = null;
@@ -296,14 +314,14 @@ public final class CrossfadeController {
                     } catch (Throwable ignored) {
                     }
                 } else {
-                    MAIN.postDelayed(this, 16L);
+                    MAIN.postDelayed(this, 24L);
                 }
             }
         };
         synchronized (LOCK) {
             fadingOutTimer = task;
         }
-        MAIN.postDelayed(task, 16L);
+        MAIN.postDelayed(task, 24L);
     }
 
     private static void cancelFadingOutFast(long fastMs) {
@@ -339,6 +357,6 @@ public final class CrossfadeController {
                 PlaybackBridge.stopAndReleaseExo(oldExo);
             } catch (Throwable ignored) {
             }
-        }, fastMs + 20L);
+        }, fastMs + 30L);
     }
 }

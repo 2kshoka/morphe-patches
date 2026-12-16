@@ -48,11 +48,9 @@ public final class AudioDspProcessor {
     private ByteBuffer outBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
     private ByteBuffer pendingOutput = outBuffer;
 
-    // Smooth ~8ms click-free A/B crossfade
     private final SmoothRamp abWetMix = new SmoothRamp(1.0);
     private boolean lastAbBypass;
 
-    // Crossfade deck state (written from UI thread, read in audio thread)
     private volatile int deckMode = DECK_NORMAL;
     private volatile long deckFadeTotalSamples;
     private long deckFadeProgressSamples;
@@ -83,8 +81,22 @@ public final class AudioDspProcessor {
         synchronized (REG_LOCK) {
             for (Iterator<AudioDspProcessor> it = ACTIVE_INSTANCES.iterator(); it.hasNext(); ) {
                 AudioDspProcessor p = it.next();
-                if (p.deckMode == DECK_NORMAL) {
+                if (p.deckMode != DECK_FADE_OUT) {
                     p.onNewTrackInternal();
+                }
+            }
+        }
+    }
+
+    /**
+     * Arms equal-power fade-in on all non-fading-out DSP decks so Track B
+     * fades in cleanly even if SoundCloud switched between HlsExoPlayer and ProgressiveExoPlayer.
+     */
+    public static void startFadeInOnAllExcept(AudioDspProcessor fadingOutDsp, long fadeMs) {
+        synchronized (REG_LOCK) {
+            for (AudioDspProcessor p : ACTIVE_INSTANCES) {
+                if (p != fadingOutDsp && p.deckMode != DECK_FADE_OUT) {
+                    p.configureFadeIn(fadeMs);
                 }
             }
         }
@@ -92,20 +104,25 @@ public final class AudioDspProcessor {
 
     public static int getActiveInputSampleRate() {
         synchronized (REG_LOCK) {
-            if (ACTIVE_INSTANCES.isEmpty()) return 0;
-            return ACTIVE_INSTANCES.get(ACTIVE_INSTANCES.size() - 1).inSampleRate;
+            for (int i = ACTIVE_INSTANCES.size() - 1; i >= 0; i--) {
+                AudioDspProcessor p = ACTIVE_INSTANCES.get(i);
+                if (p.deckMode != DECK_FADE_OUT && p.configuredActive) {
+                    return p.inSampleRate;
+                }
+            }
+            return ACTIVE_INSTANCES.isEmpty() ? 0 : ACTIVE_INSTANCES.get(ACTIVE_INSTANCES.size() - 1).inSampleRate;
         }
     }
 
     public void configureFadeIn(long fadeMs) {
-        deckFadeTotalSamples = Math.max(1L, (fadeMs * outSampleRate) / 1000L);
+        deckFadeTotalSamples = Math.max(1L, (fadeMs * Math.max(8000, outSampleRate)) / 1000L);
         deckFadeProgressSamples = 0L;
         deckFadeStartedOnAudio = false;
         deckMode = DECK_FADE_IN;
     }
 
     public void configureFadeOut(long fadeMs) {
-        deckFadeTotalSamples = Math.max(1L, (fadeMs * outSampleRate) / 1000L);
+        deckFadeTotalSamples = Math.max(1L, (fadeMs * Math.max(8000, outSampleRate)) / 1000L);
         deckFadeProgressSamples = 0L;
         deckFadeStartedOnAudio = true;
         deckMode = DECK_FADE_OUT;
@@ -147,6 +164,14 @@ public final class AudioDspProcessor {
         lastAbBypass = AudioProfileStore.isAbBypass();
         inputEnded = false;
         pendingOutput = getEmptyDirectBuffer();
+
+        // Rescale fade-in sample budget if actual track sample rate differed from default
+        if (deckMode == DECK_FADE_IN && deckFadeProgressSamples == 0L) {
+            long prevSamples = deckFadeTotalSamples;
+            if (prevSamples > 0L) {
+                deckFadeTotalSamples = Math.max(1L, Math.round(prevSamples * (outSampleRate / 44100.0)));
+            }
+        }
     }
 
     public boolean isConfiguredActive() {
@@ -213,7 +238,6 @@ public final class AudioDspProcessor {
             dryBuf = new double[totalSamples];
         }
 
-        // Convert incoming PCM to double frames (and preserve dry signal for A/B)
         if (isFloat) {
             for (int i = 0; i < totalSamples; i++) {
                 double v = input.getFloat();
@@ -228,14 +252,12 @@ public final class AudioDspProcessor {
             }
         }
 
-        // Run fixed-order modular DSP pipeline
         if (!abBypass || abWetMix.isGliding()) {
             for (DspStage stage : stages) {
                 stage.process(workBuf, frames, channels, params);
             }
         }
 
-        // Click-free A/B blend
         if (abBypass || abWetMix.isGliding()) {
             for (int f = 0; f < frames; f++) {
                 double w = abWetMix.next();
@@ -247,7 +269,6 @@ public final class AudioDspProcessor {
             }
         }
 
-        // Optional Resampling to hardware output sample rate
         double[] finalBuf = workBuf;
         int finalFrames = frames;
         if (needResample) {
@@ -269,7 +290,6 @@ public final class AudioDspProcessor {
         if (dMode != DECK_NORMAL) {
             long totalFade = Math.max(1L, deckFadeTotalSamples);
             if (dMode == DECK_FADE_IN && !deckFadeStartedOnAudio) {
-                // Start fade-in exactly on the first buffer carrying real audio (avoid burning fade on leading silence)
                 boolean nonSilent = false;
                 for (int i = 0; i < finalFrames * channels; i++) {
                     if (Math.abs(finalBuf[i]) > 1e-4) {
@@ -295,7 +315,7 @@ public final class AudioDspProcessor {
                             deckMode = DECK_NORMAL;
                         }
                     }
-                } else { // DECK_FADE_OUT
+                } else {
                     double t = Math.min(1.0, (double) deckFadeProgressSamples / totalFade);
                     gain = Math.cos(t * (Math.PI * 0.5));
                     deckFadeProgressSamples++;
@@ -311,8 +331,9 @@ public final class AudioDspProcessor {
             }
         }
 
-        // Feed live FFT tap only if Equalizer tab is visible
-        FftSpectrumTap.feed(finalBuf, finalFrames, channels, outSampleRate);
+        if (dMode != DECK_FADE_OUT) {
+            FftSpectrumTap.feed(finalBuf, finalFrames, channels, outSampleRate);
+        }
 
         int outBytes = finalFrames * frameBytes;
         ensureOutCapacity(outBytes);

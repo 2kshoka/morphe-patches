@@ -21,7 +21,7 @@ import java.util.List;
 
 /**
  * Horizontal Snap-Center EQ preset carousel with smooth gradient edge fades
- * flanking Delete (left) and Add (right) buttons.
+ * and layout-synchronized initial centering.
  */
 final class PresetCarouselView extends LinearLayout {
 
@@ -48,6 +48,7 @@ final class PresetCarouselView extends LinearLayout {
     private final List<AudioProfileStore.EqPreset> items = new ArrayList<>();
     private final List<TextView> itemViews = new ArrayList<>();
     private int centeredIndex = -1;
+    private boolean pendingInitialJump;
     private boolean suppressSnapCallback;
     private long lastHapticAt;
 
@@ -70,7 +71,6 @@ final class PresetCarouselView extends LinearLayout {
         });
         addView(deleteBtn, new LayoutParams(dp(34), dp(34)));
 
-        // FrameLayout hosts HorizontalScrollView + soft edge fade gradients
         FrameLayout scrollContainer = new FrameLayout(context);
 
         scrollView = new SnapScrollView(context);
@@ -85,6 +85,15 @@ final class PresetCarouselView extends LinearLayout {
         rightSpacer = new View(context);
         trackRow.addView(leftSpacer, new LinearLayout.LayoutParams(dp(100), dp(36)));
         trackRow.addView(rightSpacer, new LinearLayout.LayoutParams(dp(100), dp(36)));
+
+        // Wait until trackRow has completed layout with the exact half-width spacers before jumping!
+        trackRow.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int svW = scrollView.getWidth();
+            if (pendingInitialJump && svW > 0 && leftSpacer.getWidth() == svW / 2 && centeredIndex >= 0) {
+                pendingInitialJump = false;
+                jumpCenterIndex(centeredIndex);
+            }
+        });
 
         scrollView.addView(trackRow, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
@@ -162,12 +171,19 @@ final class PresetCarouselView extends LinearLayout {
 
         if (items.isEmpty()) {
             centeredIndex = -1;
+            pendingInitialJump = false;
             return;
         }
-        final int jumpIdx = targetIdx;
+
+        centeredIndex = targetIdx;
+        pendingInitialJump = true;
         post(() -> {
             updateSideSpacers();
-            post(() -> jumpCenterIndex(jumpIdx));
+            int svW = scrollView.getWidth();
+            if (pendingInitialJump && svW > 0 && leftSpacer.getWidth() == svW / 2 && !trackRow.isLayoutRequested()) {
+                pendingInitialJump = false;
+                jumpCenterIndex(centeredIndex);
+            }
         });
     }
 
@@ -191,7 +207,7 @@ final class PresetCarouselView extends LinearLayout {
     }
 
     private void jumpCenterIndex(int idx) {
-        if (idx < 0 || idx >= itemViews.size()) return;
+        if (idx < 0 || idx >= itemViews.size() || scrollView.getWidth() <= 0) return;
         centeredIndex = idx;
         int x = targetScrollXFor(idx);
         suppressSnapCallback = true;
@@ -338,7 +354,7 @@ final class PresetCarouselView extends LinearLayout {
             super.onSizeChanged(w, h, oldw, oldh);
             updateSideSpacers();
             if (centeredIndex >= 0) {
-                post(() -> jumpCenterIndex(centeredIndex));
+                pendingInitialJump = true;
             }
         }
 
@@ -354,6 +370,7 @@ final class PresetCarouselView extends LinearLayout {
             int action = ev.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
                 touching = true;
+                pendingInitialJump = false;
                 removeCallbacks(scrollerTask);
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 touching = false;
