@@ -1,3 +1,9 @@
+## [1.9.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.10...v1.9.0-dev.11) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* ui and bugs ([60fff90](https://github.com/2kshoka/morphe-patches/commit/60fff90f95a0ef82a49dca40de91430512ce4c65))
+
 ## [1.9.0-dev.10](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.9...v1.9.0-dev.10) (2026-12-16)
 
 ### ✨ New Features
