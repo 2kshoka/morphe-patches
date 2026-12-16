@@ -134,7 +134,7 @@ public final class PlaybackBridge {
         CrossfadeController.onPlay(baseExoPlayer, playbackItem);
     }
 
-    public static void onAfterPlay(Object baseExoPlayer, Object playbackItem) {
+    public static void onAfterPlay(Object baseExoPlayer) {
         if (baseExoPlayer == null) return;
         applySpeedAndPitchToBase(baseExoPlayer);
         CrossfadeController.onAfterPlay(baseExoPlayer);
