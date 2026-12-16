@@ -693,7 +693,7 @@ private fun BytecodePatchContext.rewriteExoAndPlaybackStubs(bridgeCls: MutableCl
             const/4 v0, 0x0
             return v0
             :has_item
-            invoke-interface {p0, v0, p1, p2}, $playerType->${setMediaItemPosMethod.name}($mediaItemType, J)V
+            invoke-interface {p0, v0, p1, p2}, $playerType->${setMediaItemPosMethod.name}(${mediaItemType}J)V
             invoke-interface {p0}, $playerType->${prepareRef.name}()V
             const/4 v0, 0x1
             return v0
