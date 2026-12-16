@@ -1,3 +1,13 @@
+## [1.9.0-dev.9](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.8...v1.9.0-dev.9) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* imports in kt patch ([2c0aacf](https://github.com/2kshoka/morphe-patches/commit/2c0aacfa278650cd2b6bc17ba378d5d74303c1bc))
+
+### ✨ New Features
+
+* add Advanced audio settings patch ([07eef5b](https://github.com/2kshoka/morphe-patches/commit/07eef5b065f43a7aae8a863596e5151d8dfbeee1))
+
 ## [1.9.0-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.7...v1.9.0-dev.8) (2026-12-15)
 
 ### 🐛 Bug Fixes

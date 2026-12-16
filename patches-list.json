@@ -1,12 +1,46 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.9.0-dev.8",
+  "version": "1.9.0-dev.9",
   "patches": [
     {
       "name": "AMOLED dark theme",
       "description": "Changes dark theme surfaces, the bottom navigation bar, and the mini-player footer to true black (#000000) for AMOLED screens while preserving SoundCloud orange accents.",
       "default": true,
       "category": "Interface",
+      "compatiblePackages": [
+        {
+          "packageName": "com.soundcloud.android",
+          "name": "SoundCloud",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": null,
+          "signatures": [
+            "aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2"
+          ],
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "2026.12.03-release",
+              "versionCodes": {
+                "ARM64_V8A": 384050,
+                "ARMEABI_V7A": 384050,
+                "X86_64": 384050,
+                "X86": 384050
+              },
+              "isExperimental": false,
+              "minSdk": 29,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "Advanced audio settings",
+      "description": "Adds a studio audio panel to track menus with a 10-band EQ, real-time logarithmic FFT spectrum, preset carousel, independent Speed & Pitch, stereo/reverb DSP, overlapping crossfade, loudness normalization, resampling, enhancement chain, and A/B comparison.",
+      "default": true,
+      "category": "Playback & Features",
       "compatiblePackages": [
         {
           "packageName": "com.soundcloud.android",
