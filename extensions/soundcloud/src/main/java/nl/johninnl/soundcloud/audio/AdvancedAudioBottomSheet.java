@@ -7,18 +7,22 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.InputType;
-import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -39,9 +43,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 3-tab Bottom Sheet UI for Advanced Audio Settings:
- *   Top bar: X (close keeping changes) | Save for Track | A/B | Checkmark (apply global)
- *   Tabs: Equalizer | Speed & Pitch | Settings
+ * AMOLED-themed 3-tab Bottom Sheet for Advanced Audio Settings:
+ *   - Top bar: X | Save for Track | Gallery-style Press-and-Hold A/B | Checkmark (Global)
+ *   - Floating rounded pill tab switcher over gradient scrim
+ *   - Swipe between tabs on empty space (blocked near sliders, knobs, and carousel)
  */
 final class AdvancedAudioBottomSheet {
 
@@ -64,19 +69,24 @@ final class AdvancedAudioBottomSheet {
 
     private final int bgSurface;
     private final int bgCard;
+    private final int cardStroke;
     private final int bgButton;
+    private final int btnStroke;
     private final int textPrimary;
     private final int textSecondary;
 
     private Dialog dialog;
-    private LinearLayout sheetRoot;
+    private FrameLayout sheetRoot;
+    private TabPagerContainer tabPager;
 
     private final TextView[] tabButtons = new TextView[3];
     private final View[] tabPages = new View[3];
     private View tabIndicator;
-    private TextView abButton;
+    private FrameLayout tabPillInner;
+    private int activeTab = 0;
+
+    private AbHoldButton abHoldButton;
     private TextView saveTrackButton;
-    private TextView profileSubtitle;
 
     // Tab 1 controls
     private PresetCarouselView presetCarousel;
@@ -96,9 +106,10 @@ final class AdvancedAudioBottomSheet {
     private TextView linkButton;
     private SleekSliderView balanceSlider;
     private SleekSliderView widthSlider;
+    private Switch monoSwitch;
     private SleekSliderView reverbSlider;
     private SleekSliderView roomSizeSlider;
-    private Switch monoSwitch;
+    private RoomVisualizer3DView roomVisualizer;
 
     // Tab 3 controls
     private SleekSliderView crossfadeSlider;
@@ -122,9 +133,12 @@ final class AdvancedAudioBottomSheet {
         this.ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
         this.density = activity.getResources().getDisplayMetrics().density;
 
-        this.bgSurface = dark ? 0xFF151518 : 0xFFF7F7FA;
-        this.bgCard = dark ? 0xFF202025 : 0xFFFFFFFF;
-        this.bgButton = dark ? 0xFF2C2C33 : 0xFFE9E9EF;
+        // Pure AMOLED Black in dark theme
+        this.bgSurface = dark ? 0xFF000000 : 0xFFF7F7FA;
+        this.bgCard = dark ? 0xFF0B0B0E : 0xFFFFFFFF;
+        this.cardStroke = dark ? 0xFF1A1A20 : 0x14000000;
+        this.bgButton = dark ? 0xFF16161B : 0xFFE9E9EF;
+        this.btnStroke = dark ? 0xFF282830 : 0x16000000;
         this.textPrimary = dark ? 0xFFFFFFFF : 0xFF16161A;
         this.textSecondary = dark ? 0x9EFFFFFF : 0x9916161A;
     }
@@ -134,59 +148,64 @@ final class AdvancedAudioBottomSheet {
         int sheetWidth = Math.min(dp(540), dm.widthPixels);
         int maxSheetHeight = (int) (dm.heightPixels * 0.88f);
 
-        sheetRoot = new LinearLayout(activity);
-        sheetRoot.setOrientation(LinearLayout.VERTICAL);
+        sheetRoot = new FrameLayout(activity);
         GradientDrawable rootBg = new GradientDrawable();
         rootBg.setColor(bgSurface);
         float rTop = dp(22);
         rootBg.setCornerRadii(new float[]{rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f});
+        if (dark) {
+            rootBg.setStroke(dp(1), 0xFF1D1D24);
+        }
         sheetRoot.setBackground(rootBg);
+        sheetRoot.setClipToOutline(true);
 
-        // ---- Header (Drag handle + Top bar + Status + Tabs) ----
-        LinearLayout headerWrap = new LinearLayout(activity);
-        headerWrap.setOrientation(LinearLayout.VERTICAL);
-        headerWrap.setPadding(dp(14), dp(8), dp(14), 0);
-        installDragToDismiss(headerWrap);
+        // Layer 0: Swipeable Tab Pager filling the entire sheet (content scrolls under floating header)
+        tabPager = new TabPagerContainer(activity);
+        tabPages[0] = wrapScroll(buildEqualizerTab(), false);
+        tabPages[1] = wrapScroll(buildSpeedPitchTab(), true);
+        tabPages[2] = wrapScroll(buildSettingsTab(), false);
+        for (int i = 0; i < 3; i++) {
+            tabPages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+            tabPager.addView(tabPages[i], new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        sheetRoot.addView(tabPager, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Layer 1: Floating Header (Drag handle + Top bar + Floating Pill Tabs) with vertical gradient scrim
+        LinearLayout headerOverlay = new LinearLayout(activity);
+        headerOverlay.setOrientation(LinearLayout.VERTICAL);
+        headerOverlay.setPadding(dp(14), dp(8), dp(14), dp(14));
+
+        int baseRgb = bgSurface & 0x00FFFFFF;
+        headerOverlay.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{
+                        bgSurface,
+                        baseRgb | 0xF5000000,
+                        baseRgb | 0xCC000000,
+                        baseRgb
+                }
+        ));
+        installDragToDismiss(headerOverlay);
 
         View dragPill = new View(activity);
-        dragPill.setBackground(rounded(dark ? 0x45FFFFFF : 0x35000000, 3));
+        dragPill.setBackground(rounded(dark ? 0x48FFFFFF : 0x35000000, 3));
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(dp(40), dp(4));
         pillLp.gravity = Gravity.CENTER_HORIZONTAL;
         pillLp.bottomMargin = dp(10);
-        headerWrap.addView(dragPill, pillLp);
+        headerOverlay.addView(dragPill, pillLp);
 
-        headerWrap.addView(buildTopBar(), new LinearLayout.LayoutParams(
+        headerOverlay.addView(buildTopBar(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        profileSubtitle = makeText("", 11, textSecondary, false);
-        profileSubtitle.setSingleLine(true);
-        profileSubtitle.setEllipsize(TextUtils.TruncateAt.END);
-        profileSubtitle.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams tabPillLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(4);
-        subLp.bottomMargin = dp(6);
-        headerWrap.addView(profileSubtitle, subLp);
+        tabPillLp.topMargin = dp(10);
+        headerOverlay.addView(buildFloatingTabPill(), tabPillLp);
 
-        headerWrap.addView(buildTabBar(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        sheetRoot.addView(headerWrap, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // ---- Tab Content ----
-        FrameLayout contentFrame = new FrameLayout(activity);
-        tabPages[0] = wrapScroll(buildEqualizerTab());
-        tabPages[1] = wrapScroll(buildSpeedPitchTab());
-        tabPages[2] = wrapScroll(buildSettingsTab());
-        for (int i = 0; i < 3; i++) {
-            tabPages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
-            contentFrame.addView(tabPages[i], new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-
-        sheetRoot.addView(contentFrame, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        sheetRoot.addView(headerOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
         FrameLayout outer = new FrameLayout(activity);
         outer.addView(sheetRoot, new FrameLayout.LayoutParams(
@@ -203,7 +222,7 @@ final class AdvancedAudioBottomSheet {
             win.setGravity(Gravity.BOTTOM);
             win.setLayout(sheetWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
             win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            win.setDimAmount(0.55f);
+            win.setDimAmount(0.62f);
         }
 
         final Application application = activity.getApplication();
@@ -211,13 +230,14 @@ final class AdvancedAudioBottomSheet {
         if (application != null) application.registerActivityLifecycleCallbacks(closer);
 
         dialog.setOnDismissListener(d -> {
+            AudioProfileStore.setAbBypass(false);
             FftSpectrumTap.setVisualizerVisible(false);
             if (application != null) application.unregisterActivityLifecycleCallbacks(closer);
             if (currentDialog.get() == dialog) currentDialog.clear();
         });
 
         syncUiFromSnapshot(AudioProfileStore.getActiveSettings(), true);
-        selectTab(0);
+        selectTab(0, false);
 
         currentDialog = new WeakReference<>(dialog);
         dialog.show();
@@ -237,8 +257,8 @@ final class AdvancedAudioBottomSheet {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
 
-        // X — close without resetting live changes
-        TextView closeBtn = makeCircleIconButton("\u2715", textPrimary, bgButton);
+        // X — close without resetting current live edits
+        TextView closeBtn = makeCircleIconButton("\u2715", textPrimary, bgButton, btnStroke);
         closeBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             dismissAnimated();
@@ -248,9 +268,9 @@ final class AdvancedAudioBottomSheet {
         bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
 
         // Save for Track
-        saveTrackButton = makeText("Save for Track", 12, textPrimary, true);
+        saveTrackButton = makeText(ru ? "Для трека" : "Save for Track", 12, textPrimary, true);
         saveTrackButton.setGravity(Gravity.CENTER);
-        saveTrackButton.setPadding(dp(12), dp(8), dp(12), dp(8));
+        saveTrackButton.setPadding(dp(14), dp(8), dp(14), dp(8));
         saveTrackButton.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             if (AudioProfileStore.saveCurrentForTrack()) {
@@ -276,28 +296,19 @@ final class AdvancedAudioBottomSheet {
             return true;
         });
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
         saveLp.rightMargin = dp(8);
         bar.addView(saveTrackButton, saveLp);
 
-        // A/B instant comparison button
-        abButton = makeText("A/B", 12, Color.WHITE, true);
-        abButton.setGravity(Gravity.CENTER);
-        abButton.setPadding(dp(12), dp(8), dp(12), dp(8));
-        abButton.setOnClickListener(v -> {
-            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            AudioProfileStore.toggleAbBypass();
-            refreshHeaderStatus();
-        });
-        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
-        abLp.rightMargin = dp(8);
-        bar.addView(abButton, abLp);
+        // Gallery-style Hold-to-Compare A/B button (lights up ONLY while holding to hear Original)
+        abHoldButton = new AbHoldButton(activity);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(dp(44), dp(36));
+        bar.addView(abHoldButton, abLp);
 
         bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Checkmark — apply current configuration globally to all tracks
-        TextView globalBtn = makeCircleIconButton("\u2713", Color.WHITE, ACCENT);
+        // Checkmark — apply globally to all tracks
+        TextView globalBtn = makeCircleIconButton("\u2713", Color.WHITE, ACCENT, ACCENT);
         globalBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             AudioProfileStore.saveCurrentAsGlobal();
@@ -309,56 +320,93 @@ final class AdvancedAudioBottomSheet {
         return bar;
     }
 
-    private View buildTabBar() {
-        LinearLayout wrap = new LinearLayout(activity);
-        wrap.setOrientation(LinearLayout.VERTICAL);
+    private View buildFloatingTabPill() {
+        FrameLayout outerPill = new FrameLayout(activity);
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(dark ? 0xF00D0D11 : 0xF0FFFFFF);
+        pillBg.setCornerRadius(dp(22));
+        pillBg.setStroke(dp(1), dark ? 0x26FFFFFF : 0x1A000000);
+        outerPill.setBackground(pillBg);
+        outerPill.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        tabPillInner = new FrameLayout(activity);
+        outerPill.addView(tabPillInner, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+
+        tabIndicator = new View(activity);
+        GradientDrawable indBg = new GradientDrawable();
+        indBg.setColor(0x2EFF5500);
+        indBg.setCornerRadius(dp(18));
+        indBg.setStroke(dp(1), 0xAAFF5500);
+        tabIndicator.setBackground(indBg);
+        tabPillInner.addView(tabIndicator, new FrameLayout.LayoutParams(dp(90), dp(34)));
 
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        String[] titles = {"Equalizer", "Speed & Pitch", "Settings"};
+        String[] titles = ru
+                ? new String[]{"Эквалайзер", "Скорость и тон", "Настройки"}
+                : new String[]{"Equalizer", "Speed & Pitch", "Settings"};
         for (int i = 0; i < 3; i++) {
             final int idx = i;
-            TextView tv = makeText(titles[i], 13, textSecondary, true);
+            TextView tv = makeText(titles[i], 12.5f, textSecondary, true);
+            tv.setSingleLine(true);
             tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, dp(8), 0, dp(8));
             tv.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                selectTab(idx);
+                selectTab(idx, true);
             });
             tabButtons[i] = tv;
-            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(tv, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
-        wrap.addView(row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        tabPillInner.addView(row, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        FrameLayout indicatorTrack = new FrameLayout(activity);
-        indicatorTrack.setBackgroundColor(dark ? 0x18FFFFFF : 0x15000000);
-        tabIndicator = new View(activity);
-        tabIndicator.setBackground(rounded(ACCENT, 2));
-        indicatorTrack.addView(tabIndicator, new FrameLayout.LayoutParams(dp(80), dp(2.5f)));
-        wrap.addView(indicatorTrack, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(2.5f)));
+        tabPillInner.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((r - l) != (or - ol)) {
+                updateTabIndicator(activeTab, false);
+            }
+        });
 
-        return wrap;
+        return outerPill;
     }
 
-    private void selectTab(int idx) {
+    private void selectTab(int idx, boolean animate) {
+        if (idx < 0 || idx > 2) return;
+        int prev = activeTab;
+        activeTab = idx;
         for (int i = 0; i < 3; i++) {
-            tabPages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
             tabButtons[i].setTextColor(i == idx ? ACCENT : textSecondary);
         }
         eqGraph.setSpectrumActive(idx == 0);
+        tabPager.switchToTab(idx, prev, animate);
+        updateTabIndicator(idx, animate);
+    }
 
-        tabButtons[idx].post(() -> {
-            int w = tabButtons[idx].getWidth();
-            if (w > 0) {
-                ViewGroup.LayoutParams lp = tabIndicator.getLayoutParams();
-                lp.width = (int) (w * 0.65f);
-                tabIndicator.setLayoutParams(lp);
-                float targetX = tabButtons[idx].getLeft() + (w - lp.width) * 0.5f;
-                tabIndicator.animate().translationX(targetX).setDuration(180L).start();
-            }
-        });
+    private void updateTabIndicator(int idx, boolean animate) {
+        if (tabPillInner == null) return;
+        int w = tabPillInner.getWidth();
+        if (w <= 0) {
+            tabPillInner.post(() -> updateTabIndicator(idx, false));
+            return;
+        }
+        int cellW = w / 3;
+        ViewGroup.LayoutParams lp = tabIndicator.getLayoutParams();
+        if (lp.width != cellW) {
+            lp.width = cellW;
+            tabIndicator.setLayoutParams(lp);
+        }
+        float targetX = idx * cellW;
+        if (animate) {
+            tabIndicator.animate()
+                    .translationX(targetX)
+                    .setDuration(200L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        } else {
+            tabIndicator.animate().cancel();
+            tabIndicator.setTranslationX(targetX);
+        }
     }
 
     // ---------------- Tab 1: Equalizer ----------------
@@ -367,13 +415,12 @@ final class AdvancedAudioBottomSheet {
         LinearLayout col = makeTabContainer();
 
         LinearLayout carouselCard = makeCard();
-        presetCarousel = new PresetCarouselView(activity, dark);
+        presetCarousel = new PresetCarouselView(activity, dark, bgCard);
         presetCarousel.setListener(new PresetCarouselView.Listener() {
             @Override
             public void onPresetCentered(AudioProfileStore.EqPreset preset) {
                 if (syncingUi || preset == null) return;
                 AudioSettingsSnapshot next = AudioProfileStore.applyPreset(preset);
-                // Do not rebuild carousel views while its smoothScrollTo is finishing
                 syncUiFromSnapshot(next, false);
             }
 
@@ -425,11 +472,11 @@ final class AdvancedAudioBottomSheet {
             b.adjacentBands = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
         });
-        eqFooter.addView(makeText("Adjacent Bands", 13, textPrimary, true),
+        eqFooter.addView(makeText(ru ? "Соседние полосы" : "Adjacent Bands", 13, textPrimary, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         eqFooter.addView(adjacentSwitch);
 
-        TextView resetEqBtn = makeText("Flat", 12, ACCENT, true);
+        TextView resetEqBtn = makeText(ru ? "Ровно" : "Flat", 12, ACCENT, true);
         resetEqBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
         resetEqBtn.setBackground(rounded(0x22FF5500, 12));
         resetEqBtn.setOnClickListener(v -> {
@@ -450,9 +497,11 @@ final class AdvancedAudioBottomSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(eqCard, cardParams());
 
+        String dbUnit = ru ? "дБ" : "dB";
         LinearLayout toneCard = makeCard();
-        preampSlider = new SleekSliderView(activity, dark, "Preamp", -12f, 12f, 0.5f, 0f, true,
-                v -> String.format(Locale.ROOT, v >= 0 ? "+%.1f dB" : "%.1f dB", v));
+        preampSlider = new SleekSliderView(activity, dark,
+                ru ? "Предусиление" : "Preamp", -12f, 12f, 0.5f, 0f, true,
+                v -> String.format(Locale.ROOT, (v >= 0 ? "+%.1f " : "%.1f ") + dbUnit, v));
         preampSlider.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -462,8 +511,9 @@ final class AdvancedAudioBottomSheet {
         toneCard.addView(preampSlider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        bassBoostSlider = new SleekSliderView(activity, dark, "Bass Boost", 0f, 12f, 0.5f, 0f, false,
-                v -> String.format(Locale.ROOT, "+%.1f dB", v));
+        bassBoostSlider = new SleekSliderView(activity, dark,
+                ru ? "Усиление баса" : "Bass Boost", 0f, 12f, 0.5f, 0f, false,
+                v -> String.format(Locale.ROOT, "+%.1f " + dbUnit, v));
         bassBoostSlider.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -475,7 +525,7 @@ final class AdvancedAudioBottomSheet {
 
         LinearLayout compCard = makeCard();
         compSwitch = makeStyledSwitch();
-        compCard.addView(makeSwitchRow("Compressor", null, compSwitch, checked -> {
+        compCard.addView(makeSwitchRow(ru ? "Компрессор" : "Compressor", null, compSwitch, checked -> {
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.compressorEnabled = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
@@ -487,7 +537,8 @@ final class AdvancedAudioBottomSheet {
         knobsRow.setGravity(Gravity.CENTER);
         knobsRow.setPadding(0, dp(8), 0, 0);
 
-        compThreshKnob = new RotaryKnobView(activity, dark, "Threshold", "dB", -40f, 0f, 0.5f, -18f);
+        compThreshKnob = new RotaryKnobView(activity, dark,
+                ru ? "Порог" : "Threshold", dbUnit, -40f, 0f, 0.5f, -18f);
         compThreshKnob.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -495,7 +546,8 @@ final class AdvancedAudioBottomSheet {
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
         });
 
-        compRatioKnob = new RotaryKnobView(activity, dark, "Ratio", ":1", 1f, 20f, 0.5f, 3f);
+        compRatioKnob = new RotaryKnobView(activity, dark,
+                ru ? "Сжатие" : "Ratio", ":1", 1f, 20f, 0.5f, 3f);
         compRatioKnob.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -503,7 +555,8 @@ final class AdvancedAudioBottomSheet {
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
         });
 
-        compMakeupKnob = new RotaryKnobView(activity, dark, "Makeup Gain", "dB", 0f, 24f, 0.5f, 0f);
+        compMakeupKnob = new RotaryKnobView(activity, dark,
+                ru ? "Гейн" : "Makeup Gain", dbUnit, 0f, 24f, 0.5f, 0f);
         compMakeupKnob.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -519,14 +572,15 @@ final class AdvancedAudioBottomSheet {
 
         LinearLayout limCard = makeCard();
         limiterSwitch = makeStyledSwitch();
-        limCard.addView(makeSwitchRow("Limiter", null, limiterSwitch, checked -> {
+        limCard.addView(makeSwitchRow(ru ? "Лимитер" : "Limiter", null, limiterSwitch, checked -> {
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.limiterEnabled = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
             limiterCeilingSlider.setEnabled(checked);
         }));
-        limiterCeilingSlider = new SleekSliderView(activity, dark, "Ceiling", -12f, -0.1f, 0.1f, -0.3f, false,
-                v -> String.format(Locale.ROOT, "%.1f dB", v));
+        limiterCeilingSlider = new SleekSliderView(activity, dark,
+                ru ? "Потолок" : "Ceiling", -12f, -0.1f, 0.1f, -0.3f, false,
+                v -> String.format(Locale.ROOT, "%.1f " + dbUnit, v));
         limiterCeilingSlider.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -539,7 +593,7 @@ final class AdvancedAudioBottomSheet {
         return col;
     }
 
-    // ---------------- Tab 2: Speed & Pitch ----------------
+    // ---------------- Tab 2: Speed & Pitch (Full Screen) ----------------
 
     private View buildSpeedPitchTab() {
         LinearLayout col = makeTabContainer();
@@ -549,12 +603,13 @@ final class AdvancedAudioBottomSheet {
         splitRow.setOrientation(LinearLayout.HORIZONTAL);
         splitRow.setGravity(Gravity.TOP);
 
+        // Left 1/3: Full-height dual vertical sliders (0.25x .. 4.00x) + Link button
         LinearLayout leftPane = new LinearLayout(activity);
         leftPane.setOrientation(LinearLayout.VERTICAL);
         leftPane.setGravity(Gravity.CENTER_HORIZONTAL);
         leftPane.setPadding(0, 0, dp(8), 0);
 
-        speedPitchView = new SpeedPitchDualSliderView(activity, dark);
+        speedPitchView = new SpeedPitchDualSliderView(activity, dark, ru);
         speedPitchView.setListener((spd, pit) -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -563,11 +618,11 @@ final class AdvancedAudioBottomSheet {
             AudioProfileStore.updateLiveSettings(b.build(), false, true);
         });
         leftPane.addView(speedPitchView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(238)));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        linkButton = makeText("Link", 12, textPrimary, true);
+        linkButton = makeText(ru ? "Связать" : "Link", 12, textPrimary, true);
         linkButton.setGravity(Gravity.CENTER);
-        linkButton.setPadding(dp(10), dp(7), dp(10), dp(7));
+        linkButton.setPadding(dp(8), dp(7), dp(8), dp(7));
         linkButton.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             AudioSettingsSnapshot cur = AudioProfileStore.getActiveSettings();
@@ -580,78 +635,108 @@ final class AdvancedAudioBottomSheet {
             refreshLinkButton(nextLink);
         });
         LinearLayout.LayoutParams linkLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
         linkLp.topMargin = dp(8);
         leftPane.addView(linkButton, linkLp);
 
-        splitRow.addView(leftPane, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.36f));
+        splitRow.addView(leftPane, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 0.36f));
 
         View divider = new View(activity);
         divider.setBackgroundColor(dark ? 0x1AFFFFFF : 0x16000000);
-        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(1), ViewGroup.LayoutParams.MATCH_PARENT);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                dp(1), ViewGroup.LayoutParams.MATCH_PARENT);
         divLp.leftMargin = dp(2);
         divLp.rightMargin = dp(10);
         splitRow.addView(divider, divLp);
 
+        // Right 2/3: Balance, Stereo Width, Mono (under Stereo!), Reverb, Room Size, 3D Room Visualizer
         LinearLayout rightPane = new LinearLayout(activity);
         rightPane.setOrientation(LinearLayout.VERTICAL);
 
-        balanceSlider = new SleekSliderView(activity, dark, "Balance", -1f, 1f, 0.02f, 0f, true, v -> {
+        balanceSlider = new SleekSliderView(activity, dark,
+                ru ? "Баланс" : "Balance", -1f, 1f, 0.02f, 0f, true, v -> {
             int pct = Math.round(v * 100f);
-            if (pct == 0) return "C";
-            return pct < 0 ? ("L " + (-pct) + "%") : ("R " + pct + "%");
+            if (pct == 0) return ru ? "Ц" : "C";
+            String side = pct < 0 ? (ru ? "Л " : "L ") : (ru ? "П " : "R ");
+            return side + Math.abs(pct) + "%";
         });
         balanceSlider.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.balance = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
+            AudioSettingsSnapshot next = b.build();
+            AudioProfileStore.updateLiveSettings(next, false, false);
+            updateRoomVisualizer(next);
         });
         rightPane.addView(balanceSlider, sliderLp(0));
 
-        widthSlider = new SleekSliderView(activity, dark, "Stereo Width", 0f, 2f, 0.02f, 1f, false,
+        widthSlider = new SleekSliderView(activity, dark,
+                ru ? "Ширина стерео" : "Stereo Width", 0f, 2f, 0.02f, 1f, false,
                 v -> Math.round(v * 100f) + "%");
         widthSlider.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.stereoWidth = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
+            AudioSettingsSnapshot next = b.build();
+            AudioProfileStore.updateLiveSettings(next, false, false);
+            updateRoomVisualizer(next);
         });
-        rightPane.addView(widthSlider, sliderLp(6));
+        rightPane.addView(widthSlider, sliderLp(4));
 
-        reverbSlider = new SleekSliderView(activity, dark, "Reverb", 0f, 1f, 0.01f, 0f, false,
+        monoSwitch = makeStyledSwitch();
+        LinearLayout monoRow = makeSwitchRow(ru ? "Моно" : "Mono", null, monoSwitch, checked -> {
+            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            b.mono = checked;
+            AudioSettingsSnapshot next = b.build();
+            AudioProfileStore.updateLiveSettings(next, false, false);
+            updateRoomVisualizer(next);
+        });
+        monoRow.setPadding(dp(2), dp(4), 0, dp(4));
+        rightPane.addView(monoRow);
+
+        reverbSlider = new SleekSliderView(activity, dark,
+                ru ? "Реверберация" : "Reverb", 0f, 1f, 0.01f, 0f, false,
                 v -> Math.round(v * 100f) + "%");
         reverbSlider.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.reverbWet = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
+            AudioSettingsSnapshot next = b.build();
+            AudioProfileStore.updateLiveSettings(next, false, false);
             roomSizeSlider.setEnabled(val > 0.005f);
+            updateRoomVisualizer(next);
         });
-        rightPane.addView(reverbSlider, sliderLp(6));
+        rightPane.addView(reverbSlider, sliderLp(4));
 
-        roomSizeSlider = new SleekSliderView(activity, dark, "Room Size", 0f, 1f, 0.01f, 0.5f, false,
+        roomSizeSlider = new SleekSliderView(activity, dark,
+                ru ? "Размер комнаты" : "Room Size", 0f, 1f, 0.01f, 0.5f, false,
                 v -> Math.round(v * 100f) + "%");
         roomSizeSlider.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.roomSize = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
+            AudioSettingsSnapshot next = b.build();
+            AudioProfileStore.updateLiveSettings(next, false, false);
+            updateRoomVisualizer(next);
         });
-        rightPane.addView(roomSizeSlider, sliderLp(6));
+        rightPane.addView(roomSizeSlider, sliderLp(4));
 
-        monoSwitch = makeStyledSwitch();
-        LinearLayout monoRow = makeSwitchRow("Mono", null, monoSwitch, checked -> {
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
-            b.mono = checked;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
-        });
-        monoRow.setPadding(dp(2), dp(10), 0, 0);
-        rightPane.addView(monoRow);
+        roomVisualizer = new RoomVisualizer3DView(activity, dark, ru);
+        LinearLayout.LayoutParams roomLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        roomLp.topMargin = dp(8);
+        rightPane.addView(roomVisualizer, roomLp);
 
-        splitRow.addView(rightPane, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.64f));
-        splitCard.addView(splitRow);
-        col.addView(splitCard, cardParams());
+        splitRow.addView(rightPane, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 0.64f));
+
+        splitCard.addView(splitRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout.LayoutParams fullCardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        col.addView(splitCard, fullCardLp);
 
         return col;
     }
@@ -662,10 +747,12 @@ final class AdvancedAudioBottomSheet {
         LinearLayout col = makeTabContainer();
 
         LinearLayout cfCard = makeCard();
-        crossfadeSlider = new SleekSliderView(activity, dark, "Crossfade", 0f, 15f, 1f, 0f, false,
+        crossfadeSlider = new SleekSliderView(activity, dark,
+                ru ? "Кроссфейд" : "Crossfade", 0f, 15f, 1f, 0f, false,
                 v -> {
                     int s = Math.round(v);
-                    return s == 0 ? "Off" : (s + " s");
+                    if (s == 0) return ru ? "Выкл" : "Off";
+                    return s + (ru ? " с" : " s");
                 });
         crossfadeSlider.setListener(val -> {
             if (syncingUi) return;
@@ -678,13 +765,16 @@ final class AdvancedAudioBottomSheet {
 
         LinearLayout normCard = makeCard();
         loudnessSwitch = makeStyledSwitch();
-        normCard.addView(makeSwitchRow("Loudness Normalization", null, loudnessSwitch, checked -> {
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
-            b.loudnessNormEnabled = checked;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
-            lufsSlider.setEnabled(checked);
-        }));
-        lufsSlider = new SleekSliderView(activity, dark, "Target LUFS", -24f, -6f, 0.5f, -14f, false,
+        normCard.addView(makeSwitchRow(
+                ru ? "Нормализация громкости" : "Loudness Normalization",
+                null, loudnessSwitch, checked -> {
+                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    b.loudnessNormEnabled = checked;
+                    AudioProfileStore.updateLiveSettings(b.build(), false, false);
+                    lufsSlider.setEnabled(checked);
+                }));
+        lufsSlider = new SleekSliderView(activity, dark,
+                ru ? "Целевой LUFS" : "Target LUFS", -24f, -6f, 0.5f, -14f, false,
                 v -> String.format(Locale.ROOT, "%.1f LUFS", v));
         lufsSlider.setListener(val -> {
             if (syncingUi) return;
@@ -696,12 +786,13 @@ final class AdvancedAudioBottomSheet {
         col.addView(normCard, cardParams());
 
         LinearLayout resCard = makeCard();
-        resCard.addView(makeText("Resampling", 14, textPrimary, true));
+        resCard.addView(makeText(ru ? "Передискретизация" : "Resampling", 14, textPrimary, true));
 
         int activeInSr = AudioDspProcessor.getActiveInputSampleRate();
         String devDesc = CubicResampler.describeActiveOutputDevice(app);
         String infoTxt = activeInSr > 0
-                ? (devDesc + " • Source: " + (activeInSr / 1000f) + " kHz")
+                ? (devDesc + (ru ? " • Источник: " : " • Source: ")
+                + (activeInSr / 1000f) + (ru ? " кГц" : " kHz"))
                 : devDesc;
         TextView resampleInfoLabel = makeText(infoTxt, 11.5f, textSecondary, false);
         LinearLayout.LayoutParams riLp = new LinearLayout.LayoutParams(
@@ -724,7 +815,7 @@ final class AdvancedAudioBottomSheet {
         for (int i = 0; i < rates.length; i++) {
             final int rate = rates[i];
             boolean supported = rate == 0 || CubicResampler.isRateSupported(app, rate, 2, 2);
-            String label = rate == 0 ? "Auto" : formatKhz(rate);
+            String label = rate == 0 ? (ru ? "Авто" : "Auto") : formatKhz(rate);
             TextView chip = makeText(label, 12, textPrimary, true);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(4), dp(7), dp(4), dp(7));
@@ -761,14 +852,17 @@ final class AdvancedAudioBottomSheet {
 
         LinearLayout enhCard = makeCard();
         enhanceMasterSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow("Audio Enhancement", null, enhanceMasterSwitch, checked -> {
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
-            b.enhancementEnabled = checked;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
-            updateEnhancementEnabledUi(checked);
-        }));
+        enhCard.addView(makeSwitchRow(
+                ru ? "Улучшение звука" : "Audio Enhancement",
+                null, enhanceMasterSwitch, checked -> {
+                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    b.enhancementEnabled = checked;
+                    AudioProfileStore.updateLiveSettings(b.build(), false, false);
+                    updateEnhancementEnabledUi(checked);
+                }));
 
-        enhanceIntensitySlider = new SleekSliderView(activity, dark, "Intensity", 0f, 1f, 0.01f, 0.5f, false,
+        enhanceIntensitySlider = new SleekSliderView(activity, dark,
+                ru ? "Интенсивность" : "Intensity", 0f, 1f, 0.01f, 0.5f, false,
                 v -> Math.round(v * 100f) + "%");
         enhanceIntensitySlider.setListener(val -> {
             if (syncingUi) return;
@@ -779,7 +873,8 @@ final class AdvancedAudioBottomSheet {
         enhCard.addView(enhanceIntensitySlider, sliderLp(6));
 
         exciterSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow("1. Harmonic Exciter",
+        enhCard.addView(makeSwitchRow(
+                ru ? "1. Гармонический эксайтер" : "1. Harmonic Exciter",
                 ru ? "Генерация высокочастотных гармоник" : "High-frequency harmonic generation",
                 exciterSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -788,7 +883,8 @@ final class AdvancedAudioBottomSheet {
                 }));
 
         transientSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow("2. Transient Shaper",
+        enhCard.addView(makeSwitchRow(
+                ru ? "2. Формирователь транзиентов" : "2. Transient Shaper",
                 ru ? "Подчёркивание атаки и ударных транзиентов" : "Attack and transient punch shaping",
                 transientSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -797,7 +893,8 @@ final class AdvancedAudioBottomSheet {
                 }));
 
         midSideSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow("3. Mid/Side Processing",
+        enhCard.addView(makeSwitchRow(
+                ru ? "3. Mid/Side обработка" : "3. Mid/Side Processing",
                 ru ? "Расширение стерео с моно-басом (<130 Гц)" : "Stereo widening with mono bass anchor",
                 midSideSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -806,7 +903,8 @@ final class AdvancedAudioBottomSheet {
                 }));
 
         softKneeSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow("4. Soft-Knee Limiter",
+        enhCard.addView(makeSwitchRow(
+                ru ? "4. Мягкий лимитер" : "4. Soft-Knee Limiter",
                 ru ? "Финальная мягкая защита от перегрузок" : "Final soft-knee peak protection",
                 softKneeSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -815,7 +913,7 @@ final class AdvancedAudioBottomSheet {
                 }));
         col.addView(enhCard, cardParams());
 
-        TextView resetAllBtn = makeText("Reset All", 14, 0xFFFF5252, true);
+        TextView resetAllBtn = makeText(ru ? "Сбросить всё" : "Reset All", 14, 0xFFFF5252, true);
         resetAllBtn.setGravity(Gravity.CENTER);
         resetAllBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
         GradientDrawable resetBg = rounded(dark ? 0x22FF5252 : 0x16FF5252, 14);
@@ -825,7 +923,7 @@ final class AdvancedAudioBottomSheet {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             confirmAction(
                     ru ? "Сбросить все настройки?" : "Reset all settings?",
-                    ru ? "Все параметры EQ, Speed & Pitch, эффектов и глобальный профиль вернутся к исходным значениям."
+                    ru ? "Все параметры эквалайзера, скорости, эффектов и глобальный профиль вернутся к исходным значениям."
                             : "All EQ, Speed & Pitch, Effects, and Global profile settings will revert to defaults.",
                     () -> {
                         AudioSettingsSnapshot def = AudioProfileStore.resetAllToDefaults();
@@ -873,10 +971,11 @@ final class AdvancedAudioBottomSheet {
 
             balanceSlider.setValue(s.balance);
             widthSlider.setValue(s.stereoWidth);
+            monoSwitch.setChecked(s.mono);
             reverbSlider.setValue(s.reverbWet);
             roomSizeSlider.setValue(s.roomSize);
             roomSizeSlider.setEnabled(s.reverbWet > 0.005f);
-            monoSwitch.setChecked(s.mono);
+            updateRoomVisualizer(s);
 
             crossfadeSlider.setValue(s.crossfadeSeconds);
             loudnessSwitch.setChecked(s.loudnessNormEnabled);
@@ -898,33 +997,31 @@ final class AdvancedAudioBottomSheet {
         }
     }
 
-    private void refreshHeaderStatus() {
-        boolean bypass = AudioProfileStore.isAbBypass();
-        abButton.setText(bypass ? "A/B: ORIG" : "A/B: DSP");
-        GradientDrawable abBg = rounded(bypass ? bgButton : 0x33FF5500, 17);
-        abBg.setStroke(dp(1.2f), bypass ? (dark ? 0x44FFFFFF : 0x33000000) : ACCENT);
-        abButton.setBackground(abBg);
-        abButton.setTextColor(bypass ? textSecondary : ACCENT);
+    private void updateRoomVisualizer(AudioSettingsSnapshot s) {
+        if (roomVisualizer != null && s != null) {
+            roomVisualizer.updateState(s.roomSize, s.reverbWet, s.stereoWidth, s.balance, s.mono);
+        }
+    }
 
+    private void refreshHeaderStatus() {
         boolean hasTrack = AudioProfileStore.hasCurrentTrackProfile();
-        GradientDrawable saveBg = rounded(hasTrack ? 0x26FF5500 : bgButton, 17);
-        if (hasTrack) saveBg.setStroke(dp(1.2f), ACCENT);
+        GradientDrawable saveBg = rounded(hasTrack ? 0x26FF5500 : bgButton, 18);
+        saveBg.setStroke(dp(1), hasTrack ? ACCENT : btnStroke);
         saveTrackButton.setBackground(saveBg);
         saveTrackButton.setTextColor(hasTrack ? ACCENT : textPrimary);
-
-        String trackLabel = AudioProfileStore.getCurrentTrackLabel();
-        String mode = hasTrack
-                ? (ru ? "Профиль трека" : "Track profile")
-                : (ru ? "Глобальный профиль" : "Global profile");
-        profileSubtitle.setText((trackLabel != null && !trackLabel.isEmpty())
-                ? (mode + " • " + trackLabel)
-                : mode);
+        if (abHoldButton != null) {
+            abHoldButton.invalidate();
+        }
     }
 
     private void refreshLinkButton(boolean linked) {
-        linkButton.setText(linked ? "Linked" : "Unlinked");
+        if (ru) {
+            linkButton.setText(linked ? "Связаны" : "Раздельно");
+        } else {
+            linkButton.setText(linked ? "Linked" : "Unlinked");
+        }
         GradientDrawable bg = rounded(linked ? 0x2AFF5500 : bgButton, 16);
-        if (linked) bg.setStroke(dp(1.2f), ACCENT);
+        bg.setStroke(dp(1), linked ? ACCENT : btnStroke);
         linkButton.setBackground(bg);
         linkButton.setTextColor(linked ? ACCENT : textPrimary);
     }
@@ -935,7 +1032,7 @@ final class AdvancedAudioBottomSheet {
             int rate = rateValues.get(i);
             boolean sel = rate == selectedRate;
             GradientDrawable bg = rounded(sel ? 0x2AFF5500 : bgButton, 12);
-            if (sel) bg.setStroke(dp(1.2f), ACCENT);
+            bg.setStroke(dp(1), sel ? ACCENT : btnStroke);
             chip.setBackground(bg);
             chip.setTextColor(sel ? ACCENT : textPrimary);
         }
@@ -953,6 +1050,320 @@ final class AdvancedAudioBottomSheet {
         transientSwitch.setEnabled(enabled);
         midSideSwitch.setEnabled(enabled);
         softKneeSwitch.setEnabled(enabled);
+    }
+
+    // ---------------- Gallery-style Press-and-Hold A/B Button ----------------
+
+    private final class AbHoldButton extends View {
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint iconStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint iconFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF boxRect = new RectF();
+        private final RectF iconRect = new RectF();
+        private final RectF leftHalfRect = new RectF();
+        private boolean origActive;
+
+        AbHoldButton(Context context) {
+            super(context);
+            bgPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(1.1f * density);
+            iconStrokePaint.setStyle(Paint.Style.STROKE);
+            iconStrokePaint.setStrokeWidth(1.5f * density);
+            iconFillPaint.setStyle(Paint.Style.FILL);
+            setHapticFeedbackEnabled(true);
+            setContentDescription("A/B Original hold");
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            boxRect.set(0.5f * density, 0.5f * density, w - 0.5f * density, h - 0.5f * density);
+            float rad = h * 0.5f;
+
+            // Highlight ONLY on Original (while held)
+            bgPaint.setColor(origActive ? ACCENT : bgButton);
+            borderPaint.setColor(origActive ? ACCENT : btnStroke);
+            canvas.drawRoundRect(boxRect, rad, rad, bgPaint);
+            canvas.drawRoundRect(boxRect, rad, rad, borderPaint);
+
+            // Split compare gallery icon (left filled = original, right outlined = processed, vertical split line)
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float iw = 16f * density;
+            float ih = 13f * density;
+            iconRect.set(cx - iw * 0.5f, cy - ih * 0.5f, cx + iw * 0.5f, cy + ih * 0.5f);
+
+            int fg = origActive ? Color.WHITE : textPrimary;
+            iconStrokePaint.setColor(fg);
+            iconFillPaint.setColor(fg);
+
+            canvas.save();
+            canvas.clipRect(iconRect.left, iconRect.top, cx, iconRect.bottom);
+            leftHalfRect.set(iconRect);
+            canvas.drawRoundRect(leftHalfRect, 2.5f * density, 2.5f * density, iconFillPaint);
+            canvas.restore();
+
+            canvas.drawRoundRect(iconRect, 2.5f * density, 2.5f * density, iconStrokePaint);
+            canvas.drawLine(cx, iconRect.top - 2.2f * density, cx, iconRect.bottom + 2.2f * density, iconStrokePaint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                    origActive = true;
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    AudioProfileStore.setAbBypass(true);
+                    invalidate();
+                    return true;
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (origActive) {
+                        origActive = false;
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        AudioProfileStore.setAbBypass(false);
+                        invalidate();
+                    }
+                    return true;
+
+                default:
+                    return true;
+            }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (origActive) {
+                origActive = false;
+                AudioProfileStore.setAbBypass(false);
+            }
+            super.onDetachedFromWindow();
+        }
+    }
+
+    // ---------------- Swipeable Tab Pager (Ignores touches near sliders & knobs) ----------------
+
+    private final class TabPagerContainer extends FrameLayout {
+        private final float touchSlop;
+        private final Rect tmpRect = new Rect();
+        private final int[] tmpLoc = new int[2];
+
+        private VelocityTracker velocityTracker;
+        private float downX, downY, dragStartX;
+        private boolean blockSwipe;
+        private boolean dragging;
+        private int neighborTab = -1;
+
+        TabPagerContainer(Context context) {
+            super(context);
+            this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        void switchToTab(int target, int previous, boolean animate) {
+            if (!animate || target == previous || getWidth() <= 0) {
+                for (int i = 0; i < 3; i++) {
+                    tabPages[i].animate().cancel();
+                    tabPages[i].setTranslationX(0f);
+                    tabPages[i].setVisibility(i == target ? View.VISIBLE : View.GONE);
+                }
+                return;
+            }
+
+            final int w = getWidth();
+            final View outView = tabPages[previous];
+            final View inView = tabPages[target];
+            boolean forward = target > previous;
+
+            outView.animate().cancel();
+            inView.animate().cancel();
+
+            inView.setVisibility(View.VISIBLE);
+            inView.setTranslationX(forward ? w : -w);
+            outView.setVisibility(View.VISIBLE);
+
+            inView.animate().translationX(0f).setDuration(210L)
+                    .setInterpolator(new DecelerateInterpolator()).start();
+            outView.animate().translationX(forward ? -w : w).setDuration(210L)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> {
+                        if (activeTab != previous) {
+                            outView.setVisibility(View.GONE);
+                            outView.setTranslationX(0f);
+                        }
+                    }).start();
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                dragging = false;
+                neighborTab = -1;
+                downX = ev.getX();
+                downY = ev.getY();
+                blockSwipe = isNearInteractiveControl(tabPages[activeTab], ev.getRawX(), ev.getRawY());
+                return false;
+            }
+            if (blockSwipe) return false;
+
+            if (action == MotionEvent.ACTION_MOVE) {
+                float dx = ev.getX() - downX;
+                float dy = ev.getY() - downY;
+                if (Math.abs(dx) > touchSlop * 1.4f && Math.abs(dx) > Math.abs(dy) * 1.35f) {
+                    if ((dx > 0 && activeTab > 0) || (dx < 0 && activeTab < 2)) {
+                        dragging = true;
+                        dragStartX = ev.getX();
+                        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                        initVelocity(ev);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!dragging) return super.onTouchEvent(ev);
+            initVelocity(ev);
+            velocityTracker.addMovement(ev);
+
+            int w = Math.max(1, getWidth());
+            float dx = ev.getX() - dragStartX;
+            if ((activeTab == 0 && dx > 0) || (activeTab == 2 && dx < 0)) {
+                dx *= 0.25f;
+            }
+
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE: {
+                    tabPages[activeTab].setTranslationX(dx);
+                    int nextIdx = dx > 0 ? activeTab - 1 : activeTab + 1;
+                    if (nextIdx != neighborTab) {
+                        if (neighborTab >= 0 && neighborTab != activeTab) {
+                            tabPages[neighborTab].setVisibility(View.GONE);
+                            tabPages[neighborTab].setTranslationX(0f);
+                        }
+                        neighborTab = (nextIdx >= 0 && nextIdx <= 2) ? nextIdx : -1;
+                    }
+                    if (neighborTab >= 0) {
+                        tabPages[neighborTab].setVisibility(View.VISIBLE);
+                        tabPages[neighborTab].setTranslationX(dx + (neighborTab < activeTab ? -w : w));
+                    }
+                    return true;
+                }
+
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    velocityTracker.computeCurrentVelocity(1000);
+                    float vx = velocityTracker.getXVelocity();
+                    recycleVelocity();
+                    dragging = false;
+
+                    int target = activeTab;
+                    if (ev.getActionMasked() == MotionEvent.ACTION_UP && neighborTab >= 0) {
+                        boolean commitNext = (neighborTab < activeTab && (dx > w * 0.24f || vx > 550f * density))
+                                || (neighborTab > activeTab && (dx < -w * 0.24f || vx < -550f * density));
+                        if (commitNext) target = neighborTab;
+                    }
+
+                    final int finalTarget = target;
+                    final int prev = activeTab;
+                    final int hideNeighbor = neighborTab;
+                    neighborTab = -1;
+
+                    if (finalTarget != prev) {
+                        activeTab = finalTarget;
+                        tabButtons[prev].setTextColor(textSecondary);
+                        tabButtons[finalTarget].setTextColor(ACCENT);
+                        eqGraph.setSpectrumActive(finalTarget == 0);
+                        updateTabIndicator(finalTarget, true);
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+
+                        float outDest = finalTarget > prev ? -w : w;
+                        tabPages[finalTarget].animate().translationX(0f).setDuration(180L)
+                                .setInterpolator(new DecelerateInterpolator()).start();
+                        tabPages[prev].animate().translationX(outDest).setDuration(180L)
+                                .setInterpolator(new DecelerateInterpolator())
+                                .withEndAction(() -> {
+                                    if (activeTab != prev) {
+                                        tabPages[prev].setVisibility(View.GONE);
+                                        tabPages[prev].setTranslationX(0f);
+                                    }
+                                }).start();
+                    } else {
+                        tabPages[prev].animate().translationX(0f).setDuration(160L).start();
+                        if (hideNeighbor >= 0 && hideNeighbor != prev) {
+                            float back = hideNeighbor < prev ? -w : w;
+                            tabPages[hideNeighbor].animate().translationX(back).setDuration(160L)
+                                    .withEndAction(() -> {
+                                        if (activeTab != hideNeighbor) {
+                                            tabPages[hideNeighbor].setVisibility(View.GONE);
+                                            tabPages[hideNeighbor].setTranslationX(0f);
+                                        }
+                                    }).start();
+                        }
+                    }
+                    return true;
+                }
+                default:
+                    return true;
+            }
+        }
+
+        private boolean isNearInteractiveControl(View root, float rawX, float rawY) {
+            if (root == null || root.getVisibility() != View.VISIBLE) return false;
+
+            boolean isInteractive = (root instanceof EqualizerGraphView)
+                    || (root instanceof PresetCarouselView)
+                    || (root instanceof SpeedPitchDualSliderView)
+                    || (root instanceof SleekSliderView)
+                    || (root instanceof RotaryKnobView)
+                    || (root instanceof Switch)
+                    || rateChips.contains(root);
+
+            if (isInteractive) {
+                root.getLocationOnScreen(tmpLoc);
+                int pad = dp(14);
+                tmpRect.set(
+                        tmpLoc[0] - pad,
+                        tmpLoc[1] - pad,
+                        tmpLoc[0] + root.getWidth() + pad,
+                        tmpLoc[1] + root.getHeight() + pad
+                );
+                if (tmpRect.contains(Math.round(rawX), Math.round(rawY))) {
+                    return true;
+                }
+            }
+
+            if (root instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) root;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    if (isNearInteractiveControl(vg.getChildAt(i), rawX, rawY)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void initVelocity(MotionEvent ev) {
+            if (velocityTracker == null) {
+                velocityTracker = VelocityTracker.obtain();
+                velocityTracker.addMovement(ev);
+            }
+        }
+
+        private void recycleVelocity() {
+            if (velocityTracker != null) {
+                velocityTracker.recycle();
+                velocityTracker = null;
+            }
+        }
     }
 
     // ---------------- Dialogs & Animations ----------------
@@ -1078,26 +1489,34 @@ final class AdvancedAudioBottomSheet {
         return sw;
     }
 
-    private ScrollView wrapScroll(View child) {
+    private ScrollView wrapScroll(View child, boolean fillViewport) {
         ScrollView sv = new ScrollView(activity);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.setVerticalScrollBarEnabled(false);
+        sv.setFillViewport(fillViewport);
+        sv.setClipToPadding(false);
+        sv.setPadding(0, dp(112), 0, dp(4));
         sv.addView(child, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                fillViewport ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT));
         return sv;
     }
 
     private LinearLayout makeTabContainer() {
         LinearLayout col = new LinearLayout(activity);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(14), dp(12), dp(14), dp(18));
+        col.setPadding(dp(14), dp(8), dp(14), dp(14));
         return col;
     }
 
     private LinearLayout makeCard() {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(bgCard, 16));
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(bgCard);
+        d.setCornerRadius(dp(16));
+        d.setStroke(dp(1), cardStroke);
+        card.setBackground(d);
         card.setPadding(dp(12), dp(12), dp(12), dp(12));
         return card;
     }
@@ -1143,10 +1562,12 @@ final class AdvancedAudioBottomSheet {
         return row;
     }
 
-    private TextView makeCircleIconButton(String symbol, int textColor, int bgColor) {
+    private TextView makeCircleIconButton(String symbol, int textColor, int bgColor, int strokeColor) {
         TextView tv = makeText(symbol, 15, textColor, true);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(rounded(bgColor, 18));
+        GradientDrawable d = rounded(bgColor, 18);
+        d.setStroke(dp(1), strokeColor);
+        tv.setBackground(d);
         return tv;
     }
 
@@ -1170,9 +1591,10 @@ final class AdvancedAudioBottomSheet {
         return (int) (v * density + 0.5f);
     }
 
-    private static String formatKhz(int hz) {
-        if (hz % 1000 == 0) return (hz / 1000) + " kHz";
-        return String.format(Locale.ROOT, "%.1f kHz", hz / 1000.0);
+    private String formatKhz(int hz) {
+        String unit = ru ? " кГц" : " kHz";
+        if (hz % 1000 == 0) return (hz / 1000) + unit;
+        return String.format(Locale.ROOT, "%.1f%s", hz / 1000.0, unit);
     }
 
     private void toast(String msg) {

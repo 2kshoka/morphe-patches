@@ -33,8 +33,8 @@ public final class AudioSettingsSnapshot {
     public final String selectedPresetId;
 
     // Speed & Pitch tab
-    public final float speed;               // 0.50 .. 2.00
-    public final float pitch;               // 0.50 .. 2.00
+    public final float speed;               // 0.25 .. 4.00
+    public final float pitch;               // 0.25 .. 4.00
     public final boolean speedPitchLinked;
     public final float balance;             // -1 .. +1
     public final float stereoWidth;         // 0 .. 2 (1.0 = natural)
@@ -103,8 +103,8 @@ public final class AudioSettingsSnapshot {
         this.limiterCeilingDb = clamp(limiterCeilingDb, -12f, -0.1f);
         this.selectedPresetId = selectedPresetId == null ? "" : selectedPresetId;
 
-        this.speed = clamp(speed, 0.50f, 2.00f);
-        this.pitch = clamp(pitch, 0.50f, 2.00f);
+        this.speed = clamp(speed, 0.25f, 4.00f);
+        this.pitch = clamp(pitch, 0.25f, 4.00f);
         this.speedPitchLinked = speedPitchLinked;
         this.balance = clamp(balance, -1f, 1f);
         this.stereoWidth = clamp(stereoWidth, 0f, 2f);

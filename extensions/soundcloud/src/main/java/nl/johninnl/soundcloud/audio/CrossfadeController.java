@@ -8,12 +8,6 @@ import java.util.WeakHashMap;
 
 /**
  * True overlapping Dual-ExoPlayer Crossfade controller.
- *
- * When a track approaches (duration - crossfadeSeconds * speed), it spawns a fresh
- * ExoPlayer via BaseExoPlayer.k(), moves the finishing track's ExoPlayer into a
- * fading-out deck (cos(t * pi/2) per-sample DSP + volume ramp), swaps BaseExoPlayer.m()
- * to the new ExoPlayer, and emits STATE_ENDED so SoundCloud immediately transitions
- * UI/Queue/Metadata to the next track while both tracks overlap and blend smoothly.
  */
 public final class CrossfadeController {
 
@@ -27,14 +21,12 @@ public final class CrossfadeController {
     private static boolean isPlaying;
     private static boolean triggeredForCurrentItem;
 
-    // Currently fading-out overlapping player (Track A)
     private static Object fadingOutExo;
     private static AudioDspProcessor fadingOutDsp;
     private static Runnable fadingOutTimer;
     private static long fadingStartMs;
     private static long fadingDurationMs;
 
-    // Pending fade-in for incoming Track B
     private static volatile boolean pendingFadeIn;
     private static volatile long pendingFadeInMs;
     private static volatile AudioDspProcessor activeDsp;
@@ -78,7 +70,7 @@ public final class CrossfadeController {
         synchronized (LOCK) {
             if (activeBaseExoRef.get() == baseExoPlayer || activeBaseExoRef.get() == null) {
                 activeBaseExoRef = new WeakReference<>(baseExoPlayer);
-                isPlaying = playWhenReady && state == 3; // Player.STATE_READY == 3
+                isPlaying = playWhenReady && state == 3;
             }
         }
         if (playWhenReady && state == 3) {
@@ -127,8 +119,6 @@ public final class CrossfadeController {
             }
         }
         MAIN.removeCallbacks(MONITOR_TASK);
-        // Do NOT cancel fadingOutExo if we just initiated a crossfade across Hls<->Progressive!
-        // StreamPlayer calls stop() on the old BaseExoPlayer, whose m() already points to idle exo2.
     }
 
     public static void onDestroy(Object baseExoPlayer) {
@@ -198,10 +188,9 @@ public final class CrossfadeController {
         }
         if (base == null || item == null || durMs <= 0L) return;
 
-        // Skip ads, snipped preview items with SoundCloud's own fadeOut, and very short tracks
         if (PlaybackBridge.isAdItem(item) || PlaybackBridge.hasItemBuiltInFade(item)) return;
 
-        float speed = Math.max(0.5f, AudioProfileStore.getActiveSettings().speed);
+        float speed = Math.max(0.25f, AudioProfileStore.getActiveSettings().speed);
         long fadeMs = sec * 1000L;
         long wallDurationMs = (long) (durMs / speed);
         if (wallDurationMs < Math.max(10_000L, fadeMs + 4_000L)) {
@@ -213,12 +202,10 @@ public final class CrossfadeController {
 
         if (remWallMs > fadeMs + 40L) {
             long untilCrossfade = remWallMs - fadeMs;
-            // Re-arm closer to exact crossfade point (max interval 1500ms to stay adaptive)
             scheduleMonitor(Math.min(1500L, Math.max(30L, untilCrossfade - 35L)));
             return;
         }
 
-        // Check queue: only trigger early overlap if there IS a next track (and not Repeat-One)
         if (!PlaybackBridge.hasNextInQueue()) {
             return;
         }
@@ -236,19 +223,15 @@ public final class CrossfadeController {
         }
         MAIN.removeCallbacks(MONITOR_TASK);
 
-        // Clean any leftover previous fading player
         cancelFadingOutFast(0L);
 
-        // Remember current processor (Track A's sink) before constructing exo2
         AudioDspProcessor oldDsp = activeDsp;
         AudioDspProcessor.clearLastCreatedMarker();
 
         Object newExo = PlaybackBridge.createNewExoPlayer(base);
         AudioDspProcessor newDsp = AudioDspProcessor.takeLastCreated();
 
-        // Check that k() produced a distinct ExoPlayer and distinct AudioSink/DSP
         if (newExo == null || newExo == oldExo || newDsp == null || newDsp == oldDsp) {
-            // Safe fallback if factory returned a singleton sink/player
             if (newExo != null && newExo != oldExo) {
                 try {
                     PlaybackBridge.stopAndReleaseExo(newExo);
@@ -258,10 +241,8 @@ public final class CrossfadeController {
             return;
         }
 
-        // Detach BaseExoPlayer's listener from Track A's ExoPlayer so its later STATE_ENDED won't interfere
         PlaybackBridge.detachBaseListener(base, oldExo);
 
-        // Swap BaseExoPlayer.m() -> newExo (Track B will load onto newExo!)
         synchronized (LOCK) {
             PLAYER_OVERRIDES.put(base, newExo);
             fadingOutExo = oldExo;
@@ -278,8 +259,6 @@ public final class CrossfadeController {
         pendingFadeInMs = fadeMs;
 
         startFadeOutWatchdog(oldExo, fadeMs);
-
-        // Emit STATE_ENDED on BaseExoPlayer -> PlaybackManager advances queue & starts Track B on newExo!
         PlaybackBridge.emitPlaybackEnded(base);
     }
 

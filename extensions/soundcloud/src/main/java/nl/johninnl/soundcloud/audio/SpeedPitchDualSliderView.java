@@ -15,7 +15,7 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import java.util.Locale;
 
 /**
- * Dual vertical sliders for Speed and Pitch (0.50x .. 2.00x).
+ * Full-height dual vertical sliders for Speed and Pitch (0.25x .. 4.00x, logarithmic center 1.00x).
  * Both vertical track lines stay strictly stationary; linking animates only the two
  * thumb knobs horizontally into a single wide bridged thumb between the two lines.
  */
@@ -25,12 +25,15 @@ final class SpeedPitchDualSliderView extends View {
         void onValuesChanged(float speed, float pitch);
     }
 
-    private static final float MIN_MULT = 0.50f;
-    private static final float MAX_MULT = 2.00f;
+    private static final float MIN_MULT = 0.25f;
+    private static final float MAX_MULT = 4.00f;
+    private static final double LOG_MIN = -2.0; // log2(0.25)
+    private static final double LOG_MAX = 2.0;  // log2(4.00)
     private static final int ACCENT = 0xFFFF5500;
 
     private final float density;
     private final boolean dark;
+    private final boolean ru;
     private Listener listener;
 
     private float speed = 1.0f;
@@ -61,9 +64,10 @@ final class SpeedPitchDualSliderView extends View {
     private float downX, downY;
     private boolean moved;
 
-    SpeedPitchDualSliderView(Context context, boolean dark) {
+    SpeedPitchDualSliderView(Context context, boolean dark, boolean ru) {
         super(context);
         this.dark = dark;
+        this.ru = ru;
         this.density = context.getResources().getDisplayMetrics().density;
 
         trackPaint.setStrokeWidth(3.0f * density);
@@ -135,10 +139,12 @@ final class SpeedPitchDualSliderView extends View {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        setMeasuredDimension(
-                resolveSize((int) (112 * density), widthMeasureSpec),
-                resolveSize((int) (242 * density), heightMeasureSpec)
-        );
+        int hMode = MeasureSpec.getMode(heightMeasureSpec);
+        int hSize = MeasureSpec.getSize(heightMeasureSpec);
+        int minH = (int) (200f * density);
+        int prefH = (int) (360f * density);
+        int h = hMode == MeasureSpec.EXACTLY ? Math.max(minH, hSize) : resolveSize(prefH, heightMeasureSpec);
+        setMeasuredDimension(resolveSize((int) (112 * density), widthMeasureSpec), h);
     }
 
     @Override
@@ -157,7 +163,10 @@ final class SpeedPitchDualSliderView extends View {
         if (trackH <= 1f) return;
 
         float yCenter = multToY(1.0f);
-        canvas.drawLine(xLeft - 10f * density, yCenter, xRight + 10f * density, yCenter, tickPaint);
+        // Subtle 0.5x, 1.0x (wider), 2.0x ticks
+        canvas.drawLine(xLeft - 5f * density, multToY(0.5f), xRight + 5f * density, multToY(0.5f), tickPaint);
+        canvas.drawLine(xLeft - 11f * density, yCenter, xRight + 11f * density, yCenter, tickPaint);
+        canvas.drawLine(xLeft - 5f * density, multToY(2.0f), xRight + 5f * density, multToY(2.0f), tickPaint);
 
         // Stationary vertical lines
         canvas.drawLine(xLeft, yTop, xLeft, yBot, trackPaint);
@@ -180,8 +189,8 @@ final class SpeedPitchDualSliderView extends View {
         canvas.drawText(String.format(Locale.ROOT, "%.2fx", speed), xLeft, 15f * density, valPaint);
         canvas.drawText(String.format(Locale.ROOT, "%.2fx", pitch), xRight, 15f * density, valPaint);
 
-        canvas.drawText("Speed", xLeft, yBot + 18f * density, lblPaint);
-        canvas.drawText("Pitch", xRight, yBot + 18f * density, lblPaint);
+        canvas.drawText(ru ? "Скорость" : "Speed", xLeft, yBot + 18f * density, lblPaint);
+        canvas.drawText(ru ? "Тон" : "Pitch", xRight, yBot + 18f * density, lblPaint);
 
         float r = dragMode != 0 ? thumbR * 1.12f : thumbR;
         if (mergeFrac <= 0.01f) {
@@ -275,7 +284,9 @@ final class SpeedPitchDualSliderView extends View {
 
     private void applyY(float y) {
         float val = snapStep(yToMult(y));
-        if (Math.abs(val - 1.0f) <= 0.025f) val = 1.0f;
+        if (Math.abs(val - 1.0f) <= 0.03f) val = 1.0f;
+        else if (Math.abs(val - 0.5f) <= 0.015f) val = 0.5f;
+        else if (Math.abs(val - 2.0f) <= 0.04f) val = 2.0f;
 
         boolean changed = false;
         if (dragMode == 3) {
@@ -307,13 +318,15 @@ final class SpeedPitchDualSliderView extends View {
     }
 
     private float multToY(float m) {
-        float norm = (MAX_MULT - clamp(m)) / (MAX_MULT - MIN_MULT);
+        double log = Math.log(clamp(m)) / Math.log(2.0);
+        float norm = (float) ((LOG_MAX - log) / (LOG_MAX - LOG_MIN));
         return yTop + norm * trackH;
     }
 
     private float yToMult(float y) {
         float norm = Math.max(0f, Math.min(1f, (y - yTop) / trackH));
-        return clamp(MAX_MULT - norm * (MAX_MULT - MIN_MULT));
+        double log = LOG_MAX - norm * (LOG_MAX - LOG_MIN);
+        return clamp((float) Math.pow(2.0, log));
     }
 
     private static float clamp(float v) {

@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -27,6 +28,7 @@ public final class AudioProfileStore {
     private static final String KEY_TRACK_PROFILES = "track_profiles";
     private static final String KEY_PRESETS = "eq_presets";
     private static final String KEY_PRESETS_INIT = "presets_initialized";
+    private static final String KEY_PRESETS_V2_MIGRATED = "presets_v2_migrated";
     private static final int MAX_TRACK_PROFILES = 500;
 
     public static final class EqPreset {
@@ -216,23 +218,83 @@ public final class AudioProfileStore {
         if (!seeded) {
             seedBuiltInPresetsLocked();
             savePresetsLocked(true);
+            prefs.edit().putBoolean(KEY_PRESETS_V2_MIGRATED, true).apply();
+        } else if (!prefs.getBoolean(KEY_PRESETS_V2_MIGRATED, false)) {
+            migratePresetsV2Locked();
+            prefs.edit().putBoolean(KEY_PRESETS_V2_MIGRATED, true).apply();
         }
     }
 
     private static void seedBuiltInPresetsLocked() {
+        boolean ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
         presets.clear();
-        presets.add(preset("flat", "Flat", new float[]{0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f}, 0f, 0f));
-        presets.add(preset("bass_boost", "Bass Boost", new float[]{6.5f, 5.5f, 4.0f, 1.5f, 0f, 0f, 0f, 0.5f, 1.0f, 1.5f}, -1.5f, 4.0f));
-        presets.add(preset("deep_sub", "Deep Sub", new float[]{8.0f, 6.0f, 2.5f, 0f, -1.0f, -0.5f, 0f, 1.0f, 2.0f, 2.0f}, -2.0f, 6.0f));
-        presets.add(preset("vocal", "Vocal Clarity", new float[]{-2.5f, -1.5f, -0.5f, 1.5f, 3.5f, 4.5f, 4.0f, 2.5f, 1.0f, 0f}, 0f, 0f));
-        presets.add(preset("edm", "Electronic", new float[]{6.0f, 4.5f, 2.0f, 0f, -1.5f, 0.5f, 2.0f, 3.5f, 5.0f, 5.5f}, -1.5f, 2.5f));
-        presets.add(preset("hiphop", "Hip-Hop", new float[]{6.5f, 5.0f, 3.0f, 1.0f, -1.0f, -1.0f, 1.0f, 2.0f, 3.0f, 3.5f}, -1.5f, 3.0f));
-        presets.add(preset("rock", "Rock", new float[]{4.5f, 3.5f, 2.0f, 0.5f, -1.0f, -0.5f, 1.5f, 3.0f, 4.0f, 4.5f}, -1.0f, 1.0f));
-        presets.add(preset("pop", "Pop", new float[]{-1.0f, 1.5f, 3.0f, 3.5f, 2.0f, 0f, -1.0f, -0.5f, 1.5f, 2.5f}, -0.5f, 1.0f));
-        presets.add(preset("jazz", "Jazz", new float[]{3.0f, 2.0f, 1.0f, 2.0f, -1.0f, -1.0f, 0f, 1.5f, 2.5f, 3.0f}, 0f, 0f));
-        presets.add(preset("acoustic", "Acoustic", new float[]{2.5f, 2.0f, 1.5f, 1.0f, 1.5f, 1.0f, 2.0f, 3.0f, 3.5f, 2.5f}, 0f, 0f));
-        presets.add(preset("lofi", "Lo-Fi Warm", new float[]{3.0f, 3.5f, 2.5f, 1.5f, 0.5f, -0.5f, -1.5f, -3.5f, -5.0f, -6.5f}, 0f, 1.5f));
-        presets.add(preset("late_night", "Late Night", new float[]{3.5f, 2.5f, 1.0f, 0.5f, 0f, 0.5f, 1.0f, 0f, -1.5f, -2.5f}, 0f, 2.0f));
+        presets.add(preset("bass_boost", ru ? "Бас буст" : "Bass Boost",
+                new float[]{6.5f, 5.5f, 4.0f, 1.5f, 0f, 0f, 0f, 0.5f, 1.0f, 1.5f}, -1.5f, 4.0f));
+        presets.add(preset("flat", ru ? "Флэт" : "Flat",
+                new float[]{0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f}, 0f, 0f));
+        presets.add(preset("deep_sub", ru ? "Глубокий бас" : "Deep Sub",
+                new float[]{8.0f, 6.0f, 2.5f, 0f, -1.0f, -0.5f, 0f, 1.0f, 2.0f, 2.0f}, -2.0f, 6.0f));
+        presets.add(preset("vocal", ru ? "Вокал" : "Vocal Clarity",
+                new float[]{-2.5f, -1.5f, -0.5f, 1.5f, 3.5f, 4.5f, 4.0f, 2.5f, 1.0f, 0f}, 0f, 0f));
+        presets.add(preset("edm", ru ? "Электроника" : "Electronic",
+                new float[]{6.0f, 4.5f, 2.0f, 0f, -1.5f, 0.5f, 2.0f, 3.5f, 5.0f, 5.5f}, -1.5f, 2.5f));
+        presets.add(preset("hiphop", ru ? "Хип-хоп" : "Hip-Hop",
+                new float[]{6.5f, 5.0f, 3.0f, 1.0f, -1.0f, -1.0f, 1.0f, 2.0f, 3.0f, 3.5f}, -1.5f, 3.0f));
+        presets.add(preset("rock", ru ? "Рок" : "Rock",
+                new float[]{4.5f, 3.5f, 2.0f, 0.5f, -1.0f, -0.5f, 1.5f, 3.0f, 4.0f, 4.5f}, -1.0f, 1.0f));
+        presets.add(preset("pop", ru ? "Поп" : "Pop",
+                new float[]{-1.0f, 1.5f, 3.0f, 3.5f, 2.0f, 0f, -1.0f, -0.5f, 1.5f, 2.5f}, -0.5f, 1.0f));
+        presets.add(preset("jazz", ru ? "Джаз" : "Jazz",
+                new float[]{3.0f, 2.0f, 1.0f, 2.0f, -1.0f, -1.0f, 0f, 1.5f, 2.5f, 3.0f}, 0f, 0f));
+        presets.add(preset("acoustic", ru ? "Акустика" : "Acoustic",
+                new float[]{2.5f, 2.0f, 1.5f, 1.0f, 1.5f, 1.0f, 2.0f, 3.0f, 3.5f, 2.5f}, 0f, 0f));
+        presets.add(preset("lofi", ru ? "Lo-Fi тёплый" : "Lo-Fi Warm",
+                new float[]{3.0f, 3.5f, 2.5f, 1.5f, 0.5f, -0.5f, -1.5f, -3.5f, -5.0f, -6.5f}, 0f, 1.5f));
+        presets.add(preset("late_night", ru ? "Ночной" : "Late Night",
+                new float[]{3.5f, 2.5f, 1.0f, 0.5f, 0f, 0.5f, 1.0f, 0f, -1.5f, -2.5f}, 0f, 2.0f));
+    }
+
+    private static void migratePresetsV2Locked() {
+        boolean ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        int flatIdx = -1;
+        int bassIdx = -1;
+        for (int i = 0; i < presets.size(); i++) {
+            EqPreset p = presets.get(i);
+            if ("flat".equals(p.id)) flatIdx = i;
+            if ("bass_boost".equals(p.id)) bassIdx = i;
+            if (ru) {
+                String ruName = localizedBuiltInName(p.id, p.name);
+                if (!ruName.equals(p.name)) {
+                    presets.set(i, new EqPreset(
+                            p.id, ruName, p.bandsDb, p.preampDb, p.bassBoostDb,
+                            p.compressorEnabled, p.compThresholdDb, p.compRatio,
+                            p.compMakeupDb, p.limiterEnabled, p.limiterCeilingDb
+                    ));
+                }
+            }
+        }
+        if (flatIdx == 0 && bassIdx == 1) {
+            EqPreset f = presets.get(0);
+            presets.set(0, presets.get(1));
+            presets.set(1, f);
+        }
+        savePresetsLocked(true);
+    }
+
+    private static String localizedBuiltInName(String id, String fallback) {
+        if ("flat".equals(id)) return "Флэт";
+        if ("bass_boost".equals(id)) return "Бас буст";
+        if ("deep_sub".equals(id)) return "Глубокий бас";
+        if ("vocal".equals(id)) return "Вокал";
+        if ("edm".equals(id)) return "Электроника";
+        if ("hiphop".equals(id)) return "Хип-хоп";
+        if ("rock".equals(id)) return "Рок";
+        if ("pop".equals(id)) return "Поп";
+        if ("jazz".equals(id)) return "Джаз";
+        if ("acoustic".equals(id)) return "Акустика";
+        if ("lofi".equals(id)) return "Lo-Fi тёплый";
+        if ("late_night".equals(id)) return "Ночной";
+        return fallback;
     }
 
     private static EqPreset preset(String id, String name, float[] bands, float preamp, float bass) {
@@ -267,10 +329,6 @@ public final class AudioProfileStore {
         PlaybackBridge.onActiveSettingsChanged(next, speedOrPitchChanged, sampleRateChanged);
     }
 
-    /**
-     * Called automatically when playback changes to a track.
-     * Track profile has strict priority over global profile.
-     */
     public static AudioSettingsSnapshot onTrackChanged(String trackUrn) {
         AudioSettingsSnapshot prev = activeSettings;
         AudioSettingsSnapshot resolved;
@@ -421,8 +479,7 @@ public final class AudioProfileStore {
             );
             presets.add(created);
             savePresetsLocked(true);
-            activeSettings = s.toBuilder().build();
-            AudioSettingsSnapshot.Builder b = activeSettings.toBuilder();
+            AudioSettingsSnapshot.Builder b = s.toBuilder();
             b.selectedPresetId = id;
             activeSettings = b.build();
             return created;

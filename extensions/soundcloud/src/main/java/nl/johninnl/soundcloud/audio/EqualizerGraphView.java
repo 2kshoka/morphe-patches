@@ -30,10 +30,14 @@ final class EqualizerGraphView extends View {
     private static final float MAX_DB = 12f;
     private static final int ACCENT = 0xFFFF5500;
     private static final int BANDS = AudioSettingsSnapshot.NUM_BANDS;
+    private static final String[] RU_LABELS = {
+            "31", "62", "125", "250", "500", "1к", "2к", "4к", "8к", "16к"
+    };
 
     private final float density;
     private final int touchSlop;
     private final boolean dark;
+    private final boolean ru;
 
     private final float[] bandsDb = new float[BANDS];
     private final float[] startBands = new float[BANDS];
@@ -84,7 +88,6 @@ final class EqualizerGraphView extends View {
             if (hasEnergy) {
                 postOnAnimation(this);
             } else {
-                // Idle/paused: poll gently at ~8 Hz so CPU stays near 0%
                 postDelayed(this, 120L);
             }
         }
@@ -93,6 +96,7 @@ final class EqualizerGraphView extends View {
     EqualizerGraphView(Context context, boolean dark) {
         super(context);
         this.dark = dark;
+        this.ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
         this.density = context.getResources().getDisplayMetrics().density;
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
@@ -134,7 +138,7 @@ final class EqualizerGraphView extends View {
         thumbInnerPaint.setColor(0xFFFFFFFF);
 
         badgeBgPaint.setStyle(Paint.Style.FILL);
-        badgeBgPaint.setColor(dark ? 0xEE222226 : 0xEE1F1F24);
+        badgeBgPaint.setColor(dark ? 0xEE18181D : 0xEE1F1F24);
 
         badgeTextPaint.setTextAlign(Paint.Align.CENTER);
         badgeTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
@@ -253,6 +257,7 @@ final class EqualizerGraphView extends View {
         }
         canvas.drawPath(eqCurvePath, eqCurvePaint);
 
+        String[] labels = ru ? RU_LABELS : AudioSettingsSnapshot.BAND_LABELS;
         for (int i = 0; i < BANDS; i++) {
             float x = sliderX[i];
             float y = sliderY[i];
@@ -264,14 +269,15 @@ final class EqualizerGraphView extends View {
             canvas.drawCircle(x, y, r, thumbOuterPaint);
             canvas.drawCircle(x, y, r * 0.42f, thumbInnerPaint);
 
-            canvas.drawText(AudioSettingsSnapshot.BAND_LABELS[i], x, plotBottom + 16f * density, freqLabelPaint);
+            canvas.drawText(labels[i], x, plotBottom + 16f * density, freqLabelPaint);
         }
 
         if (activeBand >= 0 && activeBand < BANDS) {
             float bx = sliderX[activeBand];
             float by = Math.max(plotTop + 14f * density, sliderY[activeBand] - 18f * density);
             String txt = String.format(Locale.ROOT,
-                    bandsDb[activeBand] >= 0 ? "+%.1f dB" : "%.1f dB", bandsDb[activeBand]);
+                    (bandsDb[activeBand] >= 0 ? "+%.1f " : "%.1f ") + (ru ? "дБ" : "dB"),
+                    bandsDb[activeBand]);
             float tw = badgeTextPaint.measureText(txt) + 12f * density;
             float th = 19f * density;
             bx = Math.max(plotLeft + tw * 0.5f, Math.min(plotRight - tw * 0.5f, bx));
@@ -400,11 +406,6 @@ final class EqualizerGraphView extends View {
         invalidate();
     }
 
-    /**
-     * Parabolic curve coupling around the dragged band:
-     * w(0) = 1.00, w(1) ~ 0.83 -> radius 2.4 gives w(1)=0.83, w(2)=0.31;
-     * using radius = 2.2 gives w(0)=1.0, w(1)=0.79, w(2)=0.17.
-     */
     private void applyAdjacentDelta(int center, float delta) {
         final float radius = 2.25f;
         for (int i = 0; i < BANDS; i++) {

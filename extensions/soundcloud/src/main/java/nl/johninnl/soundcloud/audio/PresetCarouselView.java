@@ -11,6 +11,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -19,8 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Horizontal Snap-Center EQ preset carousel with Delete (left) and Add (right) buttons.
- * Built-in and user-created presets can both be deleted or added.
+ * Horizontal Snap-Center EQ preset carousel with smooth gradient edge fades
+ * flanking Delete (left) and Add (right) buttons.
  */
 final class PresetCarouselView extends LinearLayout {
 
@@ -50,7 +51,7 @@ final class PresetCarouselView extends LinearLayout {
     private boolean suppressSnapCallback;
     private long lastHapticAt;
 
-    PresetCarouselView(Context context, boolean dark) {
+    PresetCarouselView(Context context, boolean dark, int cardBgColor) {
         super(context);
         this.dark = dark;
         this.density = context.getResources().getDisplayMetrics().density;
@@ -69,6 +70,9 @@ final class PresetCarouselView extends LinearLayout {
         });
         addView(deleteBtn, new LayoutParams(dp(34), dp(34)));
 
+        // FrameLayout hosts HorizontalScrollView + soft edge fade gradients
+        FrameLayout scrollContainer = new FrameLayout(context);
+
         scrollView = new SnapScrollView(context);
         scrollView.setHorizontalScrollBarEnabled(false);
         scrollView.setOverScrollMode(OVER_SCROLL_NEVER);
@@ -84,11 +88,30 @@ final class PresetCarouselView extends LinearLayout {
 
         scrollView.addView(trackRow, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+        scrollContainer.addView(scrollView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        int transparentBg = cardBgColor & 0x00FFFFFF;
+        View leftFade = new View(context);
+        leftFade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{cardBgColor, transparentBg}
+        ));
+        scrollContainer.addView(leftFade, new FrameLayout.LayoutParams(
+                dp(26), dp(40), Gravity.START));
+
+        View rightFade = new View(context);
+        rightFade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{transparentBg, cardBgColor}
+        ));
+        scrollContainer.addView(rightFade, new FrameLayout.LayoutParams(
+                dp(26), dp(40), Gravity.END));
 
         LayoutParams scrollLp = new LayoutParams(0, dp(40), 1f);
-        scrollLp.leftMargin = dp(6);
-        scrollLp.rightMargin = dp(6);
-        addView(scrollView, scrollLp);
+        scrollLp.leftMargin = dp(4);
+        scrollLp.rightMargin = dp(4);
+        addView(scrollContainer, scrollLp);
 
         addBtn = makeSideButton("+", dark ? 0xFFFFFFFF : 0xFF1A1A1A);
         addBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
@@ -272,8 +295,9 @@ final class PresetCarouselView extends LinearLayout {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(dark ? 0xFF2B2B2F : 0xFFECECF0);
+        bg.setColor(dark ? 0xFF17171B : 0xFFECECF0);
         bg.setCornerRadius(dp(17));
+        bg.setStroke(dp(1), dark ? 0xFF282830 : 0x16000000);
         tv.setBackground(bg);
         return tv;
     }
