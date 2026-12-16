@@ -1,3 +1,9 @@
+## [1.9.0-dev.14](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.13...v1.9.0-dev.14) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* method search bug ([c9db6c5](https://github.com/2kshoka/morphe-patches/commit/c9db6c5c8a89ccb836343a5f5d798b14b54c9160))
+
 ## [1.9.0-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.12...v1.9.0-dev.13) (2026-12-16)
 
 ### 🐛 Bug Fixes
