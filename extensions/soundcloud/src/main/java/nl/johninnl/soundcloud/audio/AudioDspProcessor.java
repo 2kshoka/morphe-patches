@@ -8,9 +8,6 @@ import java.util.List;
 
 /**
  * Core audio-thread DSP pipeline instance bound to a Media3 DefaultAudioSink.
- * Performs fixed-order modular DSP processing, click-free A/B crossfading,
- * cubic resampling (when requested & hardware-supported), per-sample crossfade
- * deck gain curves, and live FFT spectrum capture.
  */
 public final class AudioDspProcessor {
 
@@ -25,6 +22,7 @@ public final class AudioDspProcessor {
     private static final List<AudioDspProcessor> ACTIVE_INSTANCES = new ArrayList<>();
     private static AudioDspProcessor lastCreated;
 
+    private final SilenceSkipperGate silenceGate = new SilenceSkipperGate();
     private final LoudnessNormalizerStage loudnessStage = new LoudnessNormalizerStage();
     private final EqualizerAndToneStage eqStage = new EqualizerAndToneStage();
     private final EnhancementChainStage enhancementStage = new EnhancementChainStage();
@@ -88,10 +86,6 @@ public final class AudioDspProcessor {
         }
     }
 
-    /**
-     * Arms equal-power fade-in on all non-fading-out DSP decks so Track B
-     * fades in cleanly even if SoundCloud switched between HlsExoPlayer and ProgressiveExoPlayer.
-     */
     public static void startFadeInOnAllExcept(AudioDspProcessor fadingOutDsp, long fadeMs) {
         synchronized (REG_LOCK) {
             for (AudioDspProcessor p : ACTIVE_INSTANCES) {
@@ -134,6 +128,7 @@ public final class AudioDspProcessor {
     }
 
     private void onNewTrackInternal() {
+        silenceGate.reset();
         for (DspStage s : stages) {
             s.onNewTrack();
         }
@@ -156,6 +151,7 @@ public final class AudioDspProcessor {
             this.outSampleRate = sr;
         }
 
+        silenceGate.configure(sr);
         for (DspStage s : stages) {
             s.configure(sr, ch);
         }
@@ -165,7 +161,6 @@ public final class AudioDspProcessor {
         inputEnded = false;
         pendingOutput = getEmptyDirectBuffer();
 
-        // Rescale fade-in sample budget if actual track sample rate differed from default
         if (deckMode == DECK_FADE_IN && deckFadeProgressSamples == 0L) {
             long prevSamples = deckFadeTotalSamples;
             if (prevSamples > 0L) {
@@ -252,6 +247,17 @@ public final class AudioDspProcessor {
             }
         }
 
+        // Conservative pre-DSP Silence Skipper (skip dead air <-58 dBFS, >1.2s; never cuts outgoing crossfade deck)
+        if (params.skipSilenceEnabled && !abBypass && dMode != DECK_FADE_OUT) {
+            frames = silenceGate.process(workBuf, dryBuf, frames, channels);
+            if (frames <= 0) {
+                pendingOutput = getEmptyDirectBuffer();
+                return;
+            }
+        } else {
+            silenceGate.reset();
+        }
+
         if (!abBypass || abWetMix.isGliding()) {
             for (DspStage stage : stages) {
                 stage.process(workBuf, frames, channels, params);
@@ -286,7 +292,6 @@ public final class AudioDspProcessor {
             return;
         }
 
-        // Per-sample Equal-Power Crossfade Deck Envelope
         if (dMode != DECK_NORMAL) {
             long totalFade = Math.max(1L, deckFadeTotalSamples);
             if (dMode == DECK_FADE_IN && !deckFadeStartedOnAudio) {
@@ -372,6 +377,7 @@ public final class AudioDspProcessor {
     public void flush() {
         pendingOutput = getEmptyDirectBuffer();
         inputEnded = false;
+        silenceGate.reset();
         for (DspStage s : stages) {
             s.reset();
         }

@@ -44,6 +44,7 @@ public final class AudioSettingsSnapshot {
 
     // Settings tab
     public final int crossfadeSeconds;      // 0 .. 15
+    public final boolean skipSilenceEnabled;
     public final boolean loudnessNormEnabled;
     public final float targetLufs;          // -24 .. -6
     public final int targetSampleRate;      // 0 = Auto/Source, or 44100/48000/88200/96000/192000
@@ -75,6 +76,7 @@ public final class AudioSettingsSnapshot {
             float roomSize,
             boolean mono,
             int crossfadeSeconds,
+            boolean skipSilenceEnabled,
             boolean loudnessNormEnabled,
             float targetLufs,
             int targetSampleRate,
@@ -113,6 +115,7 @@ public final class AudioSettingsSnapshot {
         this.mono = mono;
 
         this.crossfadeSeconds = Math.max(0, Math.min(15, crossfadeSeconds));
+        this.skipSilenceEnabled = skipSilenceEnabled;
         this.loudnessNormEnabled = loudnessNormEnabled;
         this.targetLufs = clamp(targetLufs, -24f, -6f);
         this.targetSampleRate = sanitizeSampleRate(targetSampleRate);
@@ -147,6 +150,7 @@ public final class AudioSettingsSnapshot {
                 false,
                 0,
                 false,
+                false,
                 -14.0f,
                 0,
                 false,
@@ -167,7 +171,7 @@ public final class AudioSettingsSnapshot {
                 || compressorEnabled || limiterEnabled
                 || Math.abs(balance) > 0.005f || Math.abs(stereoWidth - 1f) > 0.005f
                 || reverbWet > 0.005f || mono
-                || loudnessNormEnabled || enhancementEnabled) {
+                || skipSilenceEnabled || loudnessNormEnabled || enhancementEnabled) {
             return false;
         }
         for (float v : eqBandsDb) {
@@ -203,6 +207,7 @@ public final class AudioSettingsSnapshot {
             obj.put("mono", mono);
 
             obj.put("crossfadeSeconds", crossfadeSeconds);
+            obj.put("skipSilenceEnabled", skipSilenceEnabled);
             obj.put("loudnessNormEnabled", loudnessNormEnabled);
             obj.put("targetLufs", targetLufs);
             obj.put("targetSampleRate", targetSampleRate);
@@ -254,6 +259,7 @@ public final class AudioSettingsSnapshot {
                 (float) obj.optDouble("roomSize", d.roomSize),
                 obj.optBoolean("mono", d.mono),
                 obj.optInt("crossfadeSeconds", d.crossfadeSeconds),
+                obj.optBoolean("skipSilenceEnabled", d.skipSilenceEnabled),
                 obj.optBoolean("loudnessNormEnabled", d.loudnessNormEnabled),
                 (float) obj.optDouble("targetLufs", d.targetLufs),
                 obj.optInt("targetSampleRate", d.targetSampleRate),
@@ -289,6 +295,7 @@ public final class AudioSettingsSnapshot {
                 && Float.compare(that.roomSize, roomSize) == 0
                 && mono == that.mono
                 && crossfadeSeconds == that.crossfadeSeconds
+                && skipSilenceEnabled == that.skipSilenceEnabled
                 && loudnessNormEnabled == that.loudnessNormEnabled
                 && Float.compare(that.targetLufs, targetLufs) == 0
                 && targetSampleRate == that.targetSampleRate
@@ -343,6 +350,7 @@ public final class AudioSettingsSnapshot {
         public boolean mono;
 
         public int crossfadeSeconds;
+        public boolean skipSilenceEnabled;
         public boolean loudnessNormEnabled;
         public float targetLufs;
         public int targetSampleRate;
@@ -376,6 +384,7 @@ public final class AudioSettingsSnapshot {
             this.mono = s.mono;
 
             this.crossfadeSeconds = s.crossfadeSeconds;
+            this.skipSilenceEnabled = s.skipSilenceEnabled;
             this.loudnessNormEnabled = s.loudnessNormEnabled;
             this.targetLufs = s.targetLufs;
             this.targetSampleRate = s.targetSampleRate;
@@ -394,7 +403,7 @@ public final class AudioSettingsSnapshot {
                     limiterEnabled, limiterCeilingDb, selectedPresetId,
                     speed, pitch, speedPitchLinked, balance, stereoWidth,
                     reverbWet, roomSize, mono,
-                    crossfadeSeconds, loudnessNormEnabled, targetLufs, targetSampleRate,
+                    crossfadeSeconds, skipSilenceEnabled, loudnessNormEnabled, targetLufs, targetSampleRate,
                     enhancementEnabled, enhancementIntensity,
                     exciterEnabled, transientShaperEnabled, midSideEnabled, softKneeLimiterEnabled
             );

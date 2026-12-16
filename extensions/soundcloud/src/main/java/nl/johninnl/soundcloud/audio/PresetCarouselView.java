@@ -21,7 +21,7 @@ import java.util.List;
 
 /**
  * Horizontal Snap-Center EQ preset carousel with smooth gradient edge fades
- * and layout-synchronized initial centering.
+ * and post-layout initial centering on the selected preset.
  */
 final class PresetCarouselView extends LinearLayout {
 
@@ -86,15 +86,6 @@ final class PresetCarouselView extends LinearLayout {
         trackRow.addView(leftSpacer, new LinearLayout.LayoutParams(dp(100), dp(36)));
         trackRow.addView(rightSpacer, new LinearLayout.LayoutParams(dp(100), dp(36)));
 
-        // Wait until trackRow has completed layout with the exact half-width spacers before jumping!
-        trackRow.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            int svW = scrollView.getWidth();
-            if (pendingInitialJump && svW > 0 && leftSpacer.getWidth() == svW / 2 && centeredIndex >= 0) {
-                pendingInitialJump = false;
-                jumpCenterIndex(centeredIndex);
-            }
-        });
-
         scrollView.addView(trackRow, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
         scrollContainer.addView(scrollView, new FrameLayout.LayoutParams(
@@ -143,11 +134,15 @@ final class PresetCarouselView extends LinearLayout {
         trackRow.removeAllViews();
 
         trackRow.addView(leftSpacer);
-        int targetIdx = 0;
+        int targetIdx = -1;
+        int flatIdx = -1;
         for (int i = 0; i < items.size(); i++) {
             final int idx = i;
             AudioProfileStore.EqPreset p = items.get(i);
-            if (p.id.equals(selectedId)) targetIdx = i;
+            if ("flat".equals(p.id)) flatIdx = i;
+            if (selectedId != null && !selectedId.isEmpty() && p.id.equals(selectedId)) {
+                targetIdx = i;
+            }
 
             TextView tv = new TextView(getContext());
             tv.setText(p.name);
@@ -175,15 +170,22 @@ final class PresetCarouselView extends LinearLayout {
             return;
         }
 
+        if (targetIdx < 0) {
+            targetIdx = flatIdx >= 0 ? flatIdx : 0;
+        }
         centeredIndex = targetIdx;
         pendingInitialJump = true;
+
+        final int idxToJump = targetIdx;
         post(() -> {
             updateSideSpacers();
-            int svW = scrollView.getWidth();
-            if (pendingInitialJump && svW > 0 && leftSpacer.getWidth() == svW / 2 && !trackRow.isLayoutRequested()) {
-                pendingInitialJump = false;
-                jumpCenterIndex(centeredIndex);
-            }
+            post(() -> {
+                if (pendingInitialJump && scrollView.getWidth() > 0
+                        && leftSpacer.getWidth() == scrollView.getWidth() / 2) {
+                    pendingInitialJump = false;
+                    jumpCenterIndex(idxToJump);
+                }
+            });
         });
     }
 
@@ -352,9 +354,25 @@ final class PresetCarouselView extends LinearLayout {
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
-            updateSideSpacers();
-            if (centeredIndex >= 0) {
-                pendingInitialJump = true;
+            if (w > 0) {
+                post(PresetCarouselView.this::updateSideSpacers);
+            }
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            int w = r - l;
+            if (w <= 0) return;
+            if (leftSpacer.getWidth() != w / 2) {
+                post(PresetCarouselView.this::updateSideSpacers);
+                return;
+            }
+            if (pendingInitialJump && centeredIndex >= 0 && !touching) {
+                pendingInitialJump = false;
+                final int idx = centeredIndex;
+                jumpCenterIndex(idx);
+                post(() -> jumpCenterIndex(idx));
             }
         }
 
