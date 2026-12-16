@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-16T18:26:56",
-  "description": "## [1.9.0-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.11...v1.9.0-dev.12) (2026-12-16)\n\n### 🐛 Bug Fixes\n\n* fix crossfade and upd to 12.04 ([c4120fa](https://github.com/2kshoka/morphe-patches/commit/c4120fa907d36cc325e4de79778bd202b4f16237))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.9.0-dev.12/patches-1.9.0-dev.12.mpp",
+  "created_at": "2026-12-16T18:35:57",
+  "description": "## [1.9.0-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.12...v1.9.0-dev.13) (2026-12-16)\n\n### 🐛 Bug Fixes\n\n* versionCode for SoundCloud compatibility target ([35f2fd8](https://github.com/2kshoka/morphe-patches/commit/35f2fd80ee491f949cab3ee6c84c8fe31e3d5052))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.9.0-dev.13/patches-1.9.0-dev.13.mpp",
   "signature_download_url": "",
-  "version": "1.9.0-dev.12",
+  "version": "1.9.0-dev.13",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

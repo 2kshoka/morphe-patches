@@ -1,3 +1,9 @@
+## [1.9.0-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.12...v1.9.0-dev.13) (2026-12-16)
+
+### 🐛 Bug Fixes
+
+* versionCode for SoundCloud compatibility target ([35f2fd8](https://github.com/2kshoka/morphe-patches/commit/35f2fd80ee491f949cab3ee6c84c8fe31e3d5052))
+
 ## [1.9.0-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.11...v1.9.0-dev.12) (2026-12-16)
 
 ### 🐛 Bug Fixes

@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.9.0-dev.12",
+  "version": "1.9.0-dev.13",
   "patches": [
     {
       "name": "AMOLED dark theme",
@@ -22,10 +22,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -56,10 +56,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -90,10 +90,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -124,10 +124,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -158,10 +158,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -192,10 +192,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -226,10 +226,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -260,10 +260,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -294,10 +294,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -328,10 +328,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -362,10 +362,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -396,10 +396,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -430,10 +430,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -464,10 +464,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -498,10 +498,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -532,10 +532,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
@@ -566,10 +566,10 @@
             {
               "version": "2026.12.04-release",
               "versionCodes": {
-                "ARM64_V8A": 384071,
-                "ARMEABI_V7A": 384071,
-                "X86_64": 384071,
-                "X86": 384071
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
               },
               "isExperimental": false,
               "minSdk": 29,
