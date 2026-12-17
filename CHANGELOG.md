@@ -1,3 +1,10 @@
+## [1.9.0-dev.17](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.16...v1.9.0-dev.17) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* animations and bugfixes ([81e35a3](https://github.com/2kshoka/morphe-patches/commit/81e35a3ac1e311bc608c7a2f354e5d9761c83a28))
+* verify_mpp.sh bug ([0a38a4d](https://github.com/2kshoka/morphe-patches/commit/0a38a4d07c10cced1e6f09326bfad844e5f67c73))
+
 ## [1.9.0-dev.16](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.15...v1.9.0-dev.16) (2026-12-17)
 
 ### 🐛 Bug Fixes

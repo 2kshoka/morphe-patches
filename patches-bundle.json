@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-17T08:40:03",
-  "description": "## [1.9.0-dev.16](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.15...v1.9.0-dev.16) (2026-12-17)\n\n### 🐛 Bug Fixes\n\n* wsola bug ([872bebb](https://github.com/2kshoka/morphe-patches/commit/872bebb1b6374a3bfe7e7f753b8385a6280834f4))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.9.0-dev.16/patches-1.9.0-dev.16.mpp",
+  "created_at": "2026-12-17T09:45:44",
+  "description": "## [1.9.0-dev.17](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.16...v1.9.0-dev.17) (2026-12-17)\n\n### 🐛 Bug Fixes\n\n* animations and bugfixes ([81e35a3](https://github.com/2kshoka/morphe-patches/commit/81e35a3ac1e311bc608c7a2f354e5d9761c83a28))\n* verify_mpp.sh bug ([0a38a4d](https://github.com/2kshoka/morphe-patches/commit/0a38a4d07c10cced1e6f09326bfad844e5f67c73))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.9.0-dev.17/patches-1.9.0-dev.17.mpp",
   "signature_download_url": "",
-  "version": "1.9.0-dev.16",
+  "version": "1.9.0-dev.17",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
