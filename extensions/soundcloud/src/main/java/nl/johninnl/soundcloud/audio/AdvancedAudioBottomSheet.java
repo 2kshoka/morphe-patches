@@ -43,10 +43,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * AMOLED-themed 3-tab Bottom Sheet for Advanced Audio Settings:
- *   - Top bar: X | Save for Track | Gallery-style Press-and-Hold A/B | Checkmark (Global)
- *   - Floating rounded pill tab switcher over gradient scrim
- *   - Swipe between tabs on empty space (blocked near sliders, knobs, and carousel)
+ * AMOLED-themed 3-tab Bottom Sheet for Advanced Audio Settings.
  */
 final class AdvancedAudioBottomSheet {
 
@@ -113,6 +110,7 @@ final class AdvancedAudioBottomSheet {
 
     // Tab 3 controls
     private SleekSliderView crossfadeSlider;
+    private Switch skipSilenceSwitch;
     private Switch loudnessSwitch;
     private SleekSliderView lufsSlider;
     private final List<TextView> rateChips = new ArrayList<>();
@@ -133,7 +131,6 @@ final class AdvancedAudioBottomSheet {
         this.ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
         this.density = activity.getResources().getDisplayMetrics().density;
 
-        // Pure AMOLED Black in dark theme
         this.bgSurface = dark ? 0xFF000000 : 0xFFF7F7FA;
         this.bgCard = dark ? 0xFF0B0B0E : 0xFFFFFFFF;
         this.cardStroke = dark ? 0xFF1A1A20 : 0x14000000;
@@ -159,7 +156,6 @@ final class AdvancedAudioBottomSheet {
         sheetRoot.setBackground(rootBg);
         sheetRoot.setClipToOutline(true);
 
-        // Layer 0: Swipeable Tab Pager filling the entire sheet (content scrolls under floating header)
         tabPager = new TabPagerContainer(activity);
         tabPages[0] = wrapScroll(buildEqualizerTab(), false);
         tabPages[1] = wrapScroll(buildSpeedPitchTab(), true);
@@ -172,7 +168,6 @@ final class AdvancedAudioBottomSheet {
         sheetRoot.addView(tabPager, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Layer 1: Floating Header (Drag handle + Top bar + Floating Pill Tabs) with vertical gradient scrim
         LinearLayout headerOverlay = new LinearLayout(activity);
         headerOverlay.setOrientation(LinearLayout.VERTICAL);
         headerOverlay.setPadding(dp(14), dp(8), dp(14), dp(14));
@@ -257,7 +252,6 @@ final class AdvancedAudioBottomSheet {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
 
-        // X — close without resetting current live edits
         TextView closeBtn = makeCircleIconButton("\u2715", textPrimary, bgButton, btnStroke);
         closeBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
@@ -267,8 +261,8 @@ final class AdvancedAudioBottomSheet {
 
         bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Save for Track
-        saveTrackButton = makeText(ru ? "Для трека" : "Save for Track", 12, textPrimary, true);
+        // Надпись "Для трека" / "Save for Track" находится здесь:
+        saveTrackButton = makeText(ru ? "Сохр. для трека" : "Save for Track", 12, textPrimary, true);
         saveTrackButton.setGravity(Gravity.CENTER);
         saveTrackButton.setPadding(dp(14), dp(8), dp(14), dp(8));
         saveTrackButton.setOnClickListener(v -> {
@@ -300,14 +294,11 @@ final class AdvancedAudioBottomSheet {
         saveLp.rightMargin = dp(8);
         bar.addView(saveTrackButton, saveLp);
 
-        // Gallery-style Hold-to-Compare A/B button (lights up ONLY while holding to hear Original)
         abHoldButton = new AbHoldButton(activity);
-        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(dp(44), dp(36));
-        bar.addView(abHoldButton, abLp);
+        bar.addView(abHoldButton, new LinearLayout.LayoutParams(dp(44), dp(36)));
 
         bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Checkmark — apply globally to all tracks
         TextView globalBtn = makeCircleIconButton("\u2713", Color.WHITE, ACCENT, ACCENT);
         globalBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
@@ -472,7 +463,8 @@ final class AdvancedAudioBottomSheet {
             b.adjacentBands = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
         });
-        eqFooter.addView(makeText(ru ? "Соседние полосы" : "Adjacent Bands", 13, textPrimary, true),
+        // Надпись "Соседние полосы" / "Adjacent Bands" находится здесь:
+        eqFooter.addView(makeText(ru ? "Магнитные полосы" : "Adjacent Bands", 13, textPrimary, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         eqFooter.addView(adjacentSwitch);
 
@@ -593,7 +585,7 @@ final class AdvancedAudioBottomSheet {
         return col;
     }
 
-    // ---------------- Tab 2: Speed & Pitch (Full Screen) ----------------
+    // ---------------- Tab 2: Speed & Pitch ----------------
 
     private View buildSpeedPitchTab() {
         LinearLayout col = makeTabContainer();
@@ -603,7 +595,6 @@ final class AdvancedAudioBottomSheet {
         splitRow.setOrientation(LinearLayout.HORIZONTAL);
         splitRow.setGravity(Gravity.TOP);
 
-        // Left 1/3: Full-height dual vertical sliders (0.25x .. 4.00x) + Link button
         LinearLayout leftPane = new LinearLayout(activity);
         leftPane.setOrientation(LinearLayout.VERTICAL);
         leftPane.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -650,15 +641,14 @@ final class AdvancedAudioBottomSheet {
         divLp.rightMargin = dp(10);
         splitRow.addView(divider, divLp);
 
-        // Right 2/3: Balance, Stereo Width, Mono (under Stereo!), Reverb, Room Size, 3D Room Visualizer
         LinearLayout rightPane = new LinearLayout(activity);
         rightPane.setOrientation(LinearLayout.VERTICAL);
 
         balanceSlider = new SleekSliderView(activity, dark,
                 ru ? "Баланс" : "Balance", -1f, 1f, 0.02f, 0f, true, v -> {
             int pct = Math.round(v * 100f);
-            if (pct == 0) return ru ? "Ц" : "C";
-            String side = pct < 0 ? (ru ? "Л " : "L ") : (ru ? "П " : "R ");
+            if (pct == 0) return ru ? "Центр" : "C";
+            String side = pct < 0 ? (ru ? "Левый " : "L ") : (ru ? "Правый " : "R ");
             return side + Math.abs(pct) + "%";
         });
         balanceSlider.setListener(val -> {
@@ -734,9 +724,8 @@ final class AdvancedAudioBottomSheet {
         splitCard.addView(splitRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout.LayoutParams fullCardLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        col.addView(splitCard, fullCardLp);
+        col.addView(splitCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         return col;
     }
@@ -762,6 +751,20 @@ final class AdvancedAudioBottomSheet {
         });
         cfCard.addView(crossfadeSlider);
         col.addView(cfCard, cardParams());
+
+        // Пропуск тишины (консервативно: < -58 дБ, от 1.2 с)
+        LinearLayout silCard = makeCard();
+        skipSilenceSwitch = makeStyledSwitch();
+        silCard.addView(makeSwitchRow(
+                ru ? "Пропуск тишины" : "Skip Silence",
+                ru ? "Бережно пропускает длинные пустые паузы (< -58 дБ, от 1.2 с)"
+                        : "Gently skips long dead-air gaps (< -58 dB, > 1.2s)",
+                skipSilenceSwitch, checked -> {
+                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    b.skipSilenceEnabled = checked;
+                    AudioProfileStore.updateLiveSettings(b.build(), false, false);
+                }));
+        col.addView(silCard, cardParams());
 
         LinearLayout normCard = makeCard();
         loudnessSwitch = makeStyledSwitch();
@@ -948,7 +951,11 @@ final class AdvancedAudioBottomSheet {
         syncingUi = true;
         try {
             if (rebuildCarousel) {
-                presetCarousel.setPresets(AudioProfileStore.getPresets(), s.selectedPresetId);
+                String presetToCenter = s.selectedPresetId;
+                if ((presetToCenter == null || presetToCenter.isEmpty()) && isFlatEq(s)) {
+                    presetToCenter = "flat";
+                }
+                presetCarousel.setPresets(AudioProfileStore.getPresets(), presetToCenter);
             }
             eqGraph.setAdjacentBands(s.adjacentBands);
             eqGraph.setBands(s.eqBandsDb);
@@ -978,6 +985,7 @@ final class AdvancedAudioBottomSheet {
             updateRoomVisualizer(s);
 
             crossfadeSlider.setValue(s.crossfadeSeconds);
+            skipSilenceSwitch.setChecked(s.skipSilenceEnabled);
             loudnessSwitch.setChecked(s.loudnessNormEnabled);
             lufsSlider.setValue(s.targetLufs);
             lufsSlider.setEnabled(s.loudnessNormEnabled);
@@ -995,6 +1003,14 @@ final class AdvancedAudioBottomSheet {
         } finally {
             syncingUi = false;
         }
+    }
+
+    private static boolean isFlatEq(AudioSettingsSnapshot s) {
+        if (Math.abs(s.preampDb) > 0.05f || s.bassBoostDb > 0.05f) return false;
+        for (float v : s.eqBandsDb) {
+            if (Math.abs(v) > 0.05f) return false;
+        }
+        return true;
     }
 
     private void updateRoomVisualizer(AudioSettingsSnapshot s) {
@@ -1083,13 +1099,11 @@ final class AdvancedAudioBottomSheet {
             boxRect.set(0.5f * density, 0.5f * density, w - 0.5f * density, h - 0.5f * density);
             float rad = h * 0.5f;
 
-            // Highlight ONLY on Original (while held)
             bgPaint.setColor(origActive ? ACCENT : bgButton);
             borderPaint.setColor(origActive ? ACCENT : btnStroke);
             canvas.drawRoundRect(boxRect, rad, rad, bgPaint);
             canvas.drawRoundRect(boxRect, rad, rad, borderPaint);
 
-            // Split compare gallery icon (left filled = original, right outlined = processed, vertical split line)
             float cx = w * 0.5f;
             float cy = h * 0.5f;
             float iw = 16f * density;
@@ -1146,7 +1160,7 @@ final class AdvancedAudioBottomSheet {
         }
     }
 
-    // ---------------- Swipeable Tab Pager (Ignores touches near sliders & knobs) ----------------
+    // ---------------- Swipeable Tab Pager ----------------
 
     private final class TabPagerContainer extends FrameLayout {
         private final float touchSlop;
