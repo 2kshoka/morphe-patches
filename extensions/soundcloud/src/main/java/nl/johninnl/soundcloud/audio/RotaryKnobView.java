@@ -14,8 +14,8 @@ import android.view.ViewConfiguration;
 import java.util.Locale;
 
 /**
- * Tactile 270-degree rotary knob for Compressor parameters (Threshold, Ratio, Makeup Gain)
- * with double-tap reset and rate-limited haptic detents.
+ * Tactile 270-degree rotary knob with smooth animated needle/arc interpolation,
+ * press-scale spring & glow, double-tap reset, and haptic detents.
  */
 final class RotaryKnobView extends View {
 
@@ -23,7 +23,7 @@ final class RotaryKnobView extends View {
         void onValueChanged(float value);
     }
 
-    private static final int ACCENT = 0xFFFF5500;
+    private static final int ACCENT = 0xFFFF6214;
     private final float density;
     private final int touchSlop;
     private final boolean dark;
@@ -34,11 +34,15 @@ final class RotaryKnobView extends View {
     private final float max;
     private final float step;
     private final float defaultValue;
+
     private float value;
+    private float displayValue;
+    private float pressFrac;
     private Listener listener;
 
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bodyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pointerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -53,6 +57,37 @@ final class RotaryKnobView extends View {
     private float startValue;
     private long lastTapUpAt;
     private long lastHapticAt;
+    private boolean animating;
+
+    private final Runnable animTick = new Runnable() {
+        @Override
+        public void run() {
+            float targetPress = dragging ? 1f : 0f;
+            float diffVal = value - displayValue;
+            float diffPress = targetPress - pressFrac;
+
+            boolean needMore = false;
+            if (Math.abs(diffVal) > 1e-3f) {
+                displayValue += diffVal * (dragging ? 0.55f : 0.25f);
+                needMore = true;
+            } else {
+                displayValue = value;
+            }
+            if (Math.abs(diffPress) > 0.01f) {
+                pressFrac += diffPress * 0.28f;
+                needMore = true;
+            } else {
+                pressFrac = targetPress;
+            }
+
+            invalidate();
+            if (needMore) {
+                postOnAnimation(this);
+            } else {
+                animating = false;
+            }
+        }
+    };
 
     RotaryKnobView(
             Context context,
@@ -75,20 +110,24 @@ final class RotaryKnobView extends View {
         this.step = step;
         this.defaultValue = defaultValue;
         this.value = defaultValue;
+        this.displayValue = defaultValue;
 
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeCap(Paint.Cap.ROUND);
-        trackPaint.setColor(dark ? 0x30FFFFFF : 0x22000000);
+        trackPaint.setColor(dark ? 0x2FFFFFFF : 0x22000000);
 
         activePaint.setStyle(Paint.Style.STROKE);
         activePaint.setStrokeCap(Paint.Cap.ROUND);
         activePaint.setColor(ACCENT);
 
+        glowPaint.setStyle(Paint.Style.STROKE);
+        glowPaint.setStrokeCap(Paint.Cap.ROUND);
+
         bodyPaint.setStyle(Paint.Style.FILL);
-        bodyPaint.setColor(dark ? 0xFF2B2B2E : 0xFFEAEAEF);
+        bodyPaint.setColor(dark ? 0xFF1A1A20 : 0xFFEAEAEF);
 
         ringPaint.setStyle(Paint.Style.STROKE);
-        ringPaint.setColor(dark ? 0x28FFFFFF : 0x20000000);
+        ringPaint.setColor(dark ? 0x2EFFFFFF : 0x20000000);
 
         pointerPaint.setStyle(Paint.Style.STROKE);
         pointerPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -114,12 +153,31 @@ final class RotaryKnobView extends View {
         float snapped = snap(clamp(val));
         if (Math.abs(snapped - value) > 1e-5f) {
             value = snapped;
-            invalidate();
+            if (!isAttachedToWindow()) {
+                displayValue = snapped;
+                invalidate();
+            } else {
+                startAnim();
+            }
         }
     }
 
     float getValue() {
         return value;
+    }
+
+    private void startAnim() {
+        if (!animating && isAttachedToWindow()) {
+            animating = true;
+            postOnAnimation(animTick);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        animating = false;
+        removeCallbacks(animTick);
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -144,6 +202,7 @@ final class RotaryKnobView extends View {
 
         trackPaint.setStrokeWidth(3.2f * density);
         activePaint.setStrokeWidth(3.2f * density);
+        glowPaint.setStrokeWidth(7.5f * density);
         ringPaint.setStrokeWidth(1.0f * density);
         pointerPaint.setStrokeWidth(2.4f * density);
     }
@@ -151,7 +210,7 @@ final class RotaryKnobView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         float alphaMul = isEnabled() ? 1.0f : 0.40f;
-        trackPaint.setAlpha((int) ((dark ? 0x30 : 0x22) * alphaMul));
+        trackPaint.setAlpha((int) ((dark ? 0x2F : 0x22) * alphaMul));
         activePaint.setAlpha((int) (255 * alphaMul));
         bodyPaint.setAlpha((int) (255 * alphaMul));
         pointerPaint.setAlpha((int) (255 * alphaMul));
@@ -160,19 +219,24 @@ final class RotaryKnobView extends View {
 
         canvas.drawArc(arcRect, 135f, 270f, false, trackPaint);
 
-        float frac = (value - min) / Math.max(1e-5f, max - min);
+        float frac = (displayValue - min) / Math.max(1e-5f, max - min);
         float sweep = 270f * frac;
         if (sweep > 0.5f) {
+            if (pressFrac > 0.02f) {
+                int ga = Math.round(52 * pressFrac * alphaMul);
+                glowPaint.setColor((ACCENT & 0x00FFFFFF) | (ga << 24));
+                canvas.drawArc(arcRect, 135f, sweep, false, glowPaint);
+            }
             canvas.drawArc(arcRect, 135f, sweep, false, activePaint);
         }
 
-        float r = dragging ? knobRadius * 1.05f : knobRadius;
+        float r = knobRadius * (1.0f + 0.07f * pressFrac);
         canvas.drawCircle(cx, cy, r, bodyPaint);
         canvas.drawCircle(cx, cy, r, ringPaint);
 
         double rad = Math.toRadians(135.0 + sweep);
-        float px1 = cx + (r * 0.32f) * (float) Math.cos(rad);
-        float py1 = cy + (r * 0.32f) * (float) Math.sin(rad);
+        float px1 = cx + (r * 0.30f) * (float) Math.cos(rad);
+        float py1 = cy + (r * 0.30f) * (float) Math.sin(rad);
         float px2 = cx + (r * 0.80f) * (float) Math.cos(rad);
         float py2 = cy + (r * 0.80f) * (float) Math.sin(rad);
         canvas.drawLine(px1, py1, px2, py2, pointerPaint);
@@ -194,7 +258,7 @@ final class RotaryKnobView extends View {
                 downX = event.getX();
                 downY = event.getY();
                 startValue = value;
-                invalidate();
+                startAnim();
                 return true;
 
             case MotionEvent.ACTION_MOVE:
@@ -212,7 +276,7 @@ final class RotaryKnobView extends View {
                         value = next;
                         tick();
                         if (listener != null) listener.onValueChanged(value);
-                        invalidate();
+                        startAnim();
                     }
                 }
                 return true;
@@ -235,7 +299,7 @@ final class RotaryKnobView extends View {
                         lastTapUpAt = now;
                     }
                 }
-                invalidate();
+                startAnim();
                 return true;
 
             default:
