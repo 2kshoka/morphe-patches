@@ -1260,7 +1260,7 @@ final class AdvancedAudioBottomSheet {
                         if (rawPos < 0f) elasticPos = rawPos * 0.25f;
                         else if (rawPos > 2f) elasticPos = 2f + (rawPos - 2f) * 0.25f;
 
-                        applyVisualTabProgress(elasticPos, true, 1.10f, 1.16f)
+                        applyVisualTabProgress(elasticPos, true, 1.10f, 1.16f);
 
                         int nearest = Math.max(0, Math.min(2, Math.round(elasticPos)));
                         if (nearest != lastTickTab) {
