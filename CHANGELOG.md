@@ -1,3 +1,10 @@
+## [1.11.0](https://github.com/2kshoka/morphe-patches/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+### ✨ New Features
+
+* Add Advanced audio settings patch ([f456eb7](https://github.com/2kshoka/morphe-patches/commit/f456eb7fbc418a3930b4cfbe3d460b4ff21b5e49))
+* Add Advanced audio settings patch ([0494399](https://github.com/2kshoka/morphe-patches/commit/0494399d8499f95094033384e9feafc2206e1e5f))
+
 ## [1.10.0](https://github.com/2kshoka/morphe-patches/compare/v1.9.0...v1.10.0) (2026-12-17)
 
 ### 🐛 Bug Fixes
