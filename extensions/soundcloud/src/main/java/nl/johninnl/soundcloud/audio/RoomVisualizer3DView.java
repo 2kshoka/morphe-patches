@@ -19,7 +19,7 @@ import java.util.Locale;
  */
 final class RoomVisualizer3DView extends View {
 
-    private static final int ACCENT = 0xFFFF5500;
+    private static final int ACCENT = 0xFFFF6214;
     private final float density;
     private final boolean dark;
     private final boolean ru;
@@ -341,7 +341,7 @@ final class RoomVisualizer3DView extends View {
     private void drawSourceDot(Canvas c, float cx, float cy, float fov, float x, float y, float z) {
         float dx = projX(cx, fov, x, y, z);
         float dy = projY(cy, fov, x, y, z);
-        sourceGlowPaint.setColor(0x44FF5500);
+        sourceGlowPaint.setColor(0x44FF6214);
         c.drawCircle(dx, dy, 8.5f * density, sourceGlowPaint);
         c.drawCircle(dx, dy, 4.0f * density, sourcePaint);
     }
