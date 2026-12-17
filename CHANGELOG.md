@@ -1,3 +1,9 @@
+## [1.9.0-dev.16](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.15...v1.9.0-dev.16) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* wsola bug ([872bebb](https://github.com/2kshoka/morphe-patches/commit/872bebb1b6374a3bfe7e7f753b8385a6280834f4))
+
 ## [1.9.0-dev.15](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.14...v1.9.0-dev.15) (2026-12-17)
 
 ### 🐛 Bug Fixes
