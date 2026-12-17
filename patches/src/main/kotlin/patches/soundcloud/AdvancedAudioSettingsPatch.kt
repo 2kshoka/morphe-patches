@@ -52,6 +52,8 @@ private const val STRING = "Ljava/lang/String;"
 private const val COLLECTION = "Ljava/util/Collection;"
 private const val KOTLIN_COLLECTIONS = "Lkotlin/collections/CollectionsKt;"
 
+private const val WSOLA_BRIDGE = "Lnl/johninnl/soundcloud/audio/WsolaBridge;"
+
 private val SLIDERS_VERTICAL_ICON_XML = """<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
@@ -184,6 +186,7 @@ val advancedAudioSettingsPatch = bytecodePatch(
         rewriteAudioProcessorStubs(bridgeCls, audioProcessorType, audioFormatType)
         rewriteExoAndPlaybackStubs(bridgeCls)
         rewriteQueueStubs(bridgeCls)
+        hookSonicWithWsola(processorChainCls, audioFormatType)
 
         hookBaseExoPlayer()
         hookLocalPlaybackProgress()
@@ -897,6 +900,202 @@ private fun BytecodePatchContext.rewriteQueueStubs(bridgeCls: MutableClass) {
             return-object v0
         """.trimIndent(),
     )
+}
+
+private fun BytecodePatchContext.hookSonicWithWsola(
+    processorChainCls: MutableClass,
+    audioFormatType: String,
+) {
+    val sonicType = processorChainCls.fields.firstOrNull { it.type.contains("Sonic") }?.type
+        ?: "Landroidx/media3/common/audio/SonicAudioProcessor;"
+    val sonicCls = mutableClassDefByOrNull(sonicType)
+        ?: throw PatchException("SonicAudioProcessor not found: $sonicType")
+
+    // Resolve AudioFormat fields dynamically (same logic as AudioProcessor stubs)
+    val fmtDef = mutableClassDefByOrNull(audioFormatType)
+        ?: throw PatchException("Missing AudioFormat: $audioFormatType")
+    val toStrInsns = fmtDef.methods.first { it.name == "toString" && it.implementation != null }
+        .implementation!!.instructions.toList()
+    fun findFmtField(marker: String): FieldReference {
+        val sIdx = toStrInsns.indexOfFirst {
+            it.opcode == Opcode.CONST_STRING &&
+                ((it as? ReferenceInstruction)?.reference as? StringReference)?.string?.contains(marker) == true
+        }
+        for (i in sIdx + 1..minOf(sIdx + 8, toStrInsns.lastIndex)) {
+            if (toStrInsns[i].opcode == Opcode.IGET) {
+                return (toStrInsns[i] as ReferenceInstruction).reference as FieldReference
+            }
+        }
+        throw PatchException("AudioFormat field for '$marker' not found")
+    }
+    val srField = findFmtField("sampleRate=")
+    val chField = findFmtField("channelCount=")
+    val encField = findFmtField("encoding=")
+
+    val wsolaCls = mutableClassDefBy(WSOLA_BRIDGE)
+    wsolaCls.replaceMethodWith(
+        name = "readFormatSampleRate",
+        params = listOf(OBJECT),
+        ret = "I",
+        registerCount = 3,
+        smali = """
+            check-cast p0, $audioFormatType
+            iget v0, p0, ${srField.definingClass}->${srField.name}:I
+            return v0
+        """.trimIndent(),
+    )
+    wsolaCls.replaceMethodWith(
+        name = "readFormatChannels",
+        params = listOf(OBJECT),
+        ret = "I",
+        registerCount = 3,
+        smali = """
+            check-cast p0, $audioFormatType
+            iget v0, p0, ${chField.definingClass}->${chField.name}:I
+            return v0
+        """.trimIndent(),
+    )
+    wsolaCls.replaceMethodWith(
+        name = "readFormatEncoding",
+        params = listOf(OBJECT),
+        ret = "I",
+        registerCount = 3,
+        smali = """
+            check-cast p0, $audioFormatType
+            iget v0, p0, ${encField.definingClass}->${encField.name}:I
+            return v0
+        """.trimIndent(),
+    )
+
+    // Resolve SonicAudioProcessor speed (c:F) and pitch (d:F) dynamically from isActive()
+    val isActiveMethod = sonicCls.methods.single { it.name == "isActive" && it.parameterTypes.isEmpty() }
+    val sonicFloatIgets = isActiveMethod.implementation!!.instructions
+        .filter { it.opcode == Opcode.IGET }
+        .map { (it as ReferenceInstruction).reference as FieldReference }
+        .filter { it.definingClass == sonicType && it.type == "F" }
+        .distinctBy { it.name }
+    if (sonicFloatIgets.size < 2) {
+        throw PatchException("SonicAudioProcessor speed/pitch fields not found")
+    }
+    val speedField = sonicFloatIgets[0].name
+    val pitchField = sonicFloatIgets[1].name
+
+    // 1. configure(AudioFormat)AudioFormat
+    sonicCls.methods.single {
+        it.parameterTypes.map(CharSequence::toString) == listOf(audioFormatType) && it.returnType == audioFormatType
+    }.addInstruction(0, "invoke-static/range { p0 .. p1 }, $WSOLA_BRIDGE->onConfigure($OBJECT$OBJECT)V")
+
+    // 2. flush(StreamMetadata)V -> sync speed & pitch fields and flush WSOLA
+    sonicCls.methods.single {
+        it.parameterTypes.size == 1 && it.returnType == "V" &&
+            it.parameterTypes[0].toString() != "Ljava/nio/ByteBuffer;" &&
+            it.parameterTypes[0].toString() != audioFormatType
+    }.addInstructions(
+        0,
+        """
+            move-object/from16 v0, p0
+            iget v1, v0, $sonicType->$speedField:F
+            invoke-static/range { v0 .. v1 }, $WSOLA_BRIDGE->onSetSpeed(${OBJECT}F)V
+            iget v1, v0, $sonicType->$pitchField:F
+            invoke-static/range { v0 .. v1 }, $WSOLA_BRIDGE->onSetPitch(${OBJECT}F)V
+            invoke-static/range { v0 .. v0 }, $WSOLA_BRIDGE->onFlush($OBJECT)V
+        """.trimIndent(),
+    )
+
+    // 3. reset()V
+    sonicCls.methods.single { it.name == "reset" && it.parameterTypes.isEmpty() }
+        .addInstruction(0, "invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->onReset($OBJECT)V")
+
+    // 4. queueInput(ByteBuffer)V
+    sonicCls.methods.single {
+        it.parameterTypes.map(CharSequence::toString) == listOf("Ljava/nio/ByteBuffer;") && it.returnType == "V"
+    }.apply {
+        addInstructionsWithLabels(
+            0,
+            """
+                invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->shouldIntercept($OBJECT)Z
+                move-result v0
+                if-eqz v0, :wsola_orig_queue
+                invoke-static/range { p0 .. p1 }, $WSOLA_BRIDGE->queueInput(${OBJECT}Ljava/nio/ByteBuffer;)V
+                return-void
+            """.trimIndent(),
+            ExternalLabel("wsola_orig_queue", getInstruction(0)),
+        )
+    }
+
+    // 5. queueEndOfStream()V
+    sonicCls.methods.single {
+        it.parameterTypes.isEmpty() && it.returnType == "V" &&
+            it.name != "reset" && it.name != "flush" && it.name != "<init>"
+    }.apply {
+        addInstructionsWithLabels(
+            0,
+            """
+                invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->shouldIntercept($OBJECT)Z
+                move-result v0
+                if-eqz v0, :wsola_orig_eos
+                invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->queueEndOfStream($OBJECT)V
+                return-void
+            """.trimIndent(),
+            ExternalLabel("wsola_orig_eos", getInstruction(0)),
+        )
+    }
+
+    // 6. getOutput()ByteBuffer
+    sonicCls.methods.single {
+        it.parameterTypes.isEmpty() && it.returnType == "Ljava/nio/ByteBuffer;"
+    }.apply {
+        addInstructionsWithLabels(
+            0,
+            """
+                invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->shouldIntercept($OBJECT)Z
+                move-result v0
+                if-eqz v0, :wsola_orig_out
+                invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->getOutput($OBJECT)Ljava/nio/ByteBuffer;
+                move-result-object v0
+                return-object v0
+            """.trimIndent(),
+            ExternalLabel("wsola_orig_out", getInstruction(0)),
+        )
+    }
+
+    // 7. isEnded()Z
+    sonicCls.methods.single {
+        it.parameterTypes.isEmpty() && it.returnType == "Z" && it.name != "isActive"
+    }.apply {
+        addInstructionsWithLabels(
+            0,
+            """
+                invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->shouldIntercept($OBJECT)Z
+                move-result v0
+                if-eqz v0, :wsola_orig_ended
+                invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->isEnded($OBJECT)Z
+                move-result v0
+                return v0
+            """.trimIndent(),
+            ExternalLabel("wsola_orig_ended", getInstruction(0)),
+        )
+    }
+
+    // 8. getMediaDuration(J)J (the (J)J method using MUL_DOUBLE for fallback speed * playoutDuration)
+    sonicCls.methods.single { m ->
+        m.parameterTypes.map(CharSequence::toString) == listOf("J") &&
+            m.returnType == "J" &&
+            m.implementation?.instructions?.any { it.opcode == Opcode.MUL_DOUBLE } == true
+    }.apply {
+        addInstructionsWithLabels(
+            0,
+            """
+                invoke-static/range { p0 .. p0 }, $WSOLA_BRIDGE->shouldIntercept($OBJECT)Z
+                move-result v0
+                if-eqz v0, :wsola_orig_dur
+                invoke-static/range { p0 .. p2 }, $WSOLA_BRIDGE->getMediaDuration(${OBJECT}J)J
+                move-result-wide v0
+                return-wide v0
+            """.trimIndent(),
+            ExternalLabel("wsola_orig_dur", getInstruction(0)),
+        )
+    }
 }
 
 private fun BytecodePatchContext.hookBaseExoPlayer() {
