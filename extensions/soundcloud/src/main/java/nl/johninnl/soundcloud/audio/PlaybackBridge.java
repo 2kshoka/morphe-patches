@@ -279,7 +279,8 @@ public final class PlaybackBridge {
                 Object exo = getExoPlayerFromBase(base);
                 if (exo == null) return;
                 long pos = getExoPosition(exo);
-                if (pos >= 0L) {
+                // Reprepare only when track is already playing/ready (not mid-initial play setup)
+                if (pos > 0L) {
                     reprepareCurrentExo(exo, pos);
                     applySpeedAndPitchToBase(base);
                 }
