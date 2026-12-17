@@ -1,3 +1,9 @@
+## [1.9.0-dev.18](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.17...v1.9.0-dev.18) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* bugs and accent colour ([b4b3083](https://github.com/2kshoka/morphe-patches/commit/b4b3083f1bf8434314aa16e88281808689edc593))
+
 ## [1.9.0-dev.17](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.16...v1.9.0-dev.17) (2026-12-17)
 
 ### 🐛 Bug Fixes
