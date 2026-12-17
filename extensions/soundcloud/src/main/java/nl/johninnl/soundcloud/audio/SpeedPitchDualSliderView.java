@@ -15,9 +15,8 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import java.util.Locale;
 
 /**
- * Full-height dual vertical sliders for Speed and Pitch (0.25x .. 4.00x, logarithmic center 1.00x).
- * Both vertical track lines stay strictly stationary; linking animates only the two
- * thumb knobs horizontally into a single wide bridged thumb between the two lines.
+ * Full-height dual vertical sliders for Speed and Pitch (0.25x .. 4.00x, log center 1.00x),
+ * with smooth animated tracking, snap-to-step on release, and merging thumbs when linked.
  */
 final class SpeedPitchDualSliderView extends View {
 
@@ -27,9 +26,9 @@ final class SpeedPitchDualSliderView extends View {
 
     private static final float MIN_MULT = 0.25f;
     private static final float MAX_MULT = 4.00f;
-    private static final double LOG_MIN = -2.0; // log2(0.25)
-    private static final double LOG_MAX = 2.0;  // log2(4.00)
-    private static final int ACCENT = 0xFFFF5500;
+    private static final double LOG_MIN = -2.0;
+    private static final double LOG_MAX = 2.0;
+    private static final int ACCENT = 0xFFFF6214;
 
     private final float density;
     private final boolean dark;
@@ -38,6 +37,12 @@ final class SpeedPitchDualSliderView extends View {
 
     private float speed = 1.0f;
     private float pitch = 1.0f;
+    private float targetSpeedVis = 1.0f;
+    private float targetPitchVis = 1.0f;
+    private float displaySpeed = 1.0f;
+    private float displayPitch = 1.0f;
+    private float pressFrac;
+
     private boolean linked;
     private float mergeFrac;
     private float animPitchFrom = 1.0f;
@@ -47,6 +52,7 @@ final class SpeedPitchDualSliderView extends View {
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint activeTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint valPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -63,6 +69,45 @@ final class SpeedPitchDualSliderView extends View {
     private long lastHapticAt;
     private float downX, downY;
     private boolean moved;
+    private boolean animating;
+
+    private final Runnable animTick = new Runnable() {
+        @Override
+        public void run() {
+            float targetPress = dragMode != 0 ? 1f : 0f;
+            float ds = targetSpeedVis - displaySpeed;
+            float dp = targetPitchVis - displayPitch;
+            float dpr = targetPress - pressFrac;
+            boolean more = false;
+
+            float rate = dragMode != 0 ? 0.52f : 0.28f;
+            if (Math.abs(ds) > 0.002f) {
+                displaySpeed += ds * rate;
+                more = true;
+            } else {
+                displaySpeed = targetSpeedVis;
+            }
+            if (Math.abs(dp) > 0.002f) {
+                displayPitch += dp * rate;
+                more = true;
+            } else {
+                displayPitch = targetPitchVis;
+            }
+            if (Math.abs(dpr) > 0.01f) {
+                pressFrac += dpr * 0.30f;
+                more = true;
+            } else {
+                pressFrac = targetPress;
+            }
+
+            invalidate();
+            if (more) {
+                postOnAnimation(this);
+            } else {
+                animating = false;
+            }
+        }
+    };
 
     SpeedPitchDualSliderView(Context context, boolean dark, boolean ru) {
         super(context);
@@ -80,6 +125,8 @@ final class SpeedPitchDualSliderView extends View {
 
         tickPaint.setStrokeWidth(1.0f * density);
         tickPaint.setColor(dark ? 0x44FFFFFF : 0x33000000);
+
+        glowPaint.setStyle(Paint.Style.FILL);
 
         thumbPaint.setStyle(Paint.Style.FILL);
         thumbPaint.setColor(ACCENT);
@@ -106,10 +153,18 @@ final class SpeedPitchDualSliderView extends View {
     void setState(float speed, float pitch, boolean linked) {
         this.speed = clamp(speed);
         this.pitch = linked ? this.speed : clamp(pitch);
+        this.targetSpeedVis = this.speed;
+        this.targetPitchVis = this.pitch;
         this.linked = linked;
         if (linkAnimator != null) linkAnimator.cancel();
         this.mergeFrac = linked ? 1f : 0f;
-        invalidate();
+        if (!isAttachedToWindow()) {
+            this.displaySpeed = this.speed;
+            this.displayPitch = this.pitch;
+            invalidate();
+        } else {
+            startAnim();
+        }
     }
 
     void setLinkedAnimated(boolean link) {
@@ -119,10 +174,12 @@ final class SpeedPitchDualSliderView extends View {
 
         final float startMerge = mergeFrac;
         final float targetMerge = link ? 1f : 0f;
-        animPitchFrom = pitch;
+        animPitchFrom = displayPitch;
 
         if (link) {
             pitch = speed;
+            targetPitchVis = speed;
+            displayPitch = speed;
             if (listener != null) listener.onValuesChanged(speed, pitch);
         }
 
@@ -135,6 +192,20 @@ final class SpeedPitchDualSliderView extends View {
             invalidate();
         });
         linkAnimator.start();
+    }
+
+    private void startAnim() {
+        if (!animating && isAttachedToWindow()) {
+            animating = true;
+            postOnAnimation(animTick);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        animating = false;
+        removeCallbacks(animTick);
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -163,17 +234,15 @@ final class SpeedPitchDualSliderView extends View {
         if (trackH <= 1f) return;
 
         float yCenter = multToY(1.0f);
-        // Subtle 0.5x, 1.0x (wider), 2.0x ticks
         canvas.drawLine(xLeft - 5f * density, multToY(0.5f), xRight + 5f * density, multToY(0.5f), tickPaint);
         canvas.drawLine(xLeft - 11f * density, yCenter, xRight + 11f * density, yCenter, tickPaint);
         canvas.drawLine(xLeft - 5f * density, multToY(2.0f), xRight + 5f * density, multToY(2.0f), tickPaint);
 
-        // Stationary vertical lines
         canvas.drawLine(xLeft, yTop, xLeft, yBot, trackPaint);
         canvas.drawLine(xRight, yTop, xRight, yBot, trackPaint);
 
-        float ySpeed = multToY(speed);
-        float yPitchDisplay = linked ? ySpeed : multToY(pitch);
+        float ySpeed = multToY(displaySpeed);
+        float yPitchDisplay = linked ? ySpeed : multToY(displayPitch);
         if (mergeFrac > 0f && mergeFrac < 1f && linked) {
             float yOldPitch = multToY(animPitchFrom);
             yPitchDisplay = yOldPitch + (ySpeed - yOldPitch) * mergeFrac;
@@ -192,12 +261,20 @@ final class SpeedPitchDualSliderView extends View {
         canvas.drawText(ru ? "Скорость" : "Speed", xLeft, yBot + 18f * density, lblPaint);
         canvas.drawText(ru ? "Тон" : "Pitch", xRight, yBot + 18f * density, lblPaint);
 
-        float r = dragMode != 0 ? thumbR * 1.12f : thumbR;
+        float r = thumbR * (1.0f + 0.14f * pressFrac);
         if (mergeFrac <= 0.01f) {
-            drawThumbKnob(canvas, xLeft, ySpeed, r);
-            drawThumbKnob(canvas, xRight, yPitchDisplay, r);
+            drawThumbKnob(canvas, xLeft, ySpeed, r, dragMode == 1);
+            drawThumbKnob(canvas, xRight, yPitchDisplay, r, dragMode == 2);
         } else if (mergeFrac >= 0.99f) {
             mergedRect.set(xLeft - r, ySpeed - r, xRight + r, ySpeed + r);
+            if (pressFrac > 0.02f) {
+                int ga = Math.round(48 * pressFrac);
+                glowPaint.setColor((ACCENT & 0x00FFFFFF) | (ga << 24));
+                canvas.drawRoundRect(
+                        mergedRect.left - 4f * density, mergedRect.top - 4f * density,
+                        mergedRect.right + 4f * density, mergedRect.bottom + 4f * density,
+                        r + 4f * density, r + 4f * density, glowPaint);
+            }
             canvas.drawRoundRect(mergedRect, r, r, thumbPaint);
             float midX = (xLeft + xRight) * 0.5f;
             float pillInW = (xRight - xLeft) * 0.42f;
@@ -219,7 +296,12 @@ final class SpeedPitchDualSliderView extends View {
         }
     }
 
-    private void drawThumbKnob(Canvas canvas, float x, float y, float r) {
+    private void drawThumbKnob(Canvas canvas, float x, float y, float r, boolean active) {
+        if (active && pressFrac > 0.02f) {
+            int ga = Math.round(52 * pressFrac);
+            glowPaint.setColor((ACCENT & 0x00FFFFFF) | (ga << 24));
+            canvas.drawCircle(x, y, r * 1.5f, glowPaint);
+        }
         canvas.drawCircle(x, y, r, thumbPaint);
         canvas.drawCircle(x, y, r * 0.40f, thumbCorePaint);
     }
@@ -238,8 +320,8 @@ final class SpeedPitchDualSliderView extends View {
                     dragMode = (downX < (xLeft + xRight) * 0.5f) ? 1 : 2;
                 }
                 lastNotifiedStep = dragMode == 2 ? pitch : speed;
-                applyY(downY);
-                invalidate();
+                applyYContinuous(downY);
+                startAnim();
                 return true;
 
             case MotionEvent.ACTION_MOVE:
@@ -247,7 +329,7 @@ final class SpeedPitchDualSliderView extends View {
                 if (!moved && Math.hypot(event.getX() - downX, event.getY() - downY) > 4f * density) {
                     moved = true;
                 }
-                applyY(event.getY());
+                applyYContinuous(event.getY());
                 return true;
 
             case MotionEvent.ACTION_UP:
@@ -274,7 +356,9 @@ final class SpeedPitchDualSliderView extends View {
                         lastTapAt = now;
                     }
                 }
-                invalidate();
+                targetSpeedVis = speed;
+                targetPitchVis = pitch;
+                startAnim();
                 return true;
 
             default:
@@ -282,25 +366,35 @@ final class SpeedPitchDualSliderView extends View {
         }
     }
 
-    private void applyY(float y) {
-        float val = snapStep(yToMult(y));
-        if (Math.abs(val - 1.0f) <= 0.03f) val = 1.0f;
-        else if (Math.abs(val - 0.5f) <= 0.015f) val = 0.5f;
-        else if (Math.abs(val - 2.0f) <= 0.04f) val = 2.0f;
+    private void applyYContinuous(float y) {
+        float continuous = yToMult(y);
+        float val = snapStep(continuous);
+        if (Math.abs(val - 1.0f) <= 0.03f) {
+            val = 1.0f;
+            continuous = 1.0f;
+        } else if (Math.abs(val - 0.5f) <= 0.015f) {
+            val = 0.5f;
+        } else if (Math.abs(val - 2.0f) <= 0.04f) {
+            val = 2.0f;
+        }
 
         boolean changed = false;
         if (dragMode == 3) {
+            targetSpeedVis = continuous;
+            targetPitchVis = continuous;
             if (Math.abs(val - speed) > 1e-4f || Math.abs(val - pitch) > 1e-4f) {
                 speed = val;
                 pitch = val;
                 changed = true;
             }
         } else if (dragMode == 1) {
+            targetSpeedVis = continuous;
             if (Math.abs(val - speed) > 1e-4f) {
                 speed = val;
                 changed = true;
             }
         } else if (dragMode == 2) {
+            targetPitchVis = continuous;
             if (Math.abs(val - pitch) > 1e-4f) {
                 pitch = val;
                 changed = true;
@@ -313,8 +407,8 @@ final class SpeedPitchDualSliderView extends View {
                 tick();
             }
             if (listener != null) listener.onValuesChanged(speed, pitch);
-            invalidate();
         }
+        startAnim();
     }
 
     private float multToY(float m) {

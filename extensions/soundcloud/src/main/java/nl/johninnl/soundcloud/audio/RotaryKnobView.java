@@ -15,7 +15,7 @@ import java.util.Locale;
 
 /**
  * Tactile 270-degree rotary knob with smooth animated needle/arc interpolation,
- * press-scale spring & glow, double-tap reset, and haptic detents.
+ * continuous drag + snap-on-release, press-scale spring & glow, and double-tap reset.
  */
 final class RotaryKnobView extends View {
 
@@ -36,6 +36,7 @@ final class RotaryKnobView extends View {
     private final float defaultValue;
 
     private float value;
+    private float targetVisual;
     private float displayValue;
     private float pressFrac;
     private Listener listener;
@@ -63,15 +64,15 @@ final class RotaryKnobView extends View {
         @Override
         public void run() {
             float targetPress = dragging ? 1f : 0f;
-            float diffVal = value - displayValue;
+            float diffVal = targetVisual - displayValue;
             float diffPress = targetPress - pressFrac;
 
             boolean needMore = false;
-            if (Math.abs(diffVal) > 1e-3f) {
+            if (Math.abs(diffVal) > (max - min) * 0.0015f) {
                 displayValue += diffVal * (dragging ? 0.55f : 0.25f);
                 needMore = true;
             } else {
-                displayValue = value;
+                displayValue = targetVisual;
             }
             if (Math.abs(diffPress) > 0.01f) {
                 pressFrac += diffPress * 0.28f;
@@ -110,6 +111,7 @@ final class RotaryKnobView extends View {
         this.step = step;
         this.defaultValue = defaultValue;
         this.value = defaultValue;
+        this.targetVisual = defaultValue;
         this.displayValue = defaultValue;
 
         trackPaint.setStyle(Paint.Style.STROKE);
@@ -151,8 +153,9 @@ final class RotaryKnobView extends View {
 
     void setValue(float val) {
         float snapped = snap(clamp(val));
-        if (Math.abs(snapped - value) > 1e-5f) {
+        if (Math.abs(snapped - value) > 1e-5f || Math.abs(snapped - targetVisual) > 1e-5f) {
             value = snapped;
+            targetVisual = snapped;
             if (!isAttachedToWindow()) {
                 displayValue = snapped;
                 invalidate();
@@ -271,13 +274,15 @@ final class RotaryKnobView extends View {
                 if (moved) {
                     float travelPx = 115f * density;
                     float deltaNorm = (dy + dx * 0.35f) / travelPx;
-                    float next = snap(clamp(startValue + deltaNorm * (max - min)));
+                    float continuous = clamp(startValue + deltaNorm * (max - min));
+                    targetVisual = continuous;
+                    float next = snap(continuous);
                     if (Math.abs(next - value) > 1e-4f) {
                         value = next;
                         tick();
                         if (listener != null) listener.onValueChanged(value);
-                        startAnim();
                     }
+                    startAnim();
                 }
                 return true;
 
@@ -299,6 +304,7 @@ final class RotaryKnobView extends View {
                         lastTapUpAt = now;
                     }
                 }
+                targetVisual = value;
                 startAnim();
                 return true;
 

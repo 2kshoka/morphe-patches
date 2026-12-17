@@ -35,7 +35,8 @@ final class PresetCarouselView extends LinearLayout {
         void onAddPresetRequested();
     }
 
-    private static final int ACCENT = 0xFFFF6E22;
+    private static final int ACCENT = 0xFFFF6214;
+    private static final int ACCENT_TEXT = 0xFFFF7A33;
     private static final int COPIES = 9;
     private static final int MID_COPY = COPIES / 2;
 
@@ -286,7 +287,6 @@ final class PresetCarouselView extends LinearLayout {
         int prevLogical = centeredPhysIdx >= 0 ? (centeredPhysIdx % n) : -1;
         int nextLogical = bestIdx % n;
 
-        // Re-center silently into the middle copy if user scrolled toward outer copies
         int canonicalIdx = circularMode ? (MID_COPY * n + nextLogical) : bestIdx;
         if (circularMode && bestIdx != canonicalIdx) {
             int shift = targetScrollXFor(canonicalIdx) - targetScrollXFor(bestIdx);
@@ -337,12 +337,12 @@ final class PresetCarouselView extends LinearLayout {
             tv.setScaleY(1.06f - 0.14f * distNorm);
 
             if (selected) {
-                tv.setTextColor(ACCENT);
+                tv.setTextColor(ACCENT_TEXT);
                 tv.setTypeface(Typeface.DEFAULT_BOLD);
                 GradientDrawable bg = new GradientDrawable();
                 bg.setColor(dark ? 0xFF1A1411 : 0x18FF6214);
                 bg.setCornerRadius(dp(16));
-                bg.setStroke(dp(1), 0xB8FF6E22);
+                bg.setStroke(dp(1), 0xB8FF6214);
                 tv.setBackground(bg);
             } else {
                 int baseAlpha = Math.round((1f - 0.55f * distNorm) * 205f);
@@ -366,9 +366,6 @@ final class PresetCarouselView extends LinearLayout {
         return (int) (v * density + 0.5f);
     }
 
-    /**
-     * Custom vector button so Delete (X) and Add (+) share exact identical size and stroke weight.
-     */
     private final class VectorActionButton extends View {
         private final boolean isPlus;
         private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -485,7 +482,6 @@ final class PresetCarouselView extends LinearLayout {
 
         @Override
         public void fling(int velocityX) {
-            // Clamp huge flings so we never run past the 9-copy buffer
             int maxFling = Math.max(1200, getWidth() * 6);
             int clamped = Math.max(-maxFling, Math.min(maxFling, velocityX));
             super.fling(clamped);

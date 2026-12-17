@@ -11,8 +11,10 @@ import android.view.View;
 import android.view.ViewConfiguration;
 
 /**
- * Custom horizontal slider with unipolar or center-zero bipolar fill,
- * double-tap reset to default, and rate-limited haptic feedback.
+ * Smooth animated horizontal slider:
+ * - Tracks finger continuously without jerky step-jumps while dragging.
+ * - Smoothly animates/snaps into the nearest discrete step when released.
+ * - Supports double-tap reset and unified AMOLED accent palette.
  */
 final class SleekSliderView extends View {
 
@@ -24,7 +26,8 @@ final class SleekSliderView extends View {
         void onValueChanged(float value);
     }
 
-    private static final int ACCENT = 0xFFFF5500;
+    private static final int ACCENT = 0xFFFF6214;
+    private static final int ACCENT_TEXT = 0xFFFF7A33;
     private final float density;
     private final int touchSlop;
     private final boolean dark;
@@ -37,13 +40,17 @@ final class SleekSliderView extends View {
     private final boolean bipolar;
     private final ValueFormatter formatter;
 
-    private float value;
+    private float value;        // snapped logical value
+    private float targetVisual; // continuous during drag, snapped on release
+    private float displayValue; // smoothly interpolated visual value
+    private float pressFrac;
     private Listener listener;
 
     private final Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint valPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbCorePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -54,6 +61,38 @@ final class SleekSliderView extends View {
     private long lastTapUpAt;
     private long lastHapticAt;
     private float lastTickVal;
+    private boolean animating;
+
+    private final Runnable animTick = new Runnable() {
+        @Override
+        public void run() {
+            float targetPress = dragging ? 1f : 0f;
+            float dv = targetVisual - displayValue;
+            float dp = targetPress - pressFrac;
+            boolean more = false;
+
+            if (Math.abs(dv) > (max - min) * 0.0015f) {
+                displayValue += dv * (dragging ? 0.52f : 0.28f);
+                more = true;
+            } else {
+                displayValue = targetVisual;
+            }
+
+            if (Math.abs(dp) > 0.01f) {
+                pressFrac += dp * 0.30f;
+                more = true;
+            } else {
+                pressFrac = targetPress;
+            }
+
+            invalidate();
+            if (more) {
+                postOnAnimation(this);
+            } else {
+                animating = false;
+            }
+        }
+    };
 
     SleekSliderView(
             Context context,
@@ -78,13 +117,15 @@ final class SleekSliderView extends View {
         this.bipolar = bipolar;
         this.formatter = formatter;
         this.value = defaultValue;
+        this.targetVisual = defaultValue;
+        this.displayValue = defaultValue;
 
         titlePaint.setTextSize(12.5f * density);
         titlePaint.setColor(dark ? 0xDDFFFFFF : 0xDD1A1A1A);
         titlePaint.setTypeface(Typeface.DEFAULT_BOLD);
 
         valPaint.setTextSize(12f * density);
-        valPaint.setColor(ACCENT);
+        valPaint.setColor(ACCENT_TEXT);
         valPaint.setTypeface(Typeface.DEFAULT_BOLD);
         valPaint.setTextAlign(Paint.Align.RIGHT);
 
@@ -95,6 +136,8 @@ final class SleekSliderView extends View {
         activePaint.setStrokeWidth(3.8f * density);
         activePaint.setStrokeCap(Paint.Cap.ROUND);
         activePaint.setColor(ACCENT);
+
+        glowPaint.setStyle(Paint.Style.FILL);
 
         thumbPaint.setStyle(Paint.Style.FILL);
         thumbPaint.setColor(ACCENT);
@@ -111,14 +154,34 @@ final class SleekSliderView extends View {
 
     void setValue(float v) {
         float next = snap(clamp(v));
-        if (Math.abs(next - value) > 1e-5f) {
+        if (Math.abs(next - value) > 1e-5f || Math.abs(next - targetVisual) > 1e-5f) {
             value = next;
-            invalidate();
+            targetVisual = next;
+            if (!isAttachedToWindow()) {
+                displayValue = next;
+                invalidate();
+            } else {
+                startAnim();
+            }
         }
     }
 
     float getValue() {
         return value;
+    }
+
+    private void startAnim() {
+        if (!animating && isAttachedToWindow()) {
+            animating = true;
+            postOnAnimation(animTick);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        animating = false;
+        removeCallbacks(animTick);
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -151,13 +214,18 @@ final class SleekSliderView extends View {
         canvas.drawText(readout, getWidth() - 2f * density, 16f * density, valPaint);
 
         canvas.drawLine(barLeft, barY, barRight, barY, trackPaint);
-        float thumbX = valToX(value);
+        float thumbX = valToX(displayValue);
         float originX = bipolar ? valToX(0f) : barLeft;
         if (Math.abs(thumbX - originX) > 1f) {
             canvas.drawLine(originX, barY, thumbX, barY, activePaint);
         }
 
-        float r = dragging ? thumbR * 1.2f : thumbR;
+        float r = thumbR * (1.0f + 0.18f * pressFrac);
+        if (pressFrac > 0.02f) {
+            int ga = Math.round(52 * pressFrac * alpha);
+            glowPaint.setColor((ACCENT & 0x00FFFFFF) | (ga << 24));
+            canvas.drawCircle(thumbX, barY, r * 1.55f, glowPaint);
+        }
         canvas.drawCircle(thumbX, barY, r, thumbPaint);
         canvas.drawCircle(thumbX, barY, r * 0.42f, thumbCorePaint);
     }
@@ -172,8 +240,8 @@ final class SleekSliderView extends View {
                 moved = false;
                 downX = event.getX();
                 lastTickVal = value;
-                applyX(downX);
-                invalidate();
+                applyXContinuous(downX);
+                startAnim();
                 return true;
 
             case MotionEvent.ACTION_MOVE:
@@ -181,7 +249,7 @@ final class SleekSliderView extends View {
                 if (!moved && Math.abs(event.getX() - downX) > touchSlop) {
                     moved = true;
                 }
-                applyX(event.getX());
+                applyXContinuous(event.getX());
                 return true;
 
             case MotionEvent.ACTION_UP:
@@ -202,7 +270,9 @@ final class SleekSliderView extends View {
                         lastTapUpAt = now;
                     }
                 }
-                invalidate();
+                // Smoothly snap visual thumb onto exact discrete step when finger releases
+                targetVisual = value;
+                startAnim();
                 return true;
 
             default:
@@ -210,21 +280,26 @@ final class SleekSliderView extends View {
         }
     }
 
-    private void applyX(float x) {
+    private void applyXContinuous(float x) {
         float norm = Math.max(0f, Math.min(1f, (x - barLeft) / Math.max(1f, barRight - barLeft)));
-        float next = snap(clamp(min + norm * (max - min)));
-        if (bipolar && Math.abs(next) <= step * 0.51f) {
-            next = 0f;
+        float continuous = clamp(min + norm * (max - min));
+        if (bipolar && Math.abs(continuous) <= step * 0.51f) {
+            continuous = 0f;
         }
-        if (Math.abs(next - value) > 1e-4f) {
-            value = next;
-            if (Math.abs(next - lastTickVal) >= Math.max(step, (max - min) / 36f) || next == defaultValue) {
-                lastTickVal = next;
+        targetVisual = continuous;
+        float snapped = snap(continuous);
+        if (bipolar && Math.abs(snapped) <= step * 0.51f) {
+            snapped = 0f;
+        }
+        if (Math.abs(snapped - value) > 1e-4f) {
+            value = snapped;
+            if (Math.abs(snapped - lastTickVal) >= Math.max(step, (max - min) / 36f) || snapped == defaultValue) {
+                lastTickVal = snapped;
                 tick();
             }
             if (listener != null) listener.onValueChanged(value);
-            invalidate();
         }
+        startAnim();
     }
 
     private float valToX(float v) {

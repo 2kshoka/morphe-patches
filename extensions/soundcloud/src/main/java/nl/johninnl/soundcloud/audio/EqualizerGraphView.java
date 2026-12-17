@@ -17,8 +17,8 @@ import android.view.ViewConfiguration;
 import java.util.Locale;
 
 /**
- * 10-band vertical graphic equalizer with translucent logarithmic-scale live FFT spectrum behind sliders,
- * parabolic Adjacent Bands coupling, EQ curve spline, double-tap band reset, and haptic detents.
+ * 10-band vertical graphic equalizer with translucent logarithmic FFT spectrum,
+ * smooth animated fader interpolation, snap-to-step on release, and Magnetic Bands coupling.
  */
 final class EqualizerGraphView extends View {
 
@@ -28,7 +28,7 @@ final class EqualizerGraphView extends View {
 
     private static final float MIN_DB = -12f;
     private static final float MAX_DB = 12f;
-    private static final int ACCENT = 0xFFFF5500;
+    private static final int ACCENT = 0xFFFF6214;
     private static final int BANDS = AudioSettingsSnapshot.NUM_BANDS;
     private static final String[] RU_LABELS = {
             "31", "62", "125", "250", "500", "1к", "2к", "4к", "8к", "16к"
@@ -39,7 +39,9 @@ final class EqualizerGraphView extends View {
     private final boolean dark;
     private final boolean ru;
 
-    private final float[] bandsDb = new float[BANDS];
+    private final float[] bandsDb = new float[BANDS];       // snapped logical values
+    private final float[] targetVisual = new float[BANDS];  // continuous during drag, snapped on release
+    private final float[] displayBands = new float[BANDS];  // smoothly animated positions
     private final float[] startBands = new float[BANDS];
     private final float[] sliderX = new float[BANDS];
     private final float[] sliderY = new float[BANDS];
@@ -58,6 +60,7 @@ final class EqualizerGraphView extends View {
     private final Paint eqCurvePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint activeTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint thumbGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbOuterPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint thumbInnerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -78,17 +81,39 @@ final class EqualizerGraphView extends View {
     private int lastTapBand = -1;
     private long lastHapticAt;
     private boolean animating;
+    private boolean bandsNeedAnim;
 
     private final Runnable animRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!animating || !spectrumActive) return;
-            boolean hasEnergy = FftSpectrumTap.sampleLogSpectrum(spectrum);
+            if (!animating) return;
+
+            boolean hasEnergy = false;
+            if (spectrumActive) {
+                hasEnergy = FftSpectrumTap.sampleLogSpectrum(spectrum);
+            }
+
+            boolean movingBands = false;
+            float rate = activeBand >= 0 ? 0.55f : 0.25f;
+            for (int i = 0; i < BANDS; i++) {
+                float d = targetVisual[i] - displayBands[i];
+                if (Math.abs(d) > 0.02f) {
+                    displayBands[i] += d * rate;
+                    movingBands = true;
+                } else {
+                    displayBands[i] = targetVisual[i];
+                }
+            }
+            bandsNeedAnim = movingBands;
+
             invalidate();
-            if (hasEnergy) {
+
+            if (hasEnergy || bandsNeedAnim) {
                 postOnAnimation(this);
-            } else {
+            } else if (spectrumActive) {
                 postDelayed(this, 120L);
+            } else {
+                animating = false;
             }
         }
     };
@@ -117,7 +142,7 @@ final class EqualizerGraphView extends View {
         fftFillPaint.setStyle(Paint.Style.FILL);
         fftStrokePaint.setStyle(Paint.Style.STROKE);
         fftStrokePaint.setStrokeWidth(1.4f * density);
-        fftStrokePaint.setColor(0x88FF7733);
+        fftStrokePaint.setColor(0x88FF7A33);
 
         eqCurvePaint.setStyle(Paint.Style.STROKE);
         eqCurvePaint.setStrokeWidth(1.6f * density);
@@ -130,6 +155,9 @@ final class EqualizerGraphView extends View {
         activeTrackPaint.setStrokeWidth(3.0f * density);
         activeTrackPaint.setStrokeCap(Paint.Cap.ROUND);
         activeTrackPaint.setColor(ACCENT);
+
+        thumbGlowPaint.setStyle(Paint.Style.FILL);
+        thumbGlowPaint.setColor(0x36FF6214);
 
         thumbOuterPaint.setStyle(Paint.Style.FILL);
         thumbOuterPaint.setColor(ACCENT);
@@ -159,30 +187,45 @@ final class EqualizerGraphView extends View {
     void setBands(float[] next) {
         if (next == null) return;
         for (int i = 0; i < BANDS && i < next.length; i++) {
-            bandsDb[i] = clampDb(next[i]);
+            float c = clampDb(next[i]);
+            bandsDb[i] = c;
+            targetVisual[i] = c;
+            if (!isAttachedToWindow()) {
+                displayBands[i] = c;
+            }
         }
-        invalidate();
+        if (!isAttachedToWindow()) {
+            invalidate();
+        } else {
+            bandsNeedAnim = true;
+            ensureLoopRunning();
+        }
     }
 
     void setSpectrumActive(boolean active) {
         this.spectrumActive = active;
         FftSpectrumTap.setVisualizerVisible(active);
-        if (active && isAttachedToWindow() && !animating) {
-            animating = true;
-            postOnAnimation(animRunnable);
-        } else if (!active) {
+        if (active) {
+            ensureLoopRunning();
+        } else if (!bandsNeedAnim) {
             animating = false;
             removeCallbacks(animRunnable);
             invalidate();
         }
     }
 
+    private void ensureLoopRunning() {
+        if (isAttachedToWindow() && !animating) {
+            animating = true;
+            postOnAnimation(animRunnable);
+        }
+    }
+
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (spectrumActive && !animating) {
-            animating = true;
-            postOnAnimation(animRunnable);
+        if (spectrumActive || bandsNeedAnim) {
+            ensureLoopRunning();
         }
     }
 
@@ -220,7 +263,7 @@ final class EqualizerGraphView extends View {
 
         fftFillPaint.setShader(new LinearGradient(
                 0f, plotTop, 0f, plotBottom,
-                new int[]{0x58FF5500, 0x26FF661A, 0x06FF5500},
+                new int[]{0x58FF6214, 0x26FF7A33, 0x06FF6214},
                 new float[]{0f, 0.55f, 1f},
                 Shader.TileMode.CLAMP
         ));
@@ -247,7 +290,7 @@ final class EqualizerGraphView extends View {
         float zeroY = dbToY(0f);
         eqCurvePath.reset();
         for (int i = 0; i < BANDS; i++) {
-            sliderY[i] = dbToY(bandsDb[i]);
+            sliderY[i] = dbToY(displayBands[i]);
             if (i == 0) {
                 eqCurvePath.moveTo(sliderX[0], sliderY[0]);
             } else {
@@ -266,6 +309,9 @@ final class EqualizerGraphView extends View {
                 canvas.drawLine(x, zeroY, x, y, activeTrackPaint);
             }
             float r = (i == activeBand) ? thumbRadius * 1.24f : thumbRadius;
+            if (i == activeBand) {
+                canvas.drawCircle(x, y, r * 1.55f, thumbGlowPaint);
+            }
             canvas.drawCircle(x, y, r, thumbOuterPaint);
             canvas.drawCircle(x, y, r * 0.42f, thumbInnerPaint);
 
@@ -339,7 +385,7 @@ final class EqualizerGraphView extends View {
                 moved = false;
                 System.arraycopy(bandsDb, 0, startBands, 0, BANDS);
                 lastNotifiedRounded = Math.round(bandsDb[activeBand] * 2f) * 0.5f;
-                invalidate();
+                ensureLoopRunning();
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
@@ -381,7 +427,10 @@ final class EqualizerGraphView extends View {
                         notifyChanged();
                     }
                 }
-                invalidate();
+                // Snap visual targets to discrete steps cleanly on release
+                System.arraycopy(bandsDb, 0, targetVisual, 0, BANDS);
+                bandsNeedAnim = true;
+                ensureLoopRunning();
                 return true;
             }
             default:
@@ -394,6 +443,7 @@ final class EqualizerGraphView extends View {
         if (adjacentBands) {
             applyAdjacentDelta(activeBand, targetDb - startBands[activeBand]);
         } else {
+            targetVisual[activeBand] = targetDb;
             bandsDb[activeBand] = snapTenthDb(targetDb);
         }
 
@@ -403,7 +453,8 @@ final class EqualizerGraphView extends View {
             tick();
         }
         notifyChanged();
-        invalidate();
+        bandsNeedAnim = true;
+        ensureLoopRunning();
     }
 
     private void applyAdjacentDelta(int center, float delta) {
@@ -411,12 +462,17 @@ final class EqualizerGraphView extends View {
         for (int i = 0; i < BANDS; i++) {
             int d = Math.abs(i - center);
             if (d == 0) {
-                bandsDb[i] = snapTenthDb(startBands[i] + delta);
+                float raw = clampDb(startBands[i] + delta);
+                targetVisual[i] = raw;
+                bandsDb[i] = snapTenthDb(raw);
             } else if (d <= 2) {
                 float u = d / radius;
                 float w = Math.max(0f, 1f - u * u);
-                bandsDb[i] = snapTenthDb(startBands[i] + delta * w);
+                float raw = clampDb(startBands[i] + delta * w);
+                targetVisual[i] = raw;
+                bandsDb[i] = snapTenthDb(raw);
             } else {
+                targetVisual[i] = startBands[i];
                 bandsDb[i] = startBands[i];
             }
         }

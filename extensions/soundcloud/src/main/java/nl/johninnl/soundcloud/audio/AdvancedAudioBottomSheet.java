@@ -1,5 +1,8 @@
 package nl.johninnl.soundcloud.audio;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Application;
@@ -46,6 +49,7 @@ import java.util.Locale;
 
 /**
  * Edge-to-edge AMOLED Bottom Sheet for Advanced Audio Settings.
+ * Unified lens-drag / tap / swipe tab state machine ensures animations never break or desync.
  */
 final class AdvancedAudioBottomSheet {
 
@@ -82,8 +86,10 @@ final class AdvancedAudioBottomSheet {
     private final TextView[] tabButtons = new TextView[3];
     private final View[] tabPages = new View[3];
     private View tabIndicator;
-    private FrameLayout tabPillInner;
+    private FloatingTabPillView tabPillInner;
     private int activeTab = 0;
+    private float currentLensPos = 0f;
+    private ValueAnimator lensSettleAnim;
 
     private AbHoldButton abHoldButton;
     private TextView saveTrackButton;
@@ -169,7 +175,6 @@ final class AdvancedAudioBottomSheet {
         sheetRoot.addView(tabPager, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Draggable header overlay (intercepts downward pulls so swiping down on header closes the sheet)
         DraggableHeaderLayout headerOverlay = new DraggableHeaderLayout(activity);
         headerOverlay.setOrientation(LinearLayout.VERTICAL);
         headerOverlay.setPadding(dp(14), dp(8), dp(14), dp(14));
@@ -207,7 +212,6 @@ final class AdvancedAudioBottomSheet {
         outer.addView(sheetRoot, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, maxSheetHeight));
 
-        // Use Theme_Translucent_NoTitleBar to completely eliminate Android Dialog decor side margins/gaps!
         dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(outer);
@@ -231,6 +235,7 @@ final class AdvancedAudioBottomSheet {
         if (application != null) application.registerActivityLifecycleCallbacks(closer);
 
         dialog.setOnDismissListener(d -> {
+            if (lensSettleAnim != null) lensSettleAnim.cancel();
             AudioProfileStore.setAbBypass(false);
             FftSpectrumTap.setVisualizerVisible(false);
             if (application != null) application.unregisterActivityLifecycleCallbacks(closer);
@@ -238,7 +243,7 @@ final class AdvancedAudioBottomSheet {
         });
 
         syncUiFromSnapshot(AudioProfileStore.getActiveSettings(), true);
-        selectTab(0, false);
+        animateToTab(0, false);
 
         currentDialog = new WeakReference<>(dialog);
         dialog.show();
@@ -268,8 +273,8 @@ final class AdvancedAudioBottomSheet {
 
         bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Надпись "Для трека" / "Save for Track" находится здесь:
-        saveTrackButton = makeText(ru ? "Для трека" : "Save for Track", 12, textPrimary, true);
+        // Надпись "Сохр. для трека" / "Save for Track" находится здесь:
+        saveTrackButton = makeText(ru ? "Сохр. для трека" : "Save for Track", 12, textPrimary, true);
         saveTrackButton.setGravity(Gravity.CENTER);
         saveTrackButton.setPadding(dp(14), dp(8), dp(14), dp(8));
         saveTrackButton.setOnClickListener(v -> {
@@ -329,7 +334,7 @@ final class AdvancedAudioBottomSheet {
         outerPill.setBackground(pillBg);
         outerPill.setPadding(dp(4), dp(4), dp(4), dp(4));
 
-        tabPillInner = new FrameLayout(activity);
+        tabPillInner = new FloatingTabPillView(activity);
         outerPill.addView(tabPillInner, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
 
@@ -337,7 +342,7 @@ final class AdvancedAudioBottomSheet {
         GradientDrawable indBg = new GradientDrawable();
         indBg.setColor(dark ? 0xFF1A1411 : 0x1CFF6214);
         indBg.setCornerRadius(dp(18));
-        indBg.setStroke(dp(1), 0xB8FF6E22);
+        indBg.setStroke(dp(1), 0xB8FF6214);
         tabIndicator.setBackground(indBg);
         tabPillInner.addView(tabIndicator, new FrameLayout.LayoutParams(dp(90), dp(34)));
 
@@ -347,14 +352,9 @@ final class AdvancedAudioBottomSheet {
                 ? new String[]{"Эквалайзер", "Скорость и тон", "Настройки"}
                 : new String[]{"Equalizer", "Speed & Pitch", "Settings"};
         for (int i = 0; i < 3; i++) {
-            final int idx = i;
             TextView tv = makeText(titles[i], 12.5f, textSecondary, true);
             tv.setSingleLine(true);
             tv.setGravity(Gravity.CENTER);
-            tv.setOnClickListener(v -> {
-                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                selectTab(idx, true);
-            });
             tabButtons[i] = tv;
             row.addView(tv, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
@@ -364,81 +364,163 @@ final class AdvancedAudioBottomSheet {
 
         tabPillInner.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if ((r - l) != (or - ol)) {
-                updateTabIndicator(activeTab, false);
+                applyVisualTabProgress(currentLensPos, false, 1.0f, 1.0f);
             }
         });
 
         return outerPill;
     }
 
-    private void selectTab(int idx, boolean animate) {
-        if (idx < 0 || idx > 2) return;
-        int prev = activeTab;
-        activeTab = idx;
-        updateTabButtonStyles(idx, animate);
-        eqGraph.setSpectrumActive(idx == 0);
-        tabPager.switchToTab(idx, prev, animate);
-        updateTabIndicator(idx, animate);
-    }
+    /**
+     * Unified single-source-of-truth tab transition updater.
+     * Drives lens position/stretch, tab label blend/scale, AND tab page slides together.
+     */
+    private void applyVisualTabProgress(float posF, boolean updatePages, float lensScaleX, float lensScaleY) {
+        currentLensPos = posF;
+        float clampedLens = Math.max(-0.14f, Math.min(2.14f, posF));
 
-    private void updateTabButtonStyles(int selectedIdx, boolean animate) {
+        if (tabPillInner != null && tabPillInner.getWidth() > 0) {
+            int cellW = tabPillInner.getWidth() / 3;
+            ViewGroup.LayoutParams lp = tabIndicator.getLayoutParams();
+            if (lp.width != cellW) {
+                lp.width = cellW;
+                tabIndicator.setLayoutParams(lp);
+            }
+            tabIndicator.setTranslationX(clampedLens * cellW);
+            tabIndicator.setScaleX(lensScaleX);
+            tabIndicator.setScaleY(lensScaleY);
+        }
+
         for (int i = 0; i < 3; i++) {
-            boolean sel = i == selectedIdx;
-            tabButtons[i].setTextColor(sel ? ACCENT_TEXT : textSecondary);
-            float targetScale = sel ? 1.04f : 0.97f;
-            if (animate) {
-                tabButtons[i].animate().scaleX(targetScale).scaleY(targetScale).setDuration(180L).start();
-            } else {
-                tabButtons[i].setScaleX(targetScale);
-                tabButtons[i].setScaleY(targetScale);
+            float closeness = Math.max(0f, 1f - Math.abs(i - clampedLens));
+            tabButtons[i].setTextColor(blendArgb(textSecondary, ACCENT_TEXT, closeness));
+            float s = 0.97f + 0.07f * closeness;
+            tabButtons[i].setScaleX(s);
+            tabButtons[i].setScaleY(s);
+        }
+
+        if (updatePages && tabPager != null && tabPager.getWidth() > 0) {
+            int pagerW = tabPager.getWidth();
+            for (int i = 0; i < 3; i++) {
+                float dist = i - posF;
+                if (Math.abs(dist) < 0.999f) {
+                    if (tabPages[i].getVisibility() != View.VISIBLE) {
+                        tabPages[i].setVisibility(View.VISIBLE);
+                    }
+                    tabPages[i].setTranslationX(dist * pagerW);
+                } else {
+                    if (tabPages[i].getVisibility() != View.GONE) {
+                        tabPages[i].setVisibility(View.GONE);
+                    }
+                    tabPages[i].setTranslationX(0f);
+                }
             }
         }
     }
 
-    private void updateTabIndicator(int idx, boolean animate) {
-        if (tabPillInner == null) return;
-        int w = tabPillInner.getWidth();
-        if (w <= 0) {
-            tabPillInner.post(() -> updateTabIndicator(idx, false));
+    private void animateToTab(final int target, boolean animate) {
+        final int safeTarget = Math.max(0, Math.min(2, target));
+        if (lensSettleAnim != null) {
+            lensSettleAnim.cancel();
+            lensSettleAnim = null;
+        }
+        activeTab = safeTarget;
+        eqGraph.setSpectrumActive(safeTarget == 0);
+
+        if (!animate || tabPillInner == null || tabPillInner.getWidth() <= 0
+                || tabPager == null || tabPager.getWidth() <= 0
+                || Math.abs(currentLensPos - safeTarget) < 0.002f) {
+            applyVisualTabProgress(safeTarget, true, 1.0f, 1.0f);
+            finalizeTabPages(safeTarget);
             return;
         }
-        int cellW = w / 3;
-        ViewGroup.LayoutParams lp = tabIndicator.getLayoutParams();
-        if (lp.width != cellW) {
-            lp.width = cellW;
-            tabIndicator.setLayoutParams(lp);
-        }
-        float targetX = idx * cellW;
-        tabIndicator.animate().cancel();
-        if (animate) {
-            tabIndicator.setScaleX(1.09f);
-            tabIndicator.setScaleY(0.91f);
-            tabIndicator.animate()
-                    .translationX(targetX)
-                    .scaleX(1.0f)
-                    .scaleY(1.0f)
-                    .setDuration(240L)
-                    .setInterpolator(new OvershootInterpolator(0.95f))
-                    .start();
-        } else {
-            tabIndicator.setScaleX(1.0f);
-            tabIndicator.setScaleY(1.0f);
-            tabIndicator.setTranslationX(targetX);
+
+        final float startPos = currentLensPos;
+        final float startScaleX = tabIndicator.getScaleX();
+        final float startScaleY = tabIndicator.getScaleY();
+        final DecelerateInterpolator pageInterp = new DecelerateInterpolator(1.35f);
+        final OvershootInterpolator lensInterp = new OvershootInterpolator(0.85f);
+
+        lensSettleAnim = ValueAnimator.ofFloat(0f, 1f);
+        lensSettleAnim.setDuration(240L);
+        lensSettleAnim.addUpdateListener(anim -> {
+            float t = (Float) anim.getAnimatedValue();
+            float pLens = lensInterp.getInterpolation(t);
+            float pPage = pageInterp.getInterpolation(t);
+
+            float lensPos = startPos + (safeTarget - startPos) * pLens;
+            float pagePos = startPos + (safeTarget - startPos) * pPage;
+
+            // Subtle elastic stretch in mid-flight, settling to 1.0
+            float stretch = (float) Math.sin(t * Math.PI);
+            float sx = (startScaleX + (1.0f - startScaleX) * t) + 0.09f * stretch;
+            float sy = (startScaleY + (1.0f - startScaleY) * t) - 0.07f * stretch;
+
+            // Update indicator & labels with overshoot, pages with clean decelerate
+            currentLensPos = lensPos;
+            float clampedLens = Math.max(-0.12f, Math.min(2.12f, lensPos));
+            int cellW = tabPillInner.getWidth() / 3;
+            tabIndicator.setTranslationX(clampedLens * cellW);
+            tabIndicator.setScaleX(sx);
+            tabIndicator.setScaleY(sy);
+
+            for (int i = 0; i < 3; i++) {
+                float closeness = Math.max(0f, 1f - Math.abs(i - clampedLens));
+                tabButtons[i].setTextColor(blendArgb(textSecondary, ACCENT_TEXT, closeness));
+                float s = 0.97f + 0.07f * closeness;
+                tabButtons[i].setScaleX(s);
+                tabButtons[i].setScaleY(s);
+            }
+
+            int pagerW = tabPager.getWidth();
+            for (int i = 0; i < 3; i++) {
+                float dist = i - pagePos;
+                if (Math.abs(dist) < 0.999f) {
+                    if (tabPages[i].getVisibility() != View.VISIBLE) {
+                        tabPages[i].setVisibility(View.VISIBLE);
+                    }
+                    tabPages[i].setTranslationX(dist * pagerW);
+                } else {
+                    if (tabPages[i].getVisibility() != View.GONE) {
+                        tabPages[i].setVisibility(View.GONE);
+                    }
+                    tabPages[i].setTranslationX(0f);
+                }
+            }
+        });
+        lensSettleAnim.addListener(new AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (!cancelled) {
+                    applyVisualTabProgress(safeTarget, true, 1.0f, 1.0f);
+                    finalizeTabPages(safeTarget);
+                }
+            }
+        });
+        lensSettleAnim.start();
+    }
+
+    private void finalizeTabPages(int target) {
+        for (int i = 0; i < 3; i++) {
+            tabPages[i].setTranslationX(0f);
+            tabPages[i].setVisibility(i == target ? View.VISIBLE : View.GONE);
         }
     }
 
-    private void trackTabIndicatorLive(float fractionalIdx) {
-        if (tabPillInner == null) return;
-        int w = tabPillInner.getWidth();
-        if (w <= 0) return;
-        int cellW = w / 3;
-        float clamped = Math.max(0f, Math.min(2f, fractionalIdx));
-        float fracPart = Math.abs(clamped - Math.round(clamped));
-        float stretch = (float) Math.sin(fracPart * Math.PI);
-        tabIndicator.animate().cancel();
-        tabIndicator.setTranslationX(clamped * cellW);
-        tabIndicator.setScaleX(1.0f + 0.10f * stretch);
-        tabIndicator.setScaleY(1.0f - 0.08f * stretch);
+    private static int blendArgb(int c0, int c1, float t) {
+        float c = Math.max(0f, Math.min(1f, t));
+        int a = Math.round(Color.alpha(c0) + (Color.alpha(c1) - Color.alpha(c0)) * c);
+        int r = Math.round(Color.red(c0) + (Color.red(c1) - Color.red(c0)) * c);
+        int g = Math.round(Color.green(c0) + (Color.green(c1) - Color.green(c0)) * c);
+        int b = Math.round(Color.blue(c0) + (Color.blue(c1) - Color.blue(c0)) * c);
+        return Color.argb(a, r, g, b);
     }
 
     // ---------------- Tab 1: Equalizer ----------------
@@ -504,8 +586,8 @@ final class AdvancedAudioBottomSheet {
             b.adjacentBands = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
         });
-        // Надпись "Соседние полосы" / "Adjacent Bands" находится здесь:
-        eqFooter.addView(makeText(ru ? "Соседние полосы" : "Adjacent Bands", 13, textPrimary, true),
+        // Надпись "Магнитные полосы" / "Adjacent Bands" находится здесь:
+        eqFooter.addView(makeText(ru ? "Магнитные полосы" : "Adjacent Bands", 13, textPrimary, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         eqFooter.addView(adjacentSwitch);
 
@@ -688,8 +770,8 @@ final class AdvancedAudioBottomSheet {
         balanceSlider = new SleekSliderView(activity, dark,
                 ru ? "Баланс" : "Balance", -1f, 1f, 0.02f, 0f, true, v -> {
             int pct = Math.round(v * 100f);
-            if (pct == 0) return ru ? "Ц" : "C";
-            String side = pct < 0 ? (ru ? "Л " : "L ") : (ru ? "П " : "R ");
+            if (pct == 0) return ru ? "Центр" : "Center";
+            String side = pct < 0 ? (ru ? "Левый " : "Left ") : (ru ? "Правый " : "Right ");
             return side + Math.abs(pct) + "%";
         });
         balanceSlider.setListener(val -> {
@@ -1062,7 +1144,7 @@ final class AdvancedAudioBottomSheet {
     private void refreshHeaderStatus() {
         boolean hasTrack = AudioProfileStore.hasCurrentTrackProfile();
         GradientDrawable saveBg = rounded(hasTrack ? (dark ? 0xFF1A1411 : 0x1CFF6214) : bgButton, 18);
-        saveBg.setStroke(dp(1), hasTrack ? 0xB8FF6E22 : btnStroke);
+        saveBg.setStroke(dp(1), hasTrack ? 0xB8FF6214 : btnStroke);
         saveTrackButton.setBackground(saveBg);
         saveTrackButton.setTextColor(hasTrack ? ACCENT_TEXT : textPrimary);
         if (abHoldButton != null) {
@@ -1077,7 +1159,7 @@ final class AdvancedAudioBottomSheet {
             linkButton.setText(linked ? "Linked" : "Unlinked");
         }
         GradientDrawable bg = rounded(linked ? (dark ? 0xFF1A1411 : 0x1CFF6214) : bgButton, 16);
-        bg.setStroke(dp(1), linked ? 0xB8FF6E22 : btnStroke);
+        bg.setStroke(dp(1), linked ? 0xB8FF6214 : btnStroke);
         linkButton.setBackground(bg);
         linkButton.setTextColor(linked ? ACCENT_TEXT : textPrimary);
     }
@@ -1088,7 +1170,7 @@ final class AdvancedAudioBottomSheet {
             int rate = rateValues.get(i);
             boolean sel = rate == selectedRate;
             GradientDrawable bg = rounded(sel ? (dark ? 0xFF1A1411 : 0x1CFF6214) : bgButton, 12);
-            bg.setStroke(dp(1), sel ? 0xB8FF6E22 : btnStroke);
+            bg.setStroke(dp(1), sel ? 0xB8FF6214 : btnStroke);
             chip.setBackground(bg);
             chip.setTextColor(sel ? ACCENT_TEXT : textPrimary);
         }
@@ -1108,7 +1190,127 @@ final class AdvancedAudioBottomSheet {
         softKneeSwitch.setEnabled(enabled);
     }
 
-    // ---------------- Draggable Header (Intercepts downward pull-to-dismiss cleanly) ----------------
+    // ---------------- Interactive Lens Tab Pill ----------------
+
+    private final class FloatingTabPillView extends FrameLayout {
+        private final float touchSlop;
+        private VelocityTracker vt;
+        private float downX, downY;
+        private float startLensPos;
+        private boolean grabInsideLens;
+        private boolean draggingLens;
+        private int lastTickTab;
+
+        FloatingTabPillView(Context context) {
+            super(context);
+            this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+            setHapticFeedbackEnabled(true);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            // Capture all touches on the pill directly so lens dragging and tab taps work seamlessly
+            return true;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            int w = Math.max(1, getWidth());
+            float cellW = w / 3f;
+
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (lensSettleAnim != null) {
+                        lensSettleAnim.cancel();
+                        lensSettleAnim = null;
+                    }
+                    downX = ev.getX();
+                    downY = ev.getY();
+                    startLensPos = currentLensPos;
+                    draggingLens = false;
+                    float lensCenterPx = (startLensPos + 0.5f) * cellW;
+                    grabInsideLens = Math.abs(downX - lensCenterPx) <= cellW * 0.62f;
+                    lastTickTab = Math.max(0, Math.min(2, Math.round(currentLensPos)));
+                    initVt(ev);
+                    return true;
+
+                case MotionEvent.ACTION_MOVE:
+                    initVt(ev);
+                    vt.addMovement(ev);
+                    float dx = ev.getX() - downX;
+                    float dy = ev.getY() - downY;
+
+                    if (!draggingLens && Math.abs(dx) > touchSlop * 0.65f && Math.abs(dx) >= Math.abs(dy)) {
+                        draggingLens = true;
+                        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    }
+
+                    if (draggingLens) {
+                        float rawPos = grabInsideLens
+                                ? (startLensPos + dx / cellW)
+                                : ((ev.getX() / cellW) - 0.5f);
+                        float elasticPos = rawPos;
+                        if (rawPos < 0f) elasticPos = rawPos * 0.25f;
+                        else if (rawPos > 2f) elasticPos = 2f + (rawPos - 2f) * 0.25f;
+
+                        applyVisualTabProgress(elasticPos, true, 1.07f, 1.06f);
+
+                        int nearest = Math.max(0, Math.min(2, Math.round(elasticPos)));
+                        if (nearest != lastTickTab) {
+                            lastTickTab = nearest;
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        }
+                    }
+                    return true;
+
+                case MotionEvent.ACTION_UP:
+                    if (draggingLens) {
+                        vt.computeCurrentVelocity(1000);
+                        float vx = vt.getXVelocity();
+                        recycleVt();
+                        draggingLens = false;
+                        float bias = vx > 420f * density ? 0.36f : (vx < -420f * density ? -0.36f : 0f);
+                        int target = Math.max(0, Math.min(2, Math.round(currentLensPos + bias)));
+                        animateToTab(target, true);
+                    } else {
+                        recycleVt();
+                        int tapped = Math.max(0, Math.min(2, (int) (ev.getX() / Math.max(1f, cellW))));
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                        animateToTab(tapped, true);
+                    }
+                    return true;
+
+                case MotionEvent.ACTION_CANCEL:
+                    recycleVt();
+                    if (draggingLens) {
+                        draggingLens = false;
+                        int target = Math.max(0, Math.min(2, Math.round(currentLensPos)));
+                        animateToTab(target, true);
+                    }
+                    return true;
+
+                default:
+                    return true;
+            }
+        }
+
+        private void initVt(MotionEvent ev) {
+            if (vt == null) {
+                vt = VelocityTracker.obtain();
+                vt.addMovement(ev);
+            }
+        }
+
+        private void recycleVt() {
+            if (vt != null) {
+                vt.recycle();
+                vt = null;
+            }
+        }
+    }
+
+    // ---------------- Draggable Header ----------------
 
     private final class DraggableHeaderLayout extends LinearLayout {
         private final float touchSlop;
@@ -1364,45 +1566,10 @@ final class AdvancedAudioBottomSheet {
         private float downX, downY, dragStartX;
         private boolean blockSwipe;
         private boolean dragging;
-        private int neighborTab = -1;
 
         TabPagerContainer(Context context) {
             super(context);
             this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        }
-
-        void switchToTab(int target, int previous, boolean animate) {
-            if (!animate || target == previous || getWidth() <= 0) {
-                for (int i = 0; i < 3; i++) {
-                    tabPages[i].animate().cancel();
-                    tabPages[i].setTranslationX(0f);
-                    tabPages[i].setVisibility(i == target ? View.VISIBLE : View.GONE);
-                }
-                return;
-            }
-
-            final int w = getWidth();
-            final View outView = tabPages[previous];
-            final View inView = tabPages[target];
-            boolean forward = target > previous;
-
-            outView.animate().cancel();
-            inView.animate().cancel();
-
-            inView.setVisibility(View.VISIBLE);
-            inView.setTranslationX(forward ? w : -w);
-            outView.setVisibility(View.VISIBLE);
-
-            inView.animate().translationX(0f).setDuration(210L)
-                    .setInterpolator(new DecelerateInterpolator()).start();
-            outView.animate().translationX(forward ? -w : w).setDuration(210L)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .withEndAction(() -> {
-                        if (activeTab != previous) {
-                            outView.setVisibility(View.GONE);
-                            outView.setTranslationX(0f);
-                        }
-                    }).start();
         }
 
         @Override
@@ -1410,7 +1577,6 @@ final class AdvancedAudioBottomSheet {
             int action = ev.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 dragging = false;
-                neighborTab = -1;
                 downX = ev.getX();
                 downY = ev.getY();
                 blockSwipe = isNearInteractiveControl(tabPages[activeTab], ev.getRawX(), ev.getRawY());
@@ -1423,6 +1589,10 @@ final class AdvancedAudioBottomSheet {
                 float dy = ev.getY() - downY;
                 if (Math.abs(dx) > touchSlop * 1.4f && Math.abs(dx) > Math.abs(dy) * 1.35f) {
                     if ((dx > 0 && activeTab > 0) || (dx < 0 && activeTab < 2)) {
+                        if (lensSettleAnim != null) {
+                            lensSettleAnim.cancel();
+                            lensSettleAnim = null;
+                        }
                         dragging = true;
                         dragStartX = ev.getX();
                         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
@@ -1448,20 +1618,9 @@ final class AdvancedAudioBottomSheet {
 
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_MOVE: {
-                    tabPages[activeTab].setTranslationX(dx);
-                    trackTabIndicatorLive(activeTab - (dx / w));
-                    int nextIdx = dx > 0 ? activeTab - 1 : activeTab + 1;
-                    if (nextIdx != neighborTab) {
-                        if (neighborTab >= 0 && neighborTab != activeTab) {
-                            tabPages[neighborTab].setVisibility(View.GONE);
-                            tabPages[neighborTab].setTranslationX(0f);
-                        }
-                        neighborTab = (nextIdx >= 0 && nextIdx <= 2) ? nextIdx : -1;
-                    }
-                    if (neighborTab >= 0) {
-                        tabPages[neighborTab].setVisibility(View.VISIBLE);
-                        tabPages[neighborTab].setTranslationX(dx + (neighborTab < activeTab ? -w : w));
-                    }
+                    float posF = activeTab - (dx / w);
+                    float stretch = Math.min(1f, Math.abs(dx) / (w * 0.5f));
+                    applyVisualTabProgress(posF, true, 1.0f + 0.08f * stretch, 1.0f - 0.06f * stretch);
                     return true;
                 }
 
@@ -1473,49 +1632,14 @@ final class AdvancedAudioBottomSheet {
                     dragging = false;
 
                     int target = activeTab;
-                    if (ev.getActionMasked() == MotionEvent.ACTION_UP && neighborTab >= 0) {
-                        boolean commitNext = (neighborTab < activeTab && (dx > w * 0.22f || vx > 500f * density))
-                                || (neighborTab > activeTab && (dx < -w * 0.22f || vx < -500f * density));
-                        if (commitNext) target = neighborTab;
+                    if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                        if (dx > w * 0.22f || vx > 500f * density) target = Math.max(0, activeTab - 1);
+                        else if (dx < -w * 0.22f || vx < -500f * density) target = Math.min(2, activeTab + 1);
                     }
-
-                    final int finalTarget = target;
-                    final int prev = activeTab;
-                    final int hideNeighbor = neighborTab;
-                    neighborTab = -1;
-
-                    if (finalTarget != prev) {
-                        activeTab = finalTarget;
-                        updateTabButtonStyles(finalTarget, true);
-                        eqGraph.setSpectrumActive(finalTarget == 0);
-                        updateTabIndicator(finalTarget, true);
+                    if (target != activeTab) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-
-                        float outDest = finalTarget > prev ? -w : w;
-                        tabPages[finalTarget].animate().translationX(0f).setDuration(180L)
-                                .setInterpolator(new DecelerateInterpolator()).start();
-                        tabPages[prev].animate().translationX(outDest).setDuration(180L)
-                                .setInterpolator(new DecelerateInterpolator())
-                                .withEndAction(() -> {
-                                    if (activeTab != prev) {
-                                        tabPages[prev].setVisibility(View.GONE);
-                                        tabPages[prev].setTranslationX(0f);
-                                    }
-                                }).start();
-                    } else {
-                        updateTabIndicator(prev, true);
-                        tabPages[prev].animate().translationX(0f).setDuration(160L).start();
-                        if (hideNeighbor >= 0 && hideNeighbor != prev) {
-                            float back = hideNeighbor < prev ? -w : w;
-                            tabPages[hideNeighbor].animate().translationX(back).setDuration(160L)
-                                    .withEndAction(() -> {
-                                        if (activeTab != hideNeighbor) {
-                                            tabPages[hideNeighbor].setVisibility(View.GONE);
-                                            tabPages[hideNeighbor].setTranslationX(0f);
-                                        }
-                                    }).start();
-                        }
                     }
+                    animateToTab(target, true);
                     return true;
                 }
                 default:
