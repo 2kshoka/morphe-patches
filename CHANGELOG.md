@@ -1,3 +1,23 @@
+## [1.10.0-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.9.0...v1.10.0-dev.1) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* animations and bugfixes ([81e35a3](https://github.com/2kshoka/morphe-patches/commit/81e35a3ac1e311bc608c7a2f354e5d9761c83a28))
+* aus patch ([1ec9a4c](https://github.com/2kshoka/morphe-patches/commit/1ec9a4c07d88260a3ebcb27d46e955bbaf47be88))
+* bugs and accent colour ([b4b3083](https://github.com/2kshoka/morphe-patches/commit/b4b3083f1bf8434314aa16e88281808689edc593))
+* fix crossfade and upd to 12.04 ([c4120fa](https://github.com/2kshoka/morphe-patches/commit/c4120fa907d36cc325e4de79778bd202b4f16237))
+* imports in kt patch ([2c0aacf](https://github.com/2kshoka/morphe-patches/commit/2c0aacfa278650cd2b6bc17ba378d5d74303c1bc))
+* method search bug ([c9db6c5](https://github.com/2kshoka/morphe-patches/commit/c9db6c5c8a89ccb836343a5f5d798b14b54c9160))
+* ui and bugs ([60fff90](https://github.com/2kshoka/morphe-patches/commit/60fff90f95a0ef82a49dca40de91430512ce4c65))
+* verify_mpp.sh bug ([0a38a4d](https://github.com/2kshoka/morphe-patches/commit/0a38a4d07c10cced1e6f09326bfad844e5f67c73))
+* versionCode for SoundCloud compatibility target ([35f2fd8](https://github.com/2kshoka/morphe-patches/commit/35f2fd80ee491f949cab3ee6c84c8fe31e3d5052))
+* wsola bug ([872bebb](https://github.com/2kshoka/morphe-patches/commit/872bebb1b6374a3bfe7e7f753b8385a6280834f4))
+
+### ✨ New Features
+
+* add advanced audio settings patch ([02f0c49](https://github.com/2kshoka/morphe-patches/commit/02f0c49c148c448ac679da16382b371bd3ddceb2))
+* add Advanced audio settings patch ([07eef5b](https://github.com/2kshoka/morphe-patches/commit/07eef5b065f43a7aae8a863596e5151d8dfbeee1))
+
 ## [1.9.0-dev.18](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.17...v1.9.0-dev.18) (2026-12-17)
 
 ### 🐛 Bug Fixes
