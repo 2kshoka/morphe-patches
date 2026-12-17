@@ -1,3 +1,9 @@
+## [1.11.1](https://github.com/2kshoka/morphe-patches/compare/v1.11.0...v1.11.1) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* upd old patches ([caeb573](https://github.com/2kshoka/morphe-patches/commit/caeb57315d65b6335dfae2da2e333a824552ec08))
+
 ## [1.11.0](https://github.com/2kshoka/morphe-patches/compare/v1.10.0...v1.11.0) (2026-12-17)
 
 ### ✨ New Features

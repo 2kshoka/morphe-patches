@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-17T12:06:05",
-  "description": "## [1.11.0](https://github.com/2kshoka/morphe-patches/compare/v1.10.0...v1.11.0) (2026-12-17)\n\n### ✨ New Features\n\n* Add Advanced audio settings patch ([f456eb7](https://github.com/2kshoka/morphe-patches/commit/f456eb7fbc418a3930b4cfbe3d460b4ff21b5e49))\n* Add Advanced audio settings patch ([0494399](https://github.com/2kshoka/morphe-patches/commit/0494399d8499f95094033384e9feafc2206e1e5f))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.11.0/patches-1.11.0.mpp",
+  "created_at": "2026-12-17T14:47:40",
+  "description": "## [1.11.1](https://github.com/2kshoka/morphe-patches/compare/v1.11.0...v1.11.1) (2026-12-17)\n\n### 🐛 Bug Fixes\n\n* upd old patches ([caeb573](https://github.com/2kshoka/morphe-patches/commit/caeb57315d65b6335dfae2da2e333a824552ec08))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.11.1/patches-1.11.1.mpp",
   "signature_download_url": "",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
