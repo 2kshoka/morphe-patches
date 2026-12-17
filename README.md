@@ -1,6 +1,6 @@
 <div align="center">
 
-# SoundCloud Russian
+# SoundCloud Russian 
 
 Patches for SoundCloud (`com.soundcloud.android`): Russian localization, Android Auto Home, ad and tracking removal, AMOLED theme, Liquid Glass tab bar, sleep timer and client-side Go caching.
 
