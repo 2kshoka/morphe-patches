@@ -988,6 +988,7 @@ private fun BytecodePatchContext.hookSonicWithWsola(
     // 2. flush(StreamMetadata)V -> sync speed & pitch fields and flush WSOLA
     sonicCls.methods.single {
         it.parameterTypes.size == 1 && it.returnType == "V" &&
+            it.parameterTypes[0].startsWith("L") &&
             it.parameterTypes[0].toString() != "Ljava/nio/ByteBuffer;" &&
             it.parameterTypes[0].toString() != audioFormatType
     }.addInstructions(
@@ -1077,11 +1078,13 @@ private fun BytecodePatchContext.hookSonicWithWsola(
         )
     }
 
-    // 8. getMediaDuration(J)J (the (J)J method using MUL_DOUBLE for fallback speed * playoutDuration)
+    // 8. getMediaDuration(J)J (MUL_DOUBLE или MUL_DOUBLE_2ADDR для speed * playoutDuration)
     sonicCls.methods.single { m ->
         m.parameterTypes.map(CharSequence::toString) == listOf("J") &&
             m.returnType == "J" &&
-            m.implementation?.instructions?.any { it.opcode == Opcode.MUL_DOUBLE } == true
+            m.implementation?.instructions?.any {
+                it.opcode == Opcode.MUL_DOUBLE || it.opcode == Opcode.MUL_DOUBLE_2ADDR
+            } == true
     }.apply {
         addInstructionsWithLabels(
             0,
