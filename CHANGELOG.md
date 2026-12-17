@@ -1,3 +1,9 @@
+## [1.9.0-dev.15](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.14...v1.9.0-dev.15) (2026-12-17)
+
+### 🐛 Bug Fixes
+
+* aus patch ([1ec9a4c](https://github.com/2kshoka/morphe-patches/commit/1ec9a4c07d88260a3ebcb27d46e955bbaf47be88))
+
 ## [1.9.0-dev.14](https://github.com/2kshoka/morphe-patches/compare/v1.9.0-dev.13...v1.9.0-dev.14) (2026-12-16)
 
 ### 🐛 Bug Fixes
