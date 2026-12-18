@@ -176,6 +176,8 @@ final class AdvancedAudioBottomSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         DraggableHeaderLayout headerOverlay = new DraggableHeaderLayout(activity);
+        headerOverlay.setClipChildren(false);
+        headerOverlay.setClipToPadding(false);
         headerOverlay.setOrientation(LinearLayout.VERTICAL);
         headerOverlay.setPadding(dp(14), dp(8), dp(14), dp(14));
 
@@ -327,6 +329,8 @@ final class AdvancedAudioBottomSheet {
 
     private View buildFloatingTabPill() {
         FrameLayout outerPill = new FrameLayout(activity);
+        outerPill.setClipChildren(false);
+        outerPill.setClipToPadding(false);
         GradientDrawable pillBg = new GradientDrawable();
         pillBg.setColor(dark ? 0xF20D0D11 : 0xF2FFFFFF);
         pillBg.setCornerRadius(dp(22));
@@ -335,6 +339,8 @@ final class AdvancedAudioBottomSheet {
         outerPill.setPadding(dp(4), dp(4), dp(4), dp(4));
 
         tabPillInner = new FloatingTabPillView(activity);
+        tabPillInner.setClipChildren(false);
+        tabPillInner.setClipToPadding(false);
         outerPill.addView(tabPillInner, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
 
@@ -377,7 +383,7 @@ final class AdvancedAudioBottomSheet {
      */
     private void applyVisualTabProgress(float posF, boolean updatePages, float lensScaleX, float lensScaleY) {
         currentLensPos = posF;
-        float clampedLens = Math.max(-0.14f, Math.min(2.14f, posF));
+        float clampedLens = Math.max(-0.20f, Math.min(2.20f, posF));
 
         if (tabPillInner != null && tabPillInner.getWidth() > 0) {
             int cellW = tabPillInner.getWidth() / 3;
@@ -1254,7 +1260,7 @@ final class AdvancedAudioBottomSheet {
                         if (rawPos < 0f) elasticPos = rawPos * 0.25f;
                         else if (rawPos > 2f) elasticPos = 2f + (rawPos - 2f) * 0.25f;
 
-                        applyVisualTabProgress(elasticPos, true, 1.07f, 1.06f);
+                        applyVisualTabProgress(elasticPos, true, 1.10f, 1.16f);
 
                         int nearest = Math.max(0, Math.min(2, Math.round(elasticPos)));
                         if (nearest != lastTickTab) {

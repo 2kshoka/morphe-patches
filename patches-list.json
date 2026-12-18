@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.10.0-dev.1",
+  "version": "1.11.1",
   "patches": [
     {
       "name": "AMOLED dark theme",
@@ -480,7 +480,7 @@
     },
     {
       "name": "Sleep timer in track menu",
-      "description": "Adds a customizable sleep timer to SoundCloud with a circular time selector, saved presets, and one-tap controls to start, stop, or extend playback time.",
+      "description": "Adds a customizable sleep timer to SoundCloud with a circular time selector, fade-out timer, saved presets, and one-tap controls to start, stop, or extend playback time.",
       "default": true,
       "category": "Playback & Features",
       "compatiblePackages": [
