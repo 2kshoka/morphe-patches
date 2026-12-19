@@ -48,6 +48,8 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import nl.johninnl.soundcloud.PatchStrings;
+
 public final class LyricsOverlayController {
 
     private static final long AUTO_RESUME_DELAY_MS = 4500L;
@@ -126,7 +128,7 @@ public final class LyricsOverlayController {
     private boolean scrollSeekMode;
     private int syncOffsetMs;
     private boolean speedSyncEnabled;
-    private double speedScaleFactor = 1.0; // actualTrackMs / originalLyricsMs (>1 = slowed, <1 = speed up)
+    private double speedScaleFactor = 1.0;
     private int activeFetchToken;
 
     private final List<TextView> lineViews = new ArrayList<>();
@@ -144,7 +146,6 @@ public final class LyricsOverlayController {
     private ObjectAnimator scrollAnimator;
     private float cachedWaveDeltaY = Float.NaN;
 
-    // Offset hold auto-repeat
     private int holdDeltaMs;
     private final Runnable offsetHoldRunnable = new Runnable() {
         @Override
@@ -175,7 +176,7 @@ public final class LyricsOverlayController {
 
     private final Runnable searchTimeoutTask = () -> {
         if ((currentLyrics == null || currentLyrics.notFound) && statusBox != null && statusBox.getVisibility() == View.VISIBLE) {
-            showStatus(str("morphe_lyrics_timeout", "Lyrics not found (timed out).", "Текст не найден (таймаут)."), true);
+            showStatus(str("morphe_lyrics_timeout", "Lyrics not found (timed out)."), true);
         }
     };
 
@@ -192,6 +193,7 @@ public final class LyricsOverlayController {
     public LyricsOverlayController(View rootPageView) {
         this.rootView = rootPageView;
         this.ctx = rootPageView.getContext();
+        PatchStrings.init(this.ctx);
         this.density = ctx.getResources().getDisplayMetrics().density;
         this.touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
         this.scrollSeekMode = LyricsCache.isScrollSeekEnabled(ctx);
@@ -337,23 +339,12 @@ public final class LyricsOverlayController {
 
     // ---------------------------------------------------------------- Localization
 
-    private String str(String resName, String enFallback, String ruFallback) {
-        int id = ctx.getResources().getIdentifier(resName, "string", ctx.getPackageName());
-        if (id != 0) {
-            try {
-                String v = ctx.getResources().getString(id);
-                if (v != null && !v.isEmpty()) return v;
-            } catch (Throwable ignored) {}
-        }
-        return isRussianLocale() ? ruFallback : enFallback;
+    private String str(String resName, String enFallback) {
+        return PatchStrings.get(ctx, resName, enFallback);
     }
 
-    private boolean isRussianLocale() {
-        try {
-            Locale loc = ctx.getResources().getConfiguration().getLocales().get(0);
-            if (loc != null && "ru".equalsIgnoreCase(loc.getLanguage())) return true;
-        } catch (Throwable ignored) {}
-        return "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
+    private String strFmt(String resName, String enFmt, Object... args) {
+        return PatchStrings.fmt(ctx, resName, enFmt, args);
     }
 
     // ---------------------------------------------------------------- View Discovery & UI Construction
@@ -462,7 +453,6 @@ public final class LyricsOverlayController {
         headerSubView.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(headerSubView);
 
-        // Single tools row: ( - | 0.0s | + )    [Aa] [Sync] [Edit]
         toolsRow = new LinearLayout(ctx);
         toolsRow.setOrientation(LinearLayout.HORIZONTAL);
         toolsRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -561,17 +551,17 @@ public final class LyricsOverlayController {
         statusBox.addView(statusActionsRow, rowLp);
 
         statusActionsRow.addView(createStatusActionBtn(
-                str("morphe_lyrics_btn_search_manual", "Search manually", "Найти вручную"),
+                str("morphe_lyrics_btn_search_manual", "Search manually"),
                 v -> openManualSearchDialog(), 0));
         statusActionsRow.addView(createStatusActionBtn(
-                str("morphe_lyrics_btn_enter", "Enter lyrics", "Ввести текст"),
+                str("morphe_lyrics_btn_enter", "Enter lyrics"),
                 v -> openEditLyricsDialog(), dp(8)));
         statusActionsRow.addView(createStatusActionBtn(
-                str("morphe_lyrics_btn_retry", "Retry", "Повторить"),
+                str("morphe_lyrics_btn_retry", "Retry"),
                 v -> retryFreshSearch(), dp(8)));
 
         statusBackBtn = createStatusActionBtn(
-                str("morphe_lyrics_btn_back", "Back", "Назад"),
+                str("morphe_lyrics_btn_back", "Back"),
                 v -> {
                     if (currentLyrics != null && currentLyrics.hasContent()) {
                         applyLoadedLyrics(currentLyrics);
@@ -620,7 +610,6 @@ public final class LyricsOverlayController {
         bodyBox.addView(returnFab, fabLp);
     }
 
-    /** Single unified pill: ( - | 0.0s | + ) with hold-to-repeat on - and +. */
     private LinearLayout createCombinedOffsetPill() {
         LinearLayout pill = new LinearLayout(ctx);
         pill.setOrientation(LinearLayout.HORIZONTAL);
@@ -939,12 +928,6 @@ public final class LyricsOverlayController {
         @Override public int getIntrinsicHeight() { return dp(20); }
     }
 
-    /**
-     * Custom EditText drawing vertical gutter markers `|` directly on Canvas without altering text:
-     * - Orange `|` on the active untimed line where cursor sits
-     * - Gray `|` on all other untimed lines
-     * - No marker on lines that already start with `[mm:ss.xx]` (appears automatically if erased).
-     */
     private final class LyricsEditorEditText extends EditText {
         private final Paint activeMarkerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint inactiveMarkerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1015,7 +998,7 @@ public final class LyricsOverlayController {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
     }
 
-    // ---------------------------------------------------------------- Dialogs (Horizontal bar + LRC Timestamping)
+    // ---------------------------------------------------------------- Dialogs
 
     private void applyWhiteDialogButtons(AlertDialog dlg) {
         dlg.setOnShowListener(d -> {
@@ -1033,7 +1016,7 @@ public final class LyricsOverlayController {
         input.setSingleLine(true);
         input.setTextColor(0xFFFFFFFF);
         input.setHintTextColor(0x88FFFFFF);
-        input.setHint(str("morphe_lyrics_dialog_search_hint", "Artist - Track title", "Исполнитель - Название трека"));
+        input.setHint(str("morphe_lyrics_dialog_search_hint", "Artist - Track title"));
         input.setText(LyricsNormalizer.buildEditableSearchQuery(boundTrack.artist, boundTrack.title));
         input.setSelection(input.getText().length());
 
@@ -1042,13 +1025,12 @@ public final class LyricsOverlayController {
         box.addView(input);
 
         AlertDialog dlg = new AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(str("morphe_lyrics_dialog_search_title", "Search lyrics manually", "Ручной поиск текста"))
+                .setTitle(str("morphe_lyrics_dialog_search_title", "Search lyrics manually"))
                 .setView(box)
-                .setPositiveButton(str("morphe_lyrics_btn_search", "Search", "Найти"), (d, w) -> {
+                .setPositiveButton(str("morphe_lyrics_btn_search", "Search"), (d, w) -> {
                     String q = input.getText().toString().trim();
                     if (q.isEmpty()) return;
-                    showStatus(String.format(
-                            str("morphe_lyrics_searching_query", "Searching \"%s\"…", "Поиск «%s»…"), q), false);
+                    showStatus(strFmt("morphe_lyrics_searching_query", "Searching \"%1$s\"…", q), false);
                     final String targetKey = boundTrackKey;
                     final long dur = boundTrack.durationMs;
                     LyricsProviders.searchManualAsync(ctx, targetKey, q, dur, (data, err) -> {
@@ -1056,16 +1038,14 @@ public final class LyricsOverlayController {
                         if (data == null || !data.hasContent()) {
                             showStatus(err
                                     ? str("morphe_lyrics_manual_network_err",
-                                        "Connection failed. Try again or enter lyrics.",
-                                        "Ошибка сети. Попробуйте снова или введите текст.")
-                                    : String.format(str("morphe_lyrics_no_match",
-                                        "No match for \"%s\".", "Ничего не найдено по запросу «%s»."), q), true);
+                                    "Connection failed. Try again or enter lyrics.")
+                                    : strFmt("morphe_lyrics_no_match", "No match for \"%1$s\".", q), true);
                             return;
                         }
                         applyLoadedLyrics(data);
                     });
                 })
-                .setNegativeButton(str("morphe_lyrics_btn_cancel", "Cancel", "Отмена"), null)
+                .setNegativeButton(str("morphe_lyrics_btn_cancel", "Cancel"), null)
                 .create();
         applyWhiteDialogButtons(dlg);
         dlg.show();
@@ -1082,8 +1062,7 @@ public final class LyricsOverlayController {
         editor.setTextColor(0xFFFFFFFF);
         editor.setHintTextColor(0x88FFFFFF);
         editor.setHint(str("morphe_lyrics_dialog_edit_hint",
-                "Paste plain lyrics or LRC ([00:12.34] line)...",
-                "Вставьте обычный текст или LRC ([00:12.34] строка)…"));
+                "Paste plain lyrics or LRC ([00:12.34] line)..."));
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         editor.setMinLines(8);
         editor.setMaxLines(13);
@@ -1095,12 +1074,10 @@ public final class LyricsOverlayController {
         root.addView(editor, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Slowed / Speed Up sync toggle right above the horizontal action bar
         final CheckBox speedSyncCheck = new CheckBox(ctx);
         speedSyncCheck.setTextColor(0xEEFFFFFF);
         speedSyncCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        String speedLabel = str("morphe_lyrics_speed_sync",
-                "Slowed / Speed Up sync", "Slowed / Speed Up синхронизация");
+        String speedLabel = str("morphe_lyrics_speed_sync", "Slowed / Speed Up sync");
         long actualMs = getActualTrackDurationMs();
         long origMs = currentLyrics != null ? currentLyrics.originalDurationMs : 0L;
         if (actualMs > 10_000L && origMs > 10_000L) {
@@ -1115,7 +1092,6 @@ public final class LyricsOverlayController {
         cbLp.bottomMargin = dp(8);
         root.addView(speedSyncCheck, cbLp);
 
-        // Single horizontal bar: [⏱]  [Search]  [Cancel]  [Save]
         LinearLayout btnBar = new LinearLayout(ctx);
         btnBar.setOrientation(LinearLayout.HORIZONTAL);
         btnBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -1137,8 +1113,8 @@ public final class LyricsOverlayController {
         btnBar.addView(btnSpacer, new LinearLayout.LayoutParams(0, dp(1), 1f));
 
         String title = (currentLyrics != null && currentLyrics.hasContent())
-                ? str("morphe_lyrics_dialog_edit_title", "Edit lyrics", "Редактировать текст")
-                : str("morphe_lyrics_dialog_enter_title", "Enter lyrics", "Ввести текст");
+                ? str("morphe_lyrics_dialog_edit_title", "Edit lyrics")
+                : str("morphe_lyrics_dialog_enter_title", "Enter lyrics");
 
         final AlertDialog dlg = new AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(title)
@@ -1146,16 +1122,16 @@ public final class LyricsOverlayController {
                 .create();
 
         btnBar.addView(createDialogInlineBtn(
-                str("morphe_lyrics_btn_search", "Search", "Найти"), 0x28FFFFFF, v -> {
+                str("morphe_lyrics_btn_search", "Search"), 0x28FFFFFF, v -> {
                     dlg.dismiss();
                     openManualSearchDialog();
                 }, 0));
 
         btnBar.addView(createDialogInlineBtn(
-                str("morphe_lyrics_btn_cancel", "Cancel", "Отмена"), 0x28FFFFFF, v -> dlg.dismiss(), dp(6)));
+                str("morphe_lyrics_btn_cancel", "Cancel"), 0x28FFFFFF, v -> dlg.dismiss(), dp(6)));
 
         btnBar.addView(createDialogInlineBtn(
-                str("morphe_lyrics_btn_save", "Save", "Сохранить"), 0x99FF5500, v -> {
+                str("morphe_lyrics_btn_save", "Save"), 0x99FF5500, v -> {
                     LyricsCache.setSpeedSyncOverride(ctx, boundTrackKey, speedSyncCheck.isChecked());
                     String raw = editor.getText().toString().trim();
                     if (!raw.isEmpty()) {
@@ -1232,7 +1208,6 @@ public final class LyricsOverlayController {
             insertedEnd = lineEnd + tag.length();
         }
 
-        // Advance cursor to the next line so timing multiple lines in a row is effortless
         String updated = ed.toString();
         int nextNl = updated.indexOf('\n', Math.min(insertedEnd, updated.length()));
         if (nextNl >= 0 && nextNl + 1 <= updated.length()) {
@@ -1553,7 +1528,6 @@ public final class LyricsOverlayController {
             toolsRow.setPadding(0, 0, rightSafe, dp(2));
         }
 
-        // Measure ONLY the actual visible WaveformView (not oversized waveformContainer!)
         int bottomLimit = computeShrunkenWaveformVisualTop();
         int bottomMargin = bottomLimit > 0
                 ? Math.max(dp(80), rootView.getHeight() - bottomLimit + dp(8))
@@ -1584,7 +1558,6 @@ public final class LyricsOverlayController {
             bottomBarTop = rootView.getHeight() - dp(68);
         }
 
-        // Use waveformVisibleView (track_page_waveform) actual height (~136dp * 0.56 = ~76dp)
         int visH = waveformVisibleView != null && waveformVisibleView.getHeight() > 0
                 ? Math.round(waveformVisibleView.getHeight() * WAVEFORM_SCALE_Y)
                 : dp(76);
@@ -1717,7 +1690,7 @@ public final class LyricsOverlayController {
 
         headerTitleView.setText(target.title);
         headerSubView.setText(target.artist.isEmpty()
-                ? str("morphe_lyrics_searching_short", "Searching…", "Поиск…")
+                ? str("morphe_lyrics_searching_short", "Searching…")
                 : target.artist);
         toolsRow.setVisibility(View.GONE);
         romanizeBtn.setVisibility(View.GONE);
@@ -1729,7 +1702,7 @@ public final class LyricsOverlayController {
         linesContainer.removeAllViews();
         lineViews.clear();
         activeLineIdx = -1;
-        showStatus(str("morphe_lyrics_searching", "Searching lyrics…", "Поиск текста…"), false);
+        showStatus(str("morphe_lyrics_searching", "Searching lyrics…"), false);
 
         if (forceRefresh) {
             LyricsCache.clearLyricsEntry(ctx, targetKey);
@@ -1745,10 +1718,8 @@ public final class LyricsOverlayController {
             if (data == null || data.notFound || !data.hasContent()) {
                 headerSubView.setText(target.artist);
                 showStatus(networkError
-                        ? str("morphe_lyrics_network_error",
-                            "Connection timed out or offline.", "Ошибка сети или нет подключения.")
-                        : str("morphe_lyrics_not_found",
-                            "Lyrics not found for this track.", "Текст для этого трека не найден."), true);
+                        ? str("morphe_lyrics_network_error", "Connection timed out or offline.")
+                        : str("morphe_lyrics_not_found", "Lyrics not found for this track."), true);
                 return;
             }
             applyLoadedLyrics(data);
@@ -1803,7 +1774,6 @@ public final class LyricsOverlayController {
 
     private void showStatus(String msg, boolean showActionButtons) {
         if (statusBox == null) return;
-        // Hide existing lyrics scrollView so status text NEVER overlaps existing lyrics!
         if (scrollView != null) scrollView.setVisibility(View.GONE);
         hideScrollSeekGuide();
         if (returnFab != null) returnFab.setVisibility(View.GONE);
@@ -1879,7 +1849,7 @@ public final class LyricsOverlayController {
                     if (romanizedSyncedLines != null && i < romanizedSyncedLines.size()) {
                         display = romanizedSyncedLines.get(i);
                     } else if (scriptType == LyricsRomanizer.ScriptType.JAPANESE || scriptType == LyricsRomanizer.ScriptType.CHINESE) {
-                        display = ln.text; // Wait for Google API result (no local Android library fallback for Japanese)
+                        display = ln.text;
                     } else {
                         display = LyricsRomanizer.romanizeLineLocal(ln.text, scriptType);
                     }
@@ -1947,7 +1917,7 @@ public final class LyricsOverlayController {
         }
     }
 
-    // ---------------------------------------------------------------- Live Sync & Smooth 60+ FPS Animations
+    // ---------------------------------------------------------------- Live Sync & Animations
 
     private void updateActiveLineFromPlayback() {
         if (currentLyrics == null || !currentLyrics.isSynced() || lineViews.isEmpty()) return;
