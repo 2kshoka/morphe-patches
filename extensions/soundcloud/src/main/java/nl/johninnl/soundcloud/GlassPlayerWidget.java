@@ -20,10 +20,6 @@ import java.util.regex.Pattern;
 
 /**
  * Runtime decorator for SoundCloud's existing player AppWidget (RemoteViews).
- *
- * Preserves all native PendingIntents, playback controls and metadata bindings while rendering
- * an adaptive dark-glass look. All motion is native to the launcher: ViewFlipper in/out
- * animations and state-list animators from XML resources. Nothing here sends animation frames.
  */
 public final class GlassPlayerWidget {
 
@@ -32,7 +28,7 @@ public final class GlassPlayerWidget {
             "com.soundcloud.android.playback.widget.service.PlayerAppWidgetProvider";
 
     private static final long COVER_ANIM_MS = 380L;
-    private static final long ICON_ANIM_MS = 240L;
+    private static final long ICON_ANIM_MS = 220L;
     private static final int COLOR_ICON = 0xFFF2F5FA;
     private static final int COLOR_PLAY = 0xFFFFFFFF;
     private static final int COLOR_HEART_OFF = 0xFFE6ECF5;
@@ -57,7 +53,6 @@ public final class GlassPlayerWidget {
         }
     }
 
-    // Per-update transient fields passed from PlayerWidgetPresenter.
     private static Bitmap pendingArtwork;
     private static Boolean pendingPlaying;
     private static String pendingTrackKey = "";
@@ -65,8 +60,6 @@ public final class GlassPlayerWidget {
     private static boolean pendingIsLiked;
     private static boolean pendingEmpty;
 
-    // Mirror of what the launcher is currently showing. Used only to decide which native
-    // animation to trigger, never to drive frames.
     private static WidgetPaletteExtractor.PaletteColors lastPalette;
     private static boolean layoutIsPlayer;
     private static int lastArtSourceId;
@@ -82,8 +75,6 @@ public final class GlassPlayerWidget {
     private static Boolean lastPlaying;
     private static Boolean lastLiked;
 
-    // Slide direction: a recent press on the widget's next / previous button wins, otherwise the
-    // history of shown covers decides (going back to the cover shown before the current one).
     private static final long PRESS_WINDOW_MS = 6000L;
     private static final Pattern PREV_WORD = Pattern.compile("(^|[^a-z])prev([^a-z]|$)");
     private static final Pattern NEXT_WORD = Pattern.compile("(^|[^a-z])(next|skip)([^a-z]|$)");
@@ -93,11 +84,11 @@ public final class GlassPlayerWidget {
     private static String lastCoverKey = "";
     private static boolean lastSlideNext = true;
 
-    // Cached resource IDs (resolved by name to survive APK updates).
     private static volatile int idBg;
     private static volatile int idEmptyBg;
     private static volatile int idIcon;
     private static volatile int idLogo;
+    private static volatile int idTextLayout;
     private static volatile int idUserTxt;
     private static volatile int idSeparatorTxt;
     private static volatile int idTitleTxt;
@@ -177,6 +168,7 @@ public final class GlassPlayerWidget {
                 }
                 if (idTextPrompt != 0) {
                     rv.setTextColor(idTextPrompt, 0xFFF5F7FA);
+                    rv.setFloat(idTextPrompt, "setAlpha", 1.0f);
                 }
                 return;
             }
@@ -210,7 +202,6 @@ public final class GlassPlayerWidget {
             int artContentHash;
 
             if (rawArt == null && sameTrack && lastRoundedArt != null && lastArtSourceId != 0) {
-                // Keep existing artwork/palette on partial play/pause/like updates that omit bitmap.
                 palette = lastPalette != null ? lastPalette : WidgetPaletteExtractor.defaultPalette();
                 roundedArt = lastRoundedArt;
                 artSourceId = lastArtSourceId;
@@ -226,9 +217,9 @@ public final class GlassPlayerWidget {
             String coverKey = Integer.toHexString(palette.cacheHash());
 
             boolean animateCover = !fresh && rawArt != null && lastRoundedArt != null
-                    && artContentHash != lastArtContentHash;
+                    && (artContentHash != lastArtContentHash || !sameTrack);
 
-            boolean slideToNext = !animateCover || decideSlideDirection(trackKey, coverKey);
+            boolean slideToNext = animateCover ? decideSlideDirection(coverKey) : true;
             if (fresh) {
                 rememberFirstCover(coverKey);
             }
@@ -283,10 +274,6 @@ public final class GlassPlayerWidget {
         lastSlideNext = true;
     }
 
-    /**
-     * Called for every broadcast the widget provider receives. A press on the widget's next or
-     * previous button is remembered for a few seconds so the cover slides the matching way.
-     */
     public static void onWidgetIntent(Intent intent) {
         try {
             if (intent == null) return;
@@ -304,7 +291,6 @@ public final class GlassPlayerWidget {
                     if (value != null) sb.append('=').append(value);
                 }
             }
-            Log.d(TAG, "widget intent: " + sb);
             String text = sb.toString().toLowerCase(Locale.ROOT);
             if (text.contains("previous") || PREV_WORD.matcher(text).find()) {
                 pressWasNext = false;
@@ -327,49 +313,26 @@ public final class GlassPlayerWidget {
     }
 
     /**
-     * Previous (button on the widget, or a return to the cover shown before the current one):
-     * the cover slides right. Next, auto-advance and anything else: it slides left.
+     * Original cover-history slide direction: going back to the cover shown before the current one
+     * slides right; next / auto-advance slides left.
      */
-    private static boolean decideSlideDirection(String trackKey, String coverKey) {
-        boolean pressRecent = pressTime != 0L
-                && SystemClock.elapsedRealtime() - pressTime < PRESS_WINDOW_MS;
-        if (trackKey != null && !trackKey.isEmpty() && trackKey.equals(lastTrackKey)) {
-            // Second cover update for the same track (e.g., placeholder -> real art): keep direction.
+    private static boolean decideSlideDirection(String key) {
+        if (key == null || key.isEmpty()) {
+            return true;
+        }
+        if (key.equals(lastCoverKey)) {
             return lastSlideNext;
         }
-
-        String historyKey = (coverKey != null && !coverKey.isEmpty()) ? coverKey : trackKey;
-        boolean next;
-        if (pressRecent) {
-            next = pressWasNext;
-            pressTime = 0L;
-            if (historyKey != null && !historyKey.isEmpty()) {
-                int size = COVER_KEYS.size();
-                if (!next && size >= 2 && historyKey.equals(COVER_KEYS.get(size - 2))) {
-                    COVER_KEYS.remove(size - 1);
-                } else if (size == 0 || !historyKey.equals(COVER_KEYS.get(size - 1))) {
-                    COVER_KEYS.add(historyKey);
-                    if (COVER_KEYS.size() > 12) COVER_KEYS.remove(0);
-                }
-            }
+        int size = COVER_KEYS.size();
+        boolean backByHistory = size >= 2 && key.equals(COVER_KEYS.get(size - 2));
+        boolean next = !backByHistory;
+        if (backByHistory) {
+            COVER_KEYS.remove(size - 1);
         } else {
-            if (historyKey == null || historyKey.isEmpty()) {
-                return true;
-            }
-            if (historyKey.equals(lastCoverKey)) {
-                return lastSlideNext;
-            }
-            int size = COVER_KEYS.size();
-            boolean backByHistory = size >= 2 && historyKey.equals(COVER_KEYS.get(size - 2));
-            next = !backByHistory;
-            if (backByHistory) {
-                COVER_KEYS.remove(size - 1);
-            } else if (size == 0 || !historyKey.equals(COVER_KEYS.get(size - 1))) {
-                COVER_KEYS.add(historyKey);
-                if (COVER_KEYS.size() > 12) COVER_KEYS.remove(0);
-            }
+            COVER_KEYS.add(key);
+            if (COVER_KEYS.size() > 12) COVER_KEYS.remove(0);
         }
-        lastCoverKey = coverKey != null ? coverKey : "";
+        lastCoverKey = key;
         lastSlideNext = next;
         return next;
     }
@@ -392,21 +355,36 @@ public final class GlassPlayerWidget {
         Bitmap bg = getOrRenderBackground(widthDp, heightDp, density, palette);
         if (idBg != 0 && bg != null) {
             rv.setImageViewBitmap(idBg, bg);
+            rv.setFloat(idBg, "setAlpha", 1.0f);
         }
 
         applyCover(rv, art, oldArt, animateCover, slideToNext, fresh);
 
-        if (idTitleTxt != 0) rv.setTextColor(idTitleTxt, COLOR_TITLE);
-        if (idSeparatorTxt != 0) rv.setTextColor(idSeparatorTxt, COLOR_SEPARATOR);
-        if (idUserTxt != 0) rv.setTextColor(idUserTxt, COLOR_ARTIST);
+        if (idTextLayout != 0) rv.setFloat(idTextLayout, "setAlpha", 1.0f);
+        if (idTitleTxt != 0) {
+            rv.setTextColor(idTitleTxt, COLOR_TITLE);
+            rv.setFloat(idTitleTxt, "setAlpha", 1.0f);
+        }
+        if (idSeparatorTxt != 0) {
+            rv.setTextColor(idSeparatorTxt, COLOR_SEPARATOR);
+            rv.setFloat(idSeparatorTxt, "setAlpha", 1.0f);
+        }
+        if (idUserTxt != 0) {
+            rv.setTextColor(idUserTxt, COLOR_ARTIST);
+            rv.setFloat(idUserTxt, "setAlpha", 1.0f);
+        }
 
         if (idPrev != 0 && drBtnPrev != 0) {
             rv.setImageViewResource(idPrev, drBtnPrev);
             rv.setInt(idPrev, "setColorFilter", COLOR_ICON);
+            rv.setInt(idPrev, "setImageAlpha", 255);
+            rv.setFloat(idPrev, "setAlpha", 1.0f);
         }
         if (idNext != 0 && drBtnNext != 0) {
             rv.setImageViewResource(idNext, drBtnNext);
             rv.setInt(idNext, "setColorFilter", COLOR_ICON);
+            rv.setInt(idNext, "setImageAlpha", 255);
+            rv.setFloat(idNext, "setAlpha", 1.0f);
         }
 
         applyPlayPause(rv, isPlaying, fresh);
@@ -444,9 +422,14 @@ public final class GlassPlayerWidget {
 
             rv.setViewVisibility(other, View.GONE);
             rv.setViewVisibility(flipper, View.VISIBLE);
+            rv.setFloat(flipper, "setAlpha", 1.0f);
             rv.setImageViewBitmap(shownView, oldArt);
             rv.setImageViewBitmap(incomingView, art);
-            // Single setDisplayedChild prevents double-flip race when ViewFlipper is re-inflated.
+            rv.setFloat(shownView, "setAlpha", 1.0f);
+            rv.setFloat(incomingView, "setAlpha", 1.0f);
+            rv.setInt(shownView, "setImageAlpha", 255);
+            rv.setInt(incomingView, "setImageAlpha", 255);
+            rv.setDisplayedChild(flipper, shown);
             rv.setDisplayedChild(flipper, incoming);
 
             if (slideToNext) nextFlipperChild = incoming; else prevFlipperChild = incoming;
@@ -465,12 +448,17 @@ public final class GlassPlayerWidget {
 
         rv.setViewVisibility(other, View.GONE);
         rv.setViewVisibility(flipper, View.VISIBLE);
-        if (!fresh && SystemClock.uptimeMillis() < coverAnimUntil) {
-            // Keep the outgoing child untouched until the native slide finishes.
-            rv.setImageViewBitmap(shownView, art);
-        } else {
-            rv.setImageViewBitmap(view0, art);
-            rv.setImageViewBitmap(view1, art);
+        rv.setFloat(flipper, "setAlpha", 1.0f);
+
+        // Always update both children so a coalesced RemoteViews update never leaves the old cover stuck.
+        rv.setImageViewBitmap(view0, art);
+        rv.setImageViewBitmap(view1, art);
+        rv.setFloat(view0, "setAlpha", 1.0f);
+        rv.setFloat(view1, "setAlpha", 1.0f);
+        rv.setInt(view0, "setImageAlpha", 255);
+        rv.setInt(view1, "setImageAlpha", 255);
+
+        if (fresh || SystemClock.uptimeMillis() >= coverAnimUntil) {
             rv.setViewVisibility(shownView, View.VISIBLE);
             rv.setViewVisibility(hiddenView, View.GONE);
         }
@@ -478,9 +466,14 @@ public final class GlassPlayerWidget {
 
     private static void applyPlayPause(RemoteViews rv, boolean isPlaying, boolean fresh) {
         if (idPlayFlipper != 0 && idPlayIconPlay != 0 && idPlayIconPause != 0) {
+            rv.setFloat(idPlayFlipper, "setAlpha", 1.0f);
+            rv.setFloat(idPlayIconPlay, "setAlpha", 1.0f);
+            rv.setFloat(idPlayIconPause, "setAlpha", 1.0f);
+            rv.setInt(idPlayIconPlay, "setImageAlpha", 255);
+            rv.setInt(idPlayIconPause, "setImageAlpha", 255);
+
             long now = SystemClock.uptimeMillis();
             if (fresh || lastPlaying == null) {
-                // Direct visibility on fresh inflation avoids starting an alpha-fade from 0 on first draw.
                 rv.setViewVisibility(idPlayIconPlay, isPlaying ? View.GONE : View.VISIBLE);
                 rv.setViewVisibility(idPlayIconPause, isPlaying ? View.VISIBLE : View.GONE);
                 playAnimUntil = 0L;
@@ -500,6 +493,8 @@ public final class GlassPlayerWidget {
                 rv.setImageViewResource(idToggle, pressRes);
             }
             rv.setInt(idToggle, "setColorFilter", COLOR_PLAY);
+            rv.setInt(idToggle, "setImageAlpha", 255);
+            rv.setFloat(idToggle, "setAlpha", 1.0f);
         }
     }
 
@@ -516,6 +511,12 @@ public final class GlassPlayerWidget {
             return;
         }
         rv.setViewVisibility(idLikeFlipper, View.VISIBLE);
+        rv.setFloat(idLikeFlipper, "setAlpha", 1.0f);
+        rv.setFloat(idLikeOff, "setAlpha", 1.0f);
+        rv.setFloat(idLikeOn, "setAlpha", 1.0f);
+        rv.setInt(idLikeOff, "setImageAlpha", 255);
+        rv.setInt(idLikeOn, "setImageAlpha", 255);
+
         long now = SystemClock.uptimeMillis();
         if (fresh || lastLiked == null) {
             rv.setViewVisibility(idLikeOff, isLiked ? View.GONE : View.VISIBLE);
@@ -523,7 +524,7 @@ public final class GlassPlayerWidget {
             likeAnimUntil = 0L;
         } else if (lastLiked != isLiked) {
             rv.setDisplayedChild(idLikeFlipper, isLiked ? 1 : 0);
-            likeAnimUntil = now + 300L;
+            likeAnimUntil = now + 290L;
         } else if (now >= likeAnimUntil) {
             rv.setViewVisibility(idLikeOff, isLiked ? View.GONE : View.VISIBLE);
             rv.setViewVisibility(idLikeOn, isLiked ? View.VISIBLE : View.GONE);
@@ -535,6 +536,8 @@ public final class GlassPlayerWidget {
                 rv.setImageViewResource(idLike, drPressHeart);
             }
             rv.setInt(idLike, "setColorFilter", isLiked ? palette.likedTint : COLOR_HEART_OFF);
+            rv.setInt(idLike, "setImageAlpha", 255);
+            rv.setFloat(idLike, "setAlpha", 1.0f);
         }
     }
 
@@ -647,6 +650,7 @@ public final class GlassPlayerWidget {
         idEmptyBg = res.getIdentifier("morphe_widget_empty_bg", "id", pkg);
         idIcon = res.getIdentifier("icon", "id", pkg);
         idLogo = res.getIdentifier("logo", "id", pkg);
+        idTextLayout = res.getIdentifier("text_layout", "id", pkg);
         idUserTxt = res.getIdentifier("user_txt", "id", pkg);
         idSeparatorTxt = res.getIdentifier("separator_txt", "id", pkg);
         idTitleTxt = res.getIdentifier("title_txt", "id", pkg);
