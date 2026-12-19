@@ -1,3 +1,9 @@
+## [1.12.0-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.1...v1.12.0-dev.2) (2026-12-19)
+
+### 🐛 Bug Fixes
+
+* strings finding ([5ddd16b](https://github.com/2kshoka/morphe-patches/commit/5ddd16b1211d68acd4e9c3d9139edb96b30b80ad))
+
 ## [1.12.0-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.11.1...v1.12.0-dev.1) (2026-12-19)
 
 ### ✨ New Features
