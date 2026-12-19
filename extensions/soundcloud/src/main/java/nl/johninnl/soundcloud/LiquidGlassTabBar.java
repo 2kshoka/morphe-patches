@@ -787,7 +787,9 @@ public final class LiquidGlassTabBar {
         }
 
         private static boolean isSearchToken(String s) {
-            return s.contains("search") || s.contains("поиск") || s.contains("tìm kiếm") || s.contains("tim kiem");
+            return s.contains("search") || s.contains("поиск")
+                    || s.contains("tìm kiếm") || s.contains("tim kiem")
+                    || s.contains("検索");
         }
 
         private boolean containsSearchText(View v) {
@@ -902,7 +904,9 @@ public final class LiquidGlassTabBar {
                     || s.contains("record") || s.contains("compose")
                     || s.contains("tạo") || s.contains("tao moi")
                     || s.contains("создат") || s.contains("создай") || s.contains("загруз")
-                    || s.contains("добавить");
+                    || s.contains("добавить")
+                    || s.contains("作成") || s.contains("アップロード") || s.contains("レコード")
+                    || s.contains("追加");
         }
 
         private boolean containsPlusText(View v) {
