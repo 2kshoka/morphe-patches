@@ -47,6 +47,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import nl.johninnl.soundcloud.PatchStrings;
+
 /**
  * Edge-to-edge AMOLED Bottom Sheet for Advanced Audio Settings.
  */
@@ -67,7 +69,6 @@ final class AdvancedAudioBottomSheet {
     private final Activity activity;
     private final Context app;
     private final boolean dark;
-    private final boolean ru;
     private final float density;
 
     private final int bgSurface;
@@ -77,6 +78,15 @@ final class AdvancedAudioBottomSheet {
     private final int btnStroke;
     private final int textPrimary;
     private final int textSecondary;
+
+    // Cached frequently formatted labels
+    private final String dbUnit;
+    private final String khzUnit;
+    private final String linkedLabel;
+    private final String unlinkedLabel;
+    private final String centerLabel;
+    private final String offLabel;
+    private final String secFmt;
 
     private Dialog dialog;
     private FrameLayout sheetRoot;
@@ -139,8 +149,8 @@ final class AdvancedAudioBottomSheet {
     private AdvancedAudioBottomSheet(Activity activity) {
         this.activity = activity;
         this.app = activity.getApplicationContext();
+        PatchStrings.init(activity);
         this.dark = isDarkTheme(activity);
-        this.ru = AudioProfileStore.isRussian(activity);
         this.density = activity.getResources().getDisplayMetrics().density;
 
         this.bgSurface = dark ? 0xFF000000 : 0xFFF7F7FA;
@@ -150,6 +160,22 @@ final class AdvancedAudioBottomSheet {
         this.btnStroke = dark ? 0xFF282830 : 0x16000000;
         this.textPrimary = dark ? 0xFFFFFFFF : 0xFF16161A;
         this.textSecondary = dark ? 0x9EFFFFFF : 0x9916161A;
+
+        this.dbUnit = s("morphe_audio_db_unit", "dB");
+        this.khzUnit = s("morphe_audio_khz_unit", "kHz");
+        this.linkedLabel = s("morphe_audio_linked", "Linked");
+        this.unlinkedLabel = s("morphe_audio_unlinked", "Unlinked");
+        this.centerLabel = s("morphe_audio_center", "Center");
+        this.offLabel = s("morphe_audio_off", "Off");
+        this.secFmt = s("morphe_audio_sec_fmt", "%1$d s");
+    }
+
+    private String s(String resName, String english) {
+        return PatchStrings.get(activity, resName, english);
+    }
+
+    private String sf(String resName, String englishFmt, Object... args) {
+        return PatchStrings.fmt(activity, resName, englishFmt, args);
     }
 
     private void display() {
@@ -278,30 +304,30 @@ final class AdvancedAudioBottomSheet {
 
         bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        saveTrackButton = makeText(ru ? "Сохр. для трека" : "Save for Track", 12, textPrimary, true);
+        saveTrackButton = makeText(s("morphe_audio_save_for_track", "Save for Track"), 12, textPrimary, true);
         saveTrackButton.setGravity(Gravity.CENTER);
         saveTrackButton.setPadding(dp(14), dp(8), dp(14), dp(8));
         saveTrackButton.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             if (AudioProfileStore.saveCurrentForTrack()) {
                 refreshHeaderStatus();
-                toast(ru ? "Все настройки (EQ, скорость, эффекты) сохранены для трека"
-                        : "All settings (EQ, speed, effects) saved for this track");
+                toast(s("morphe_audio_saved_for_track_toast",
+                        "All settings (EQ, speed, effects) saved for this track"));
             } else {
-                toast(ru ? "Сначала запустите трек" : "Play a track first to save for track");
+                toast(s("morphe_audio_play_track_first", "Play a track first to save for track"));
             }
         });
         saveTrackButton.setOnLongClickListener(v -> {
             if (!AudioProfileStore.hasCurrentTrackProfile()) return false;
             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             confirmAction(
-                    ru ? "Удалить профиль трека?" : "Remove track profile?",
-                    ru ? "Трек снова будет использовать глобальные настройки."
-                            : "This track will revert to your global audio settings.",
+                    s("morphe_audio_remove_track_title", "Remove track profile?"),
+                    s("morphe_audio_remove_track_msg",
+                            "This track will revert to your global audio settings."),
                     () -> {
                         AudioProfileStore.clearCurrentTrackProfile();
                         syncUiFromSnapshot(AudioProfileStore.getActiveSettings(), true);
-                        toast(ru ? "Профиль трека удалён" : "Track profile removed");
+                        toast(s("morphe_audio_track_removed", "Track profile removed"));
                     }
             );
             return true;
@@ -322,7 +348,7 @@ final class AdvancedAudioBottomSheet {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             AudioProfileStore.saveCurrentAsGlobal();
             refreshHeaderStatus();
-            toast(ru ? "Применено как глобальный профиль" : "Applied globally to all tracks");
+            toast(s("morphe_audio_applied_globally", "Applied globally to all tracks"));
         });
         bar.addView(globalBtn, new LinearLayout.LayoutParams(dp(36), dp(36)));
 
@@ -356,9 +382,11 @@ final class AdvancedAudioBottomSheet {
 
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        String[] titles = ru
-                ? new String[]{"Эквалайзер", "Скорость и тон", "Настройки"}
-                : new String[]{"Equalizer", "Speed & Pitch", "Settings"};
+        String[] titles = new String[]{
+                s("morphe_audio_tab_eq", "Equalizer"),
+                s("morphe_audio_tab_speed", "Speed & Pitch"),
+                s("morphe_audio_tab_settings", "Settings")
+        };
         for (int i = 0; i < 3; i++) {
             TextView tv = makeText(titles[i], 12.5f, textSecondary, true);
             tv.setSingleLine(true);
@@ -544,8 +572,8 @@ final class AdvancedAudioBottomSheet {
             public void onDeletePresetRequested(AudioProfileStore.EqPreset preset) {
                 String dispName = AudioProfileStore.getPresetDisplayName(activity, preset);
                 confirmAction(
-                        ru ? "Удалить пресет?" : "Delete preset?",
-                        (ru ? "Пресет «" : "Delete \"") + dispName + (ru ? "» будет удалён." : "\"?"),
+                        s("morphe_audio_preset_delete_title", "Delete preset?"),
+                        sf("morphe_audio_preset_delete_msg", "Delete \"%1$s\"?", dispName),
                         () -> {
                             AudioProfileStore.deletePresetById(preset.id);
                             presetCarousel.setPresets(AudioProfileStore.getPresets(),
@@ -591,11 +619,11 @@ final class AdvancedAudioBottomSheet {
             b.adjacentBands = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
         });
-        eqFooter.addView(makeText(ru ? "Магнитные полосы" : "Adjacent Bands", 13, textPrimary, true),
+        eqFooter.addView(makeText(s("morphe_audio_adjacent_bands", "Adjacent Bands"), 13, textPrimary, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         eqFooter.addView(adjacentSwitch);
 
-        TextView resetEqBtn = makeText(ru ? "Ровно" : "Flat", 12, ACCENT_TEXT, true);
+        TextView resetEqBtn = makeText(s("morphe_audio_flat_btn", "Flat"), 12, ACCENT_TEXT, true);
         resetEqBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
         resetEqBtn.setBackground(rounded(dark ? 0xFF1A1411 : 0x18FF6214, 12));
         resetEqBtn.setOnClickListener(v -> {
@@ -616,10 +644,9 @@ final class AdvancedAudioBottomSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(eqCard, cardParams());
 
-        String dbUnit = ru ? "дБ" : "dB";
         LinearLayout toneCard = makeCard();
         preampSlider = new SleekSliderView(activity, dark,
-                ru ? "Предусиление" : "Preamp", -12f, 12f, 0.5f, 0f, true,
+                s("morphe_audio_preamp", "Preamp"), -12f, 12f, 0.5f, 0f, true,
                 v -> String.format(Locale.ROOT, (v >= 0 ? "+%.1f " : "%.1f ") + dbUnit, v));
         preampSlider.setListener(val -> {
             if (syncingUi) return;
@@ -634,7 +661,7 @@ final class AdvancedAudioBottomSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         bassBoostSlider = new SleekSliderView(activity, dark,
-                ru ? "Усиление баса" : "Bass Boost", 0f, 12f, 0.5f, 0f, false,
+                s("morphe_audio_bass_boost", "Bass Boost"), 0f, 12f, 0.5f, 0f, false,
                 v -> String.format(Locale.ROOT, "+%.1f " + dbUnit, v));
         bassBoostSlider.setListener(val -> {
             if (syncingUi) return;
@@ -650,7 +677,7 @@ final class AdvancedAudioBottomSheet {
 
         LinearLayout compCard = makeCard();
         compSwitch = makeStyledSwitch();
-        compCard.addView(makeSwitchRow(ru ? "Компрессор" : "Compressor", null, compSwitch, checked -> {
+        compCard.addView(makeSwitchRow(s("morphe_audio_compressor", "Compressor"), null, compSwitch, checked -> {
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.compressorEnabled = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
@@ -663,7 +690,7 @@ final class AdvancedAudioBottomSheet {
         knobsRow.setPadding(0, dp(8), 0, 0);
 
         compThreshKnob = new RotaryKnobView(activity, dark,
-                ru ? "Порог" : "Threshold", dbUnit, -40f, 0f, 0.5f, -18f);
+                s("morphe_audio_threshold", "Threshold"), dbUnit, -40f, 0f, 0.5f, -18f);
         compThreshKnob.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -672,7 +699,7 @@ final class AdvancedAudioBottomSheet {
         });
 
         compRatioKnob = new RotaryKnobView(activity, dark,
-                ru ? "Сжатие" : "Ratio", ":1", 1f, 20f, 0.5f, 3f);
+                s("morphe_audio_ratio", "Ratio"), ":1", 1f, 20f, 0.5f, 3f);
         compRatioKnob.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -681,7 +708,7 @@ final class AdvancedAudioBottomSheet {
         });
 
         compMakeupKnob = new RotaryKnobView(activity, dark,
-                ru ? "Гейн" : "Makeup Gain", dbUnit, 0f, 24f, 0.5f, 0f);
+                s("morphe_audio_makeup_gain", "Makeup Gain"), dbUnit, 0f, 24f, 0.5f, 0f);
         compMakeupKnob.setListener(val -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -697,14 +724,14 @@ final class AdvancedAudioBottomSheet {
 
         LinearLayout limCard = makeCard();
         limiterSwitch = makeStyledSwitch();
-        limCard.addView(makeSwitchRow(ru ? "Лимитер" : "Limiter", null, limiterSwitch, checked -> {
+        limCard.addView(makeSwitchRow(s("morphe_audio_limiter", "Limiter"), null, limiterSwitch, checked -> {
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.limiterEnabled = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
             limiterCeilingSlider.setEnabled(checked);
         }));
         limiterCeilingSlider = new SleekSliderView(activity, dark,
-                ru ? "Потолок" : "Ceiling", -12f, -0.1f, 0.1f, -0.3f, false,
+                s("morphe_audio_ceiling", "Ceiling"), -12f, -0.1f, 0.1f, -0.3f, false,
                 v -> String.format(Locale.ROOT, "%.1f " + dbUnit, v));
         limiterCeilingSlider.setListener(val -> {
             if (syncingUi) return;
@@ -733,7 +760,7 @@ final class AdvancedAudioBottomSheet {
         leftPane.setGravity(Gravity.CENTER_HORIZONTAL);
         leftPane.setPadding(0, 0, dp(8), 0);
 
-        speedPitchView = new SpeedPitchDualSliderView(activity, dark, ru);
+        speedPitchView = new SpeedPitchDualSliderView(activity, dark);
         speedPitchView.setListener((spd, pit) -> {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
@@ -744,7 +771,7 @@ final class AdvancedAudioBottomSheet {
         leftPane.addView(speedPitchView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        linkButton = makeText(ru ? "Связать" : "Link", 12, textPrimary, true);
+        linkButton = makeText(s("morphe_audio_link", "Link"), 12, textPrimary, true);
         linkButton.setGravity(Gravity.CENTER);
         linkButton.setPadding(dp(8), dp(7), dp(8), dp(7));
         linkButton.setOnClickListener(v -> {
@@ -777,12 +804,13 @@ final class AdvancedAudioBottomSheet {
         LinearLayout rightPane = new LinearLayout(activity);
         rightPane.setOrientation(LinearLayout.VERTICAL);
 
+        final String leftPctFmt = s("morphe_audio_left_pct", "Left %1$d%%");
+        final String rightPctFmt = s("morphe_audio_right_pct", "Right %1$d%%");
         balanceSlider = new SleekSliderView(activity, dark,
-                ru ? "Баланс" : "Balance", -1f, 1f, 0.02f, 0f, true, v -> {
+                s("morphe_audio_balance", "Balance"), -1f, 1f, 0.02f, 0f, true, v -> {
             int pct = Math.round(v * 100f);
-            if (pct == 0) return ru ? "Центр" : "Center";
-            String side = pct < 0 ? (ru ? "Левый " : "Left ") : (ru ? "Правый " : "Right ");
-            return side + Math.abs(pct) + "%";
+            if (pct == 0) return centerLabel;
+            return String.format(Locale.ROOT, pct < 0 ? leftPctFmt : rightPctFmt, Math.abs(pct));
         });
         balanceSlider.setListener(val -> {
             if (syncingUi) return;
@@ -795,7 +823,7 @@ final class AdvancedAudioBottomSheet {
         rightPane.addView(balanceSlider, sliderLp(0));
 
         widthSlider = new SleekSliderView(activity, dark,
-                ru ? "Ширина стерео" : "Stereo Width", 0f, 2f, 0.02f, 1f, false,
+                s("morphe_audio_stereo_width", "Stereo Width"), 0f, 2f, 0.02f, 1f, false,
                 v -> Math.round(v * 100f) + "%");
         widthSlider.setListener(val -> {
             if (syncingUi) return;
@@ -808,7 +836,7 @@ final class AdvancedAudioBottomSheet {
         rightPane.addView(widthSlider, sliderLp(4));
 
         monoSwitch = makeStyledSwitch();
-        LinearLayout monoRow = makeSwitchRow(ru ? "Моно" : "Mono", null, monoSwitch, checked -> {
+        LinearLayout monoRow = makeSwitchRow(s("morphe_audio_mono", "Mono"), null, monoSwitch, checked -> {
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.mono = checked;
             AudioSettingsSnapshot next = b.build();
@@ -819,7 +847,7 @@ final class AdvancedAudioBottomSheet {
         rightPane.addView(monoRow);
 
         reverbSlider = new SleekSliderView(activity, dark,
-                ru ? "Реверберация" : "Reverb", 0f, 1f, 0.01f, 0f, false,
+                s("morphe_audio_reverb", "Reverb"), 0f, 1f, 0.01f, 0f, false,
                 v -> Math.round(v * 100f) + "%");
         reverbSlider.setListener(val -> {
             if (syncingUi) return;
@@ -833,7 +861,7 @@ final class AdvancedAudioBottomSheet {
         rightPane.addView(reverbSlider, sliderLp(4));
 
         roomSizeSlider = new SleekSliderView(activity, dark,
-                ru ? "Размер комнаты" : "Room Size", 0f, 1f, 0.01f, 0.5f, false,
+                s("morphe_audio_room_size", "Room Size"), 0f, 1f, 0.01f, 0.5f, false,
                 v -> Math.round(v * 100f) + "%");
         roomSizeSlider.setListener(val -> {
             if (syncingUi) return;
@@ -845,7 +873,7 @@ final class AdvancedAudioBottomSheet {
         });
         rightPane.addView(roomSizeSlider, sliderLp(4));
 
-        roomVisualizer = new RoomVisualizer3DView(activity, dark, ru);
+        roomVisualizer = new RoomVisualizer3DView(activity, dark);
         LinearLayout.LayoutParams roomLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         roomLp.topMargin = dp(8);
@@ -870,11 +898,11 @@ final class AdvancedAudioBottomSheet {
 
         LinearLayout cfCard = makeCard();
         crossfadeSlider = new SleekSliderView(activity, dark,
-                ru ? "Кроссфейд" : "Crossfade", 0f, 15f, 1f, 0f, false,
+                s("morphe_audio_crossfade", "Crossfade"), 0f, 15f, 1f, 0f, false,
                 v -> {
-                    int s = Math.round(v);
-                    if (s == 0) return ru ? "Выкл" : "Off";
-                    return s + (ru ? " с" : " s");
+                    int sec = Math.round(v);
+                    if (sec == 0) return offLabel;
+                    return String.format(Locale.ROOT, secFmt, sec);
                 });
         crossfadeSlider.setListener(val -> {
             if (syncingUi) return;
@@ -888,9 +916,8 @@ final class AdvancedAudioBottomSheet {
         LinearLayout silCard = makeCard();
         skipSilenceSwitch = makeStyledSwitch();
         silCard.addView(makeSwitchRow(
-                ru ? "Пропуск тишины" : "Skip Silence",
-                ru ? "Бережно пропускает длинные пустые паузы (< -58 дБ, от 1.2 с)"
-                        : "Gently skips long dead-air gaps (< -58 dB, > 1.2s)",
+                s("morphe_audio_skip_silence", "Skip Silence"),
+                s("morphe_audio_skip_silence_sub", "Gently skips long dead-air gaps (< -58 dB, > 1.2s)"),
                 skipSilenceSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.skipSilenceEnabled = checked;
@@ -901,7 +928,7 @@ final class AdvancedAudioBottomSheet {
         LinearLayout normCard = makeCard();
         loudnessSwitch = makeStyledSwitch();
         normCard.addView(makeSwitchRow(
-                ru ? "Нормализация громкости" : "Loudness Normalization",
+                s("morphe_audio_loudness_norm", "Loudness Normalization"),
                 null, loudnessSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.loudnessNormEnabled = checked;
@@ -909,7 +936,7 @@ final class AdvancedAudioBottomSheet {
                     lufsSlider.setEnabled(checked);
                 }));
         lufsSlider = new SleekSliderView(activity, dark,
-                ru ? "Целевой LUFS" : "Target LUFS", -24f, -6f, 0.5f, -14f, false,
+                s("morphe_audio_target_lufs", "Target LUFS"), -24f, -6f, 0.5f, -14f, false,
                 v -> String.format(Locale.ROOT, "%.1f LUFS", v));
         lufsSlider.setListener(val -> {
             if (syncingUi) return;
@@ -921,13 +948,13 @@ final class AdvancedAudioBottomSheet {
         col.addView(normCard, cardParams());
 
         LinearLayout resCard = makeCard();
-        resCard.addView(makeText(ru ? "Передискретизация" : "Resampling", 14, textPrimary, true));
+        resCard.addView(makeText(s("morphe_audio_resampling", "Resampling"), 14, textPrimary, true));
 
         int activeInSr = AudioDspProcessor.getActiveInputSampleRate();
         String devDesc = CubicResampler.describeActiveOutputDevice(app);
         String infoTxt = activeInSr > 0
-                ? (devDesc + (ru ? " • Источник: " : " • Source: ")
-                + (activeInSr / 1000f) + (ru ? " кГц" : " kHz"))
+                ? (devDesc + s("morphe_audio_source_prefix", " • Source: ")
+                + (activeInSr / 1000f) + " " + khzUnit)
                 : devDesc;
         TextView resampleInfoLabel = makeText(infoTxt, 11.5f, textSecondary, false);
         LinearLayout.LayoutParams riLp = new LinearLayout.LayoutParams(
@@ -947,10 +974,11 @@ final class AdvancedAudioBottomSheet {
         rates[0] = 0;
         System.arraycopy(CubicResampler.CANDIDATE_RATES, 0, rates, 1, CubicResampler.CANDIDATE_RATES.length);
 
+        String autoLabel = s("morphe_audio_auto", "Auto");
         for (int i = 0; i < rates.length; i++) {
             final int rate = rates[i];
             boolean supported = rate == 0 || CubicResampler.isRateSupported(app, rate, 2, 2);
-            String label = rate == 0 ? (ru ? "Авто" : "Auto") : formatKhz(rate);
+            String label = rate == 0 ? autoLabel : formatKhz(rate);
             TextView chip = makeText(label, 12, textPrimary, true);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(4), dp(7), dp(4), dp(7));
@@ -988,7 +1016,7 @@ final class AdvancedAudioBottomSheet {
         LinearLayout enhCard = makeCard();
         enhanceMasterSwitch = makeStyledSwitch();
         enhCard.addView(makeSwitchRow(
-                ru ? "Улучшение звука" : "Audio Enhancement",
+                s("morphe_audio_enhancement", "Audio Enhancement"),
                 null, enhanceMasterSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.enhancementEnabled = checked;
@@ -997,7 +1025,7 @@ final class AdvancedAudioBottomSheet {
                 }));
 
         enhanceIntensitySlider = new SleekSliderView(activity, dark,
-                ru ? "Интенсивность" : "Intensity", 0f, 1f, 0.01f, 0.5f, false,
+                s("morphe_audio_intensity", "Intensity"), 0f, 1f, 0.01f, 0.5f, false,
                 v -> Math.round(v * 100f) + "%");
         enhanceIntensitySlider.setListener(val -> {
             if (syncingUi) return;
@@ -1009,8 +1037,8 @@ final class AdvancedAudioBottomSheet {
 
         exciterSwitch = makeStyledSwitch();
         exciterRow = makeSwitchRow(
-                ru ? "1. Гармонический эксайтер" : "1. Harmonic Exciter",
-                ru ? "Генерация высокочастотных гармоник" : "High-frequency harmonic generation",
+                s("morphe_audio_exciter", "1. Harmonic Exciter"),
+                s("morphe_audio_exciter_sub", "High-frequency harmonic generation"),
                 exciterSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.exciterEnabled = checked;
@@ -1020,8 +1048,8 @@ final class AdvancedAudioBottomSheet {
 
         transientSwitch = makeStyledSwitch();
         transientRow = makeSwitchRow(
-                ru ? "2. Формирователь транзиентов" : "2. Transient Shaper",
-                ru ? "Подчёркивание атаки и ударных транзиентов" : "Attack and transient punch shaping",
+                s("morphe_audio_transient", "2. Transient Shaper"),
+                s("morphe_audio_transient_sub", "Attack and transient punch shaping"),
                 transientSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.transientShaperEnabled = checked;
@@ -1031,8 +1059,8 @@ final class AdvancedAudioBottomSheet {
 
         midSideSwitch = makeStyledSwitch();
         midSideRow = makeSwitchRow(
-                ru ? "3. Mid/Side обработка" : "3. Mid/Side Processing",
-                ru ? "Расширение стерео с моно-басом (<130 Гц)" : "Stereo widening with mono bass anchor",
+                s("morphe_audio_mid_side", "3. Mid/Side Processing"),
+                s("morphe_audio_mid_side_sub", "Stereo widening with mono bass anchor"),
                 midSideSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.midSideEnabled = checked;
@@ -1042,8 +1070,8 @@ final class AdvancedAudioBottomSheet {
 
         softKneeSwitch = makeStyledSwitch();
         softKneeRow = makeSwitchRow(
-                ru ? "4. Мягкий лимитер" : "4. Soft-Knee Limiter",
-                ru ? "Финальная мягкая защита от перегрузок" : "Final soft-knee peak protection",
+                s("morphe_audio_soft_knee", "4. Soft-Knee Limiter"),
+                s("morphe_audio_soft_knee_sub", "Final soft-knee peak protection"),
                 softKneeSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.softKneeLimiterEnabled = checked;
@@ -1052,7 +1080,7 @@ final class AdvancedAudioBottomSheet {
         enhCard.addView(softKneeRow);
         col.addView(enhCard, cardParams());
 
-        TextView resetAllBtn = makeText(ru ? "Сбросить всё" : "Reset All", 14, 0xFFFF5252, true);
+        TextView resetAllBtn = makeText(s("morphe_audio_reset_all", "Reset All"), 14, 0xFFFF5252, true);
         resetAllBtn.setGravity(Gravity.CENTER);
         resetAllBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
         GradientDrawable resetBg = rounded(dark ? 0x1CFF5252 : 0x14FF5252, 14);
@@ -1061,13 +1089,13 @@ final class AdvancedAudioBottomSheet {
         resetAllBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             confirmAction(
-                    ru ? "Сбросить все настройки?" : "Reset all settings?",
-                    ru ? "Все параметры эквалайзера, скорости, эффектов и глобальный профиль вернутся к исходным значениям."
-                            : "All EQ, Speed & Pitch, Effects, and Global profile settings will revert to defaults.",
+                    s("morphe_audio_reset_title", "Reset all settings?"),
+                    s("morphe_audio_reset_msg",
+                            "All EQ, Speed & Pitch, Effects, and Global profile settings will revert to defaults."),
                     () -> {
                         AudioSettingsSnapshot def = AudioProfileStore.resetAllToDefaults();
                         syncUiFromSnapshot(def, true);
-                        toast(ru ? "Все настройки сброшены" : "All settings reset");
+                        toast(s("morphe_audio_reset_toast", "All settings reset"));
                     }
             );
         });
@@ -1170,11 +1198,7 @@ final class AdvancedAudioBottomSheet {
     }
 
     private void refreshLinkButton(boolean linked) {
-        if (ru) {
-            linkButton.setText(linked ? "Связаны" : "Раздельно");
-        } else {
-            linkButton.setText(linked ? "Linked" : "Unlinked");
-        }
+        linkButton.setText(linked ? linkedLabel : unlinkedLabel);
         GradientDrawable bg = rounded(linked ? (dark ? 0xFF1A1411 : 0x1CFF6214) : bgButton, 16);
         bg.setStroke(dp(1), linked ? 0xB8FF6214 : btnStroke);
         linkButton.setBackground(bg);
@@ -1723,7 +1747,7 @@ final class AdvancedAudioBottomSheet {
 
     private void promptAddPreset() {
         final EditText input = new EditText(activity);
-        input.setHint(ru ? "Название пресета" : "Preset name");
+        input.setHint(s("morphe_audio_preset_name_hint", "Preset name"));
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setSingleLine(true);
         input.setTextColor(dark ? Color.WHITE : Color.BLACK);
@@ -1740,13 +1764,13 @@ final class AdvancedAudioBottomSheet {
         int theme = dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert
                 : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
         AlertDialog dlg = new AlertDialog.Builder(activity, theme)
-                .setTitle(ru ? "Новый пресет эквалайзера" : "New EQ Preset")
+                .setTitle(s("morphe_audio_preset_new_title", "New EQ Preset"))
                 .setView(wrap)
-                .setNegativeButton(ru ? "Отмена" : "Cancel", null)
-                .setPositiveButton(ru ? "Сохранить" : "Save", (d, w) -> {
+                .setNegativeButton(s("morphe_audio_btn_cancel", "Cancel"), null)
+                .setPositiveButton(s("morphe_audio_btn_save", "Save"), (d, w) -> {
                     String name = input.getText() != null ? input.getText().toString().trim() : "";
                     if (name.isEmpty()) {
-                        toast(ru ? "Введите название" : "Enter a preset name");
+                        toast(s("morphe_audio_preset_enter_name", "Enter a preset name"));
                         return;
                     }
                     AudioProfileStore.EqPreset created = AudioProfileStore.addPresetFromCurrent(name);
@@ -1765,8 +1789,8 @@ final class AdvancedAudioBottomSheet {
         AlertDialog dlg = new AlertDialog.Builder(activity, theme)
                 .setTitle(title)
                 .setMessage(message)
-                .setNegativeButton(ru ? "Отмена" : "Cancel", null)
-                .setPositiveButton(ru ? "Подтвердить" : "Confirm", (d, w) -> onConfirm.run())
+                .setNegativeButton(s("morphe_audio_btn_cancel", "Cancel"), null)
+                .setPositiveButton(s("morphe_audio_btn_confirm", "Confirm"), (d, w) -> onConfirm.run())
                 .create();
         dlg.setOnShowListener(di -> styleAlertButtons(dlg));
         dlg.show();
@@ -1898,9 +1922,8 @@ final class AdvancedAudioBottomSheet {
     }
 
     private String formatKhz(int hz) {
-        String unit = ru ? " кГц" : " kHz";
-        if (hz % 1000 == 0) return (hz / 1000) + unit;
-        return String.format(Locale.ROOT, "%.1f%s", hz / 1000.0, unit);
+        if (hz % 1000 == 0) return (hz / 1000) + " " + khzUnit;
+        return String.format(Locale.ROOT, "%.1f %s", hz / 1000.0, khzUnit);
     }
 
     private void toast(String msg) {

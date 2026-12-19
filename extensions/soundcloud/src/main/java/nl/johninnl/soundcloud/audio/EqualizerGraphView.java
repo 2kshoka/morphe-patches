@@ -16,6 +16,8 @@ import android.view.ViewConfiguration;
 
 import java.util.Locale;
 
+import nl.johninnl.soundcloud.PatchStrings;
+
 /**
  * 10-band vertical graphic equalizer with translucent logarithmic FFT spectrum.
  */
@@ -29,14 +31,11 @@ final class EqualizerGraphView extends View {
     private static final float MAX_DB = 12f;
     private static final int ACCENT = 0xFFFF6214;
     private static final int BANDS = AudioSettingsSnapshot.NUM_BANDS;
-    private static final String[] RU_LABELS = {
-            "31", "62", "125", "250", "500", "1к", "2к", "4к", "8к", "16к"
-    };
 
     private final float density;
     private final int touchSlop;
-    private final boolean dark;
-    private final boolean ru;
+    private final String dbUnit;
+    private final String[] freqLabels;
 
     private final float[] bandsDb = new float[BANDS];
     private final float[] targetVisual = new float[BANDS];
@@ -119,8 +118,11 @@ final class EqualizerGraphView extends View {
 
     EqualizerGraphView(Context context, boolean dark) {
         super(context);
-        this.dark = dark;
-        this.ru = AudioProfileStore.isRussian(context);
+        this.dbUnit = PatchStrings.get(context, "morphe_audio_db_unit", "dB");
+        String k = PatchStrings.get(context, "morphe_audio_k_suffix", "k");
+        this.freqLabels = new String[]{
+                "31", "62", "125", "250", "500", "1" + k, "2" + k, "4" + k, "8" + k, "16" + k
+        };
         this.density = context.getResources().getDisplayMetrics().density;
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
@@ -299,7 +301,6 @@ final class EqualizerGraphView extends View {
         }
         canvas.drawPath(eqCurvePath, eqCurvePaint);
 
-        String[] labels = ru ? RU_LABELS : AudioSettingsSnapshot.BAND_LABELS;
         for (int i = 0; i < BANDS; i++) {
             float x = sliderX[i];
             float y = sliderY[i];
@@ -314,14 +315,14 @@ final class EqualizerGraphView extends View {
             canvas.drawCircle(x, y, r, thumbOuterPaint);
             canvas.drawCircle(x, y, r * 0.42f, thumbInnerPaint);
 
-            canvas.drawText(labels[i], x, plotBottom + 16f * density, freqLabelPaint);
+            canvas.drawText(freqLabels[i], x, plotBottom + 16f * density, freqLabelPaint);
         }
 
         if (activeBand >= 0 && activeBand < BANDS) {
             float bx = sliderX[activeBand];
             float by = Math.max(plotTop + 14f * density, sliderY[activeBand] - 18f * density);
             String txt = String.format(Locale.ROOT,
-                    (bandsDb[activeBand] >= 0 ? "+%.1f " : "%.1f ") + (ru ? "дБ" : "dB"),
+                    (bandsDb[activeBand] >= 0 ? "+%.1f " : "%.1f ") + dbUnit,
                     bandsDb[activeBand]);
             float tw = badgeTextPaint.measureText(txt) + 12f * density;
             float th = 19f * density;

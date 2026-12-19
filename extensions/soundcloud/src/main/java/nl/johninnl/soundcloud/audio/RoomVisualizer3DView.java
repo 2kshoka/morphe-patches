@@ -11,6 +11,8 @@ import android.view.View;
 
 import java.util.Locale;
 
+import nl.johninnl.soundcloud.PatchStrings;
+
 /**
  * Interactive 3D perspective acoustic room visualizer.
  */
@@ -19,7 +21,8 @@ final class RoomVisualizer3DView extends View {
     private static final int ACCENT = 0xFFFF6214;
     private final float density;
     private final boolean dark;
-    private final boolean ru;
+    private final String dimFmt;
+    private final Locale dimLocale;
 
     private float roomSize = 0.5f;
     private float reverbWet = 0f;
@@ -70,10 +73,11 @@ final class RoomVisualizer3DView extends View {
         }
     };
 
-    RoomVisualizer3DView(Context context, boolean dark, boolean ru) {
+    RoomVisualizer3DView(Context context, boolean dark) {
         super(context);
         this.dark = dark;
-        this.ru = ru;
+        this.dimFmt = PatchStrings.get(context, "morphe_audio_room_dim_fmt", "%1$.1f × %2$.1f m");
+        this.dimLocale = PatchStrings.getActiveLocale(context);
         this.density = context.getResources().getDisplayMetrics().density;
 
         bgPaint.setStyle(Paint.Style.FILL);
@@ -259,8 +263,7 @@ final class RoomVisualizer3DView extends View {
         }
 
         float meters = (float) (2.5 + 29.5 * Math.pow(roomSize, 1.35));
-        String dimTxt = String.format(Locale.ROOT,
-                ru ? "%.1f × %.1f м" : "%.1f × %.1f m", meters, meters);
+        String dimTxt = String.format(dimLocale != null ? dimLocale : Locale.ROOT, dimFmt, meters, meters);
         float tw = badgeTextPaint.measureText(dimTxt) + 12f * density;
         float th = 18f * density;
         float bx2 = w - 8f * density;

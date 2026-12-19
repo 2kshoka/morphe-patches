@@ -14,6 +14,8 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 
 import java.util.Locale;
 
+import nl.johninnl.soundcloud.PatchStrings;
+
 /**
  * Full-height dual vertical sliders for Speed and Pitch (0.25x .. 4.00x, log center 1.00x).
  */
@@ -30,8 +32,8 @@ final class SpeedPitchDualSliderView extends View {
     private static final int ACCENT = 0xFFFF6214;
 
     private final float density;
-    private final boolean dark;
-    private final boolean ru;
+    private final String speedLabel;
+    private final String pitchLabel;
     private Listener listener;
 
     private float speed = 1.0f;
@@ -108,10 +110,10 @@ final class SpeedPitchDualSliderView extends View {
         }
     };
 
-    SpeedPitchDualSliderView(Context context, boolean dark, boolean ru) {
+    SpeedPitchDualSliderView(Context context, boolean dark) {
         super(context);
-        this.dark = dark;
-        this.ru = ru;
+        this.speedLabel = PatchStrings.get(context, "morphe_audio_speed", "Speed");
+        this.pitchLabel = PatchStrings.get(context, "morphe_audio_pitch", "Pitch");
         this.density = context.getResources().getDisplayMetrics().density;
 
         trackPaint.setStrokeWidth(3.0f * density);
@@ -262,8 +264,8 @@ final class SpeedPitchDualSliderView extends View {
         canvas.drawText(String.format(Locale.ROOT, "%.2fx", speed), xLeft, 15f * density, valPaint);
         canvas.drawText(String.format(Locale.ROOT, "%.2fx", pitch), xRight, 15f * density, valPaint);
 
-        canvas.drawText(ru ? "Скорость" : "Speed", xLeft, yBot + 18f * density, lblPaint);
-        canvas.drawText(ru ? "Тон" : "Pitch", xRight, yBot + 18f * density, lblPaint);
+        canvas.drawText(speedLabel, xLeft, yBot + 18f * density, lblPaint);
+        canvas.drawText(pitchLabel, xRight, yBot + 18f * density, lblPaint);
 
         float r = thumbR * (1.0f + 0.14f * pressFrac);
         if (mergeFrac <= 0.01f) {
