@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.11.1",
+  "version": "1.12.0-dev.1",
   "patches": [
     {
       "name": "AMOLED dark theme",
@@ -343,6 +343,40 @@
       "options": []
     },
     {
+      "name": "Japanese language",
+      "description": "Adds support for Japanese UI resources and known server-provided interface labels, preserves content titles, and enables Japanese in app locale selection.",
+      "default": false,
+      "category": "Languages",
+      "compatiblePackages": [
+        {
+          "packageName": "com.soundcloud.android",
+          "name": "SoundCloud",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": null,
+          "signatures": [
+            "aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2"
+          ],
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "2026.12.04-release",
+              "versionCodes": {
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
+              },
+              "isExperimental": false,
+              "minSdk": 29,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
       "name": "Liquid glass tab bar",
       "description": "Replaces SoundCloud's bottom navigation bar and mini-player with a full-width Liquid Glass bar featuring real-time backdrop blur, refraction and RGB dispersion.",
       "default": false,
@@ -447,8 +481,8 @@
     {
       "name": "Russian language",
       "description": "Adds support for Russian UI resources and known server-provided interface labels, preserves content titles, and enables russian in app locale selection.",
-      "default": true,
-      "category": "Interface",
+      "default": false,
+      "category": "Languages",
       "compatiblePackages": [
         {
           "packageName": "com.soundcloud.android",
@@ -551,6 +585,40 @@
       "description": "Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, Google romanization, 0.1s sync offset, slowed/speed-up sync, and built-in LRC editor.",
       "default": true,
       "category": "Playback & Features",
+      "compatiblePackages": [
+        {
+          "packageName": "com.soundcloud.android",
+          "name": "SoundCloud",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": null,
+          "signatures": [
+            "aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2"
+          ],
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "2026.12.04-release",
+              "versionCodes": {
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
+              },
+              "isExperimental": false,
+              "minSdk": 29,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "Vietnamese language",
+      "description": "Adds support for Vietnamese UI resources and known server-provided interface labels, preserves content titles, and enables Vietnamese in app locale selection.",
+      "default": false,
+      "category": "Languages",
       "compatiblePackages": [
         {
           "packageName": "com.soundcloud.android",

@@ -1,3 +1,11 @@
+## [1.12.0-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.11.1...v1.12.0-dev.1) (2026-12-19)
+
+### ✨ New Features
+
+* 1.12.0 test ([4e65af1](https://github.com/2kshoka/morphe-patches/commit/4e65af17e926a5aecfee668f8488099b9f4c4ad6))
+* 1.12.0 test ([146b810](https://github.com/2kshoka/morphe-patches/commit/146b81004b32d26c11d92cdf146ca9af994dd238))
+* 1.12.0 test ([a07137b](https://github.com/2kshoka/morphe-patches/commit/a07137b7cf896e99087567a992d2e3c3c22ad82a))
+
 ## [1.11.1](https://github.com/2kshoka/morphe-patches/compare/v1.11.0...v1.11.1) (2026-12-17)
 
 ### 🐛 Bug Fixes
