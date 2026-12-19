@@ -48,11 +48,21 @@ expected = sorted([
     "Liquid glass tab bar",
     "Smooth Waveform",
     "Russian language",
+    "Japanese language",
+    "Vietnamese language",
     "Sleep timer in track menu",
 ])
 assert names == expected, f"Unexpected patch list: {names} != {expected}"
 non_default = sorted(p["name"] for p in patches if not p.get("default"))
-expected_opt_in = ["Hide Cast icon", "Hide Message icon", "Liquid glass tab bar", "Realtime miniplayer audio visualizer"]
+expected_opt_in = [
+"Hide Cast icon",
+"Hide Message icon",
+"Liquid glass tab bar",
+"Realtime miniplayer audio visualizer",
+"Russian language",
+"Japanese language",
+"Vietnamese language"
+]
 assert non_default == expected_opt_in, f"Expected opt-in patches {expected_opt_in}, found: {non_default}"
 print(f"Verified {len(patches)} patches in patches-list.json (8 default=true, 2 opt-in, version={data.get('version')})")
 PY
