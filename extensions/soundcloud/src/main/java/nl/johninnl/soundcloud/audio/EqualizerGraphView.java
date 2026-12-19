@@ -17,8 +17,7 @@ import android.view.ViewConfiguration;
 import java.util.Locale;
 
 /**
- * 10-band vertical graphic equalizer with translucent logarithmic FFT spectrum,
- * smooth animated fader interpolation, snap-to-step on release, and Magnetic Bands coupling.
+ * 10-band vertical graphic equalizer with translucent logarithmic FFT spectrum.
  */
 final class EqualizerGraphView extends View {
 
@@ -39,9 +38,9 @@ final class EqualizerGraphView extends View {
     private final boolean dark;
     private final boolean ru;
 
-    private final float[] bandsDb = new float[BANDS];       // snapped logical values
-    private final float[] targetVisual = new float[BANDS];  // continuous during drag, snapped on release
-    private final float[] displayBands = new float[BANDS];  // smoothly animated positions
+    private final float[] bandsDb = new float[BANDS];
+    private final float[] targetVisual = new float[BANDS];
+    private final float[] displayBands = new float[BANDS];
     private final float[] startBands = new float[BANDS];
     private final float[] sliderX = new float[BANDS];
     private final float[] sliderY = new float[BANDS];
@@ -121,7 +120,7 @@ final class EqualizerGraphView extends View {
     EqualizerGraphView(Context context, boolean dark) {
         super(context);
         this.dark = dark;
-        this.ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        this.ru = AudioProfileStore.isRussian(context);
         this.density = context.getResources().getDisplayMetrics().density;
         this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
@@ -427,7 +426,6 @@ final class EqualizerGraphView extends View {
                         notifyChanged();
                     }
                 }
-                // Snap visual targets to discrete steps cleanly on release
                 System.arraycopy(bandsDb, 0, targetVisual, 0, BANDS);
                 bandsNeedAnim = true;
                 ensureLoopRunning();

@@ -6,6 +6,7 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
@@ -14,12 +15,11 @@ import java.nio.ByteBuffer;
 
 /**
  * Bridge between SoundCloud's hooked bytecode and our pure-Java DSP / Crossfade / UI engine.
- * Stub methods marked "REWRITTEN IN BYTECODE" have non-constant dummy bodies so D8/R8
- * keeps their signatures intact, and are completely replaced by AdvancedAudioSettingsPatch.
  */
 @SuppressWarnings("unused")
 public final class PlaybackBridge {
 
+    private static final long SPEED_COALESCE_MS = 95L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static volatile Context appContext;
@@ -33,10 +33,14 @@ public final class PlaybackBridge {
     private static volatile Field mediaMetadataBundleField;
     private static volatile boolean mediaMetadataBundleSearched;
 
+    private static long lastSpeedApplyMs;
+    private static WeakReference<Object> lastSpeedExoRef = new WeakReference<>(null);
+    private static float lastAppliedSpeed = -1f;
+    private static float lastAppliedPitch = -1f;
+    private static final Runnable SPEED_APPLY_TASK = PlaybackBridge::applySpeedAndPitchNow;
+
     private PlaybackBridge() {
     }
-
-    // ---------------- Lifecycle & UI Entry ----------------
 
     public static void attachApplication(Application app) {
         if (app == null) return;
@@ -95,8 +99,6 @@ public final class PlaybackBridge {
         });
     }
 
-    // ---------------- Media3 AudioProcessor Chain ----------------
-
     public static Object[] prependDspProcessor(Object[] orig) {
         Class<?> iface = (orig != null && orig.length >= 0)
                 ? orig.getClass().getComponentType()
@@ -117,8 +119,6 @@ public final class PlaybackBridge {
         return extended;
     }
 
-    // ---------------- Playback Lifecycle Hooks ----------------
-
     public static void onPlay(Object baseExoPlayer, Object playbackItem) {
         if (baseExoPlayer == null) return;
         activeBaseExo = new WeakReference<>(baseExoPlayer);
@@ -127,6 +127,10 @@ public final class PlaybackBridge {
         if (urn != null) {
             lastTrackUrn = urn;
             if (isNewTrack) {
+                lastSpeedExoRef.clear();
+                lastAppliedSpeed = -1f;
+                lastAppliedPitch = -1f;
+                WsolaBridge.onSeekOrTrackChange();
                 AudioDspProcessor.notifyNewTrackAll();
                 AudioProfileStore.onTrackChanged(urn);
             }
@@ -136,17 +140,18 @@ public final class PlaybackBridge {
 
     public static void onAfterPlay(Object baseExoPlayer) {
         if (baseExoPlayer == null) return;
-        applySpeedAndPitchToBase(baseExoPlayer);
+        applySpeedAndPitchToBase(baseExoPlayer, true);
         CrossfadeController.onAfterPlay(baseExoPlayer);
     }
 
     public static void onNativeSetPlaybackSpeed(Object baseExoPlayer) {
         if (baseExoPlayer == null) return;
-        applySpeedAndPitchToBase(baseExoPlayer);
+        applySpeedAndPitchToBase(baseExoPlayer, true);
     }
 
     public static void onSeek(Object baseExoPlayer, long posMs) {
         if (baseExoPlayer != null) {
+            WsolaBridge.onSeekOrTrackChange();
             CrossfadeController.onSeek();
         }
     }
@@ -160,7 +165,7 @@ public final class PlaybackBridge {
     public static void onResume(Object baseExoPlayer) {
         if (baseExoPlayer != null) {
             CrossfadeController.onResume();
-            applySpeedAndPitchToBase(baseExoPlayer);
+            applySpeedAndPitchToBase(baseExoPlayer, true);
         }
     }
 
@@ -181,7 +186,7 @@ public final class PlaybackBridge {
         if (base != null) {
             CrossfadeController.onStateChanged(base, playWhenReady, state);
             if (playWhenReady && state == 3) {
-                applySpeedAndPitchToBase(base);
+                applySpeedAndPitchToBase(base, false);
             }
         }
     }
@@ -267,10 +272,7 @@ public final class PlaybackBridge {
             boolean sampleRateChanged
     ) {
         if (speedOrPitchChanged) {
-            MAIN.post(() -> {
-                Object base = activeBaseExo.get();
-                if (base != null) applySpeedAndPitchToBase(base);
-            });
+            scheduleSpeedAndPitchUpdate(AudioProfileStore.isAbBypass());
         }
         if (sampleRateChanged) {
             MAIN.post(() -> {
@@ -279,23 +281,64 @@ public final class PlaybackBridge {
                 Object exo = getExoPlayerFromBase(base);
                 if (exo == null) return;
                 long pos = getExoPosition(exo);
-                // Reprepare only when track is already playing/ready (not mid-initial play setup)
                 if (pos > 0L) {
                     reprepareCurrentExo(exo, pos);
-                    applySpeedAndPitchToBase(base);
+                    applySpeedAndPitchToBase(base, true);
                 }
             });
         }
         MAIN.post(CrossfadeController::onSettingsChanged);
     }
 
-    private static void applySpeedAndPitchToBase(Object baseExoPlayer) {
+    static void commitSpeedAndPitch() {
+        scheduleSpeedAndPitchUpdate(true);
+    }
+
+    private static void scheduleSpeedAndPitchUpdate(boolean immediate) {
+        MAIN.removeCallbacks(SPEED_APPLY_TASK);
+        if (immediate) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                applySpeedAndPitchNow();
+            } else {
+                MAIN.post(SPEED_APPLY_TASK);
+            }
+            return;
+        }
+        long elapsed = SystemClock.uptimeMillis() - lastSpeedApplyMs;
+        if (elapsed >= SPEED_COALESCE_MS) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                applySpeedAndPitchNow();
+            } else {
+                MAIN.post(SPEED_APPLY_TASK);
+            }
+        } else {
+            MAIN.postDelayed(SPEED_APPLY_TASK, SPEED_COALESCE_MS - elapsed);
+        }
+    }
+
+    private static void applySpeedAndPitchNow() {
+        Object base = activeBaseExo.get();
+        if (base != null) {
+            applySpeedAndPitchToBase(base, false);
+        }
+    }
+
+    private static void applySpeedAndPitchToBase(Object baseExoPlayer, boolean force) {
         try {
             Object exo = getExoPlayerFromBase(baseExoPlayer);
             if (exo == null) return;
             AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
             float speed = AudioProfileStore.isAbBypass() ? 1.0f : s.speed;
             float pitch = AudioProfileStore.isAbBypass() ? 1.0f : s.pitch;
+            if (!force && exo == lastSpeedExoRef.get()
+                    && Math.abs(speed - lastAppliedSpeed) < 0.0005f
+                    && Math.abs(pitch - lastAppliedPitch) < 0.0005f) {
+                return;
+            }
+            lastSpeedApplyMs = SystemClock.uptimeMillis();
+            lastSpeedExoRef = new WeakReference<>(exo);
+            lastAppliedSpeed = speed;
+            lastAppliedPitch = pitch;
             setExoPlaybackParams(exo, speed, pitch);
         } catch (Throwable ignored) {
         }

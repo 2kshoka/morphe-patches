@@ -15,11 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Persistent storage for:
- * 1) Global audio configuration profile,
- * 2) Per-track full audio configuration profiles (prioritized over global),
- * 3) Deletable & user-creatable EQ presets (storing full Equalizer tab state),
- * 4) Live active session snapshot & A/B bypass state.
+ * Persistent storage for global, per-track audio profiles, EQ presets, and live DSP snapshot.
  */
 public final class AudioProfileStore {
 
@@ -142,6 +138,25 @@ public final class AudioProfileStore {
     private AudioProfileStore() {
     }
 
+    public static boolean isRussian(Context context) {
+        Context ctx = context != null ? context : PlaybackBridge.getAppContext();
+        if (ctx != null) {
+            try {
+                Locale loc = ctx.getResources().getConfiguration().getLocales().get(0);
+                if (loc != null) {
+                    return "ru".equalsIgnoreCase(loc.getLanguage());
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
+    }
+
+    public static String getPresetDisplayName(Context context, EqPreset preset) {
+        if (preset == null) return "";
+        return localizedBuiltInName(preset.id, preset.name, isRussian(context));
+    }
+
     public static void init(Context context) {
         if (context == null) return;
         synchronized (LOCK) {
@@ -171,7 +186,6 @@ public final class AudioProfileStore {
     private static void loadAllLocked() {
         if (prefs == null) return;
 
-        // 1. Global profile
         String globalRaw = prefs.getString(KEY_GLOBAL_PROFILE, null);
         if (globalRaw != null && !globalRaw.isEmpty()) {
             try {
@@ -183,7 +197,6 @@ public final class AudioProfileStore {
             globalProfile = AudioSettingsSnapshot.defaults();
         }
 
-        // 2. Per-track profiles
         trackProfiles.clear();
         String tracksRaw = prefs.getString(KEY_TRACK_PROFILES, null);
         if (tracksRaw != null && !tracksRaw.isEmpty()) {
@@ -201,7 +214,6 @@ public final class AudioProfileStore {
             }
         }
 
-        // 3. Presets
         presets.clear();
         boolean seeded = prefs.getBoolean(KEY_PRESETS_INIT, false);
         String presetsRaw = prefs.getString(KEY_PRESETS, null);
@@ -226,74 +238,63 @@ public final class AudioProfileStore {
     }
 
     private static void seedBuiltInPresetsLocked() {
-        boolean ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        boolean ru = isRussian(null);
         presets.clear();
-        presets.add(preset("bass_boost", ru ? "Бас буст" : "Bass Boost",
+        presets.add(preset("bass_boost", localizedBuiltInName("bass_boost", "Bass Boost", ru),
                 new float[]{6.5f, 5.5f, 4.0f, 1.5f, 0f, 0f, 0f, 0.5f, 1.0f, 1.5f}, -1.5f, 4.0f));
-        presets.add(preset("flat", ru ? "Флэт" : "Flat",
+        presets.add(preset("flat", localizedBuiltInName("flat", "Flat", ru),
                 new float[]{0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f}, 0f, 0f));
-        presets.add(preset("deep_sub", ru ? "Глубокий бас" : "Deep Sub",
+        presets.add(preset("deep_sub", localizedBuiltInName("deep_sub", "Deep Sub", ru),
                 new float[]{8.0f, 6.0f, 2.5f, 0f, -1.0f, -0.5f, 0f, 1.0f, 2.0f, 2.0f}, -2.0f, 6.0f));
-        presets.add(preset("vocal", ru ? "Вокал" : "Vocal Clarity",
+        presets.add(preset("vocal", localizedBuiltInName("vocal", "Vocal Clarity", ru),
                 new float[]{-2.5f, -1.5f, -0.5f, 1.5f, 3.5f, 4.5f, 4.0f, 2.5f, 1.0f, 0f}, 0f, 0f));
-        presets.add(preset("edm", ru ? "Электроника" : "Electronic",
+        presets.add(preset("edm", localizedBuiltInName("edm", "Electronic", ru),
                 new float[]{6.0f, 4.5f, 2.0f, 0f, -1.5f, 0.5f, 2.0f, 3.5f, 5.0f, 5.5f}, -1.5f, 2.5f));
-        presets.add(preset("hiphop", ru ? "Хип-хоп" : "Hip-Hop",
+        presets.add(preset("hiphop", localizedBuiltInName("hiphop", "Hip-Hop", ru),
                 new float[]{6.5f, 5.0f, 3.0f, 1.0f, -1.0f, -1.0f, 1.0f, 2.0f, 3.0f, 3.5f}, -1.5f, 3.0f));
-        presets.add(preset("rock", ru ? "Рок" : "Rock",
+        presets.add(preset("rock", localizedBuiltInName("rock", "Rock", ru),
                 new float[]{4.5f, 3.5f, 2.0f, 0.5f, -1.0f, -0.5f, 1.5f, 3.0f, 4.0f, 4.5f}, -1.0f, 1.0f));
-        presets.add(preset("pop", ru ? "Поп" : "Pop",
+        presets.add(preset("pop", localizedBuiltInName("pop", "Pop", ru),
                 new float[]{-1.0f, 1.5f, 3.0f, 3.5f, 2.0f, 0f, -1.0f, -0.5f, 1.5f, 2.5f}, -0.5f, 1.0f));
-        presets.add(preset("jazz", ru ? "Джаз" : "Jazz",
+        presets.add(preset("jazz", localizedBuiltInName("jazz", "Jazz", ru),
                 new float[]{3.0f, 2.0f, 1.0f, 2.0f, -1.0f, -1.0f, 0f, 1.5f, 2.5f, 3.0f}, 0f, 0f));
-        presets.add(preset("acoustic", ru ? "Акустика" : "Acoustic",
+        presets.add(preset("acoustic", localizedBuiltInName("acoustic", "Acoustic", ru),
                 new float[]{2.5f, 2.0f, 1.5f, 1.0f, 1.5f, 1.0f, 2.0f, 3.0f, 3.5f, 2.5f}, 0f, 0f));
-        presets.add(preset("lofi", ru ? "Lo-Fi тёплый" : "Lo-Fi Warm",
+        presets.add(preset("lofi", localizedBuiltInName("lofi", "Lo-Fi Warm", ru),
                 new float[]{3.0f, 3.5f, 2.5f, 1.5f, 0.5f, -0.5f, -1.5f, -3.5f, -5.0f, -6.5f}, 0f, 1.5f));
-        presets.add(preset("late_night", ru ? "Ночной" : "Late Night",
+        presets.add(preset("late_night", localizedBuiltInName("late_night", "Late Night", ru),
                 new float[]{3.5f, 2.5f, 1.0f, 0.5f, 0f, 0.5f, 1.0f, 0f, -1.5f, -2.5f}, 0f, 2.0f));
     }
 
     private static void migratePresetsV2Locked() {
-        boolean ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
         int flatIdx = -1;
         int bassIdx = -1;
         for (int i = 0; i < presets.size(); i++) {
             EqPreset p = presets.get(i);
             if ("flat".equals(p.id)) flatIdx = i;
             if ("bass_boost".equals(p.id)) bassIdx = i;
-            if (ru) {
-                String ruName = localizedBuiltInName(p.id, p.name);
-                if (!ruName.equals(p.name)) {
-                    presets.set(i, new EqPreset(
-                            p.id, ruName, p.bandsDb, p.preampDb, p.bassBoostDb,
-                            p.compressorEnabled, p.compThresholdDb, p.compRatio,
-                            p.compMakeupDb, p.limiterEnabled, p.limiterCeilingDb
-                    ));
-                }
-            }
         }
         if (flatIdx == 0 && bassIdx == 1) {
             EqPreset f = presets.get(0);
             presets.set(0, presets.get(1));
             presets.set(1, f);
+            savePresetsLocked(true);
         }
-        savePresetsLocked(true);
     }
 
-    private static String localizedBuiltInName(String id, String fallback) {
-        if ("flat".equals(id)) return "Флэт";
-        if ("bass_boost".equals(id)) return "Бас буст";
-        if ("deep_sub".equals(id)) return "Глубокий бас";
-        if ("vocal".equals(id)) return "Вокал";
-        if ("edm".equals(id)) return "Электроника";
-        if ("hiphop".equals(id)) return "Хип-хоп";
-        if ("rock".equals(id)) return "Рок";
-        if ("pop".equals(id)) return "Поп";
-        if ("jazz".equals(id)) return "Джаз";
-        if ("acoustic".equals(id)) return "Акустика";
-        if ("lofi".equals(id)) return "Lo-Fi тёплый";
-        if ("late_night".equals(id)) return "Ночной";
+    private static String localizedBuiltInName(String id, String fallback, boolean ru) {
+        if ("flat".equals(id)) return ru ? "Флэт" : "Flat";
+        if ("bass_boost".equals(id)) return ru ? "Бас буст" : "Bass Boost";
+        if ("deep_sub".equals(id)) return ru ? "Глубокий бас" : "Deep Sub";
+        if ("vocal".equals(id)) return ru ? "Вокал" : "Vocal Clarity";
+        if ("edm".equals(id)) return ru ? "Электроника" : "Electronic";
+        if ("hiphop".equals(id)) return ru ? "Хип-хоп" : "Hip-Hop";
+        if ("rock".equals(id)) return ru ? "Рок" : "Rock";
+        if ("pop".equals(id)) return ru ? "Поп" : "Pop";
+        if ("jazz".equals(id)) return ru ? "Джаз" : "Jazz";
+        if ("acoustic".equals(id)) return ru ? "Акустика" : "Acoustic";
+        if ("lofi".equals(id)) return ru ? "Lo-Fi тёплый" : "Lo-Fi Warm";
+        if ("late_night".equals(id)) return ru ? "Ночной" : "Late Night";
         return fallback;
     }
 

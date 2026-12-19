@@ -15,8 +15,7 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import java.util.Locale;
 
 /**
- * Full-height dual vertical sliders for Speed and Pitch (0.25x .. 4.00x, log center 1.00x),
- * with smooth animated tracking, snap-to-step on release, and merging thumbs when linked.
+ * Full-height dual vertical sliders for Speed and Pitch (0.25x .. 4.00x, log center 1.00x).
  */
 final class SpeedPitchDualSliderView extends View {
 
@@ -181,6 +180,7 @@ final class SpeedPitchDualSliderView extends View {
             targetPitchVis = speed;
             displayPitch = speed;
             if (listener != null) listener.onValuesChanged(speed, pitch);
+            PlaybackBridge.commitSpeedAndPitch();
         }
 
         linkAnimator = ValueAnimator.ofFloat(0f, 1f);
@@ -205,6 +205,10 @@ final class SpeedPitchDualSliderView extends View {
     protected void onDetachedFromWindow() {
         animating = false;
         removeCallbacks(animTick);
+        if (linkAnimator != null) {
+            linkAnimator.cancel();
+            linkAnimator = null;
+        }
         super.onDetachedFromWindow();
     }
 
@@ -358,6 +362,7 @@ final class SpeedPitchDualSliderView extends View {
                 }
                 targetSpeedVis = speed;
                 targetPitchVis = pitch;
+                PlaybackBridge.commitSpeedAndPitch();
                 startAnim();
                 return true;
 
@@ -369,12 +374,12 @@ final class SpeedPitchDualSliderView extends View {
     private void applyYContinuous(float y) {
         float continuous = yToMult(y);
         float val = snapStep(continuous);
-        if (Math.abs(val - 1.0f) <= 0.03f) {
+        if (Math.abs(val - 1.0f) <= 0.02f) {
             val = 1.0f;
             continuous = 1.0f;
-        } else if (Math.abs(val - 0.5f) <= 0.015f) {
+        } else if (Math.abs(val - 0.5f) <= 0.012f) {
             val = 0.5f;
-        } else if (Math.abs(val - 2.0f) <= 0.04f) {
+        } else if (Math.abs(val - 2.0f) <= 0.03f) {
             val = 2.0f;
         }
 

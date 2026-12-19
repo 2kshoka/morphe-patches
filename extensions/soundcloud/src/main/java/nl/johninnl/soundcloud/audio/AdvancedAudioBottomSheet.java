@@ -49,7 +49,6 @@ import java.util.Locale;
 
 /**
  * Edge-to-edge AMOLED Bottom Sheet for Advanced Audio Settings.
- * Unified lens-drag / tap / swipe tab state machine ensures animations never break or desync.
  */
 final class AdvancedAudioBottomSheet {
 
@@ -130,6 +129,10 @@ final class AdvancedAudioBottomSheet {
     private Switch transientSwitch;
     private Switch midSideSwitch;
     private Switch softKneeSwitch;
+    private View exciterRow;
+    private View transientRow;
+    private View midSideRow;
+    private View softKneeRow;
 
     private boolean syncingUi;
 
@@ -137,7 +140,7 @@ final class AdvancedAudioBottomSheet {
         this.activity = activity;
         this.app = activity.getApplicationContext();
         this.dark = isDarkTheme(activity);
-        this.ru = "ru".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        this.ru = AudioProfileStore.isRussian(activity);
         this.density = activity.getResources().getDisplayMetrics().density;
 
         this.bgSurface = dark ? 0xFF000000 : 0xFFF7F7FA;
@@ -275,7 +278,6 @@ final class AdvancedAudioBottomSheet {
 
         bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Надпись "Сохр. для трека" / "Save for Track" находится здесь:
         saveTrackButton = makeText(ru ? "Сохр. для трека" : "Save for Track", 12, textPrimary, true);
         saveTrackButton.setGravity(Gravity.CENTER);
         saveTrackButton.setPadding(dp(14), dp(8), dp(14), dp(8));
@@ -377,10 +379,6 @@ final class AdvancedAudioBottomSheet {
         return outerPill;
     }
 
-    /**
-     * Unified single-source-of-truth tab transition updater.
-     * Drives lens position/stretch, tab label blend/scale, AND tab page slides together.
-     */
     private void applyVisualTabProgress(float posF, boolean updatePages, float lensScaleX, float lensScaleY) {
         currentLensPos = posF;
         float clampedLens = Math.max(-0.20f, Math.min(2.20f, posF));
@@ -457,12 +455,10 @@ final class AdvancedAudioBottomSheet {
             float lensPos = startPos + (safeTarget - startPos) * pLens;
             float pagePos = startPos + (safeTarget - startPos) * pPage;
 
-            // Subtle elastic stretch in mid-flight, settling to 1.0
             float stretch = (float) Math.sin(t * Math.PI);
             float sx = (startScaleX + (1.0f - startScaleX) * t) + 0.09f * stretch;
             float sy = (startScaleY + (1.0f - startScaleY) * t) - 0.07f * stretch;
 
-            // Update indicator & labels with overshoot, pages with clean decelerate
             currentLensPos = lensPos;
             float clampedLens = Math.max(-0.12f, Math.min(2.12f, lensPos));
             int cellW = tabPillInner.getWidth() / 3;
@@ -546,9 +542,10 @@ final class AdvancedAudioBottomSheet {
 
             @Override
             public void onDeletePresetRequested(AudioProfileStore.EqPreset preset) {
+                String dispName = AudioProfileStore.getPresetDisplayName(activity, preset);
                 confirmAction(
                         ru ? "Удалить пресет?" : "Delete preset?",
-                        (ru ? "Пресет «" : "Delete \"") + preset.name + (ru ? "» будет удалён." : "\"?"),
+                        (ru ? "Пресет «" : "Delete \"") + dispName + (ru ? "» будет удалён." : "\"?"),
                         () -> {
                             AudioProfileStore.deletePresetById(preset.id);
                             presetCarousel.setPresets(AudioProfileStore.getPresets(),
@@ -573,7 +570,9 @@ final class AdvancedAudioBottomSheet {
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.eqBandsDb = bands;
             b.selectedPresetId = "";
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
+            AudioSettingsSnapshot next = b.build();
+            AudioProfileStore.updateLiveSettings(next, false, false);
+            presetCarousel.setPresetMatched(isFlatEq(next));
         });
         eqCard.addView(eqGraph, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -592,7 +591,6 @@ final class AdvancedAudioBottomSheet {
             b.adjacentBands = checked;
             AudioProfileStore.updateLiveSettings(b.build(), false, false);
         });
-        // Надпись "Магнитные полосы" / "Adjacent Bands" находится здесь:
         eqFooter.addView(makeText(ru ? "Магнитные полосы" : "Adjacent Bands", 13, textPrimary, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         eqFooter.addView(adjacentSwitch);
@@ -604,10 +602,10 @@ final class AdvancedAudioBottomSheet {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.eqBandsDb = new float[AudioSettingsSnapshot.NUM_BANDS];
-            b.selectedPresetId = "";
+            b.selectedPresetId = isFlatEq(b.build()) ? "flat" : "";
             AudioSettingsSnapshot next = b.build();
             AudioProfileStore.updateLiveSettings(next, false, false);
-            syncUiFromSnapshot(next, false);
+            syncUiFromSnapshot(next, isFlatEq(next));
         });
         LinearLayout.LayoutParams flatLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -627,7 +625,10 @@ final class AdvancedAudioBottomSheet {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.preampDb = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
+            b.selectedPresetId = "";
+            AudioSettingsSnapshot next = b.build();
+            AudioProfileStore.updateLiveSettings(next, false, false);
+            presetCarousel.setPresetMatched(isFlatEq(next));
         });
         toneCard.addView(preampSlider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -639,7 +640,10 @@ final class AdvancedAudioBottomSheet {
             if (syncingUi) return;
             AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
             b.bassBoostDb = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false, false);
+            b.selectedPresetId = "";
+            AudioSettingsSnapshot next = b.build();
+            AudioProfileStore.updateLiveSettings(next, false, false);
+            presetCarousel.setPresetMatched(isFlatEq(next));
         });
         toneCard.addView(bassBoostSlider, sliderLp(6));
         col.addView(toneCard, cardParams());
@@ -1004,44 +1008,48 @@ final class AdvancedAudioBottomSheet {
         enhCard.addView(enhanceIntensitySlider, sliderLp(6));
 
         exciterSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow(
+        exciterRow = makeSwitchRow(
                 ru ? "1. Гармонический эксайтер" : "1. Harmonic Exciter",
                 ru ? "Генерация высокочастотных гармоник" : "High-frequency harmonic generation",
                 exciterSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.exciterEnabled = checked;
                     AudioProfileStore.updateLiveSettings(b.build(), false, false);
-                }));
+                });
+        enhCard.addView(exciterRow);
 
         transientSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow(
+        transientRow = makeSwitchRow(
                 ru ? "2. Формирователь транзиентов" : "2. Transient Shaper",
                 ru ? "Подчёркивание атаки и ударных транзиентов" : "Attack and transient punch shaping",
                 transientSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.transientShaperEnabled = checked;
                     AudioProfileStore.updateLiveSettings(b.build(), false, false);
-                }));
+                });
+        enhCard.addView(transientRow);
 
         midSideSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow(
+        midSideRow = makeSwitchRow(
                 ru ? "3. Mid/Side обработка" : "3. Mid/Side Processing",
                 ru ? "Расширение стерео с моно-басом (<130 Гц)" : "Stereo widening with mono bass anchor",
                 midSideSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.midSideEnabled = checked;
                     AudioProfileStore.updateLiveSettings(b.build(), false, false);
-                }));
+                });
+        enhCard.addView(midSideRow);
 
         softKneeSwitch = makeStyledSwitch();
-        enhCard.addView(makeSwitchRow(
+        softKneeRow = makeSwitchRow(
                 ru ? "4. Мягкий лимитер" : "4. Soft-Knee Limiter",
                 ru ? "Финальная мягкая защита от перегрузок" : "Final soft-knee peak protection",
                 softKneeSwitch, checked -> {
                     AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
                     b.softKneeLimiterEnabled = checked;
                     AudioProfileStore.updateLiveSettings(b.build(), false, false);
-                }));
+                });
+        enhCard.addView(softKneeRow);
         col.addView(enhCard, cardParams());
 
         TextView resetAllBtn = makeText(ru ? "Сбросить всё" : "Reset All", 14, 0xFFFF5252, true);
@@ -1078,13 +1086,16 @@ final class AdvancedAudioBottomSheet {
         if (s == null) return;
         syncingUi = true;
         try {
+            boolean flat = isFlatEq(s);
+            boolean matched = (s.selectedPresetId != null && !s.selectedPresetId.isEmpty()) || flat;
             if (rebuildCarousel) {
-                String presetToCenter = s.selectedPresetId;
-                if ((presetToCenter == null || presetToCenter.isEmpty()) && isFlatEq(s)) {
-                    presetToCenter = "flat";
-                }
+                String presetToCenter = (s.selectedPresetId != null && !s.selectedPresetId.isEmpty())
+                        ? s.selectedPresetId
+                        : (flat ? "flat" : "");
                 presetCarousel.setPresets(AudioProfileStore.getPresets(), presetToCenter);
             }
+            presetCarousel.setPresetMatched(matched);
+
             eqGraph.setAdjacentBands(s.adjacentBands);
             eqGraph.setBands(s.eqBandsDb);
             adjacentSwitch.setChecked(s.adjacentBands);
@@ -1190,10 +1201,15 @@ final class AdvancedAudioBottomSheet {
 
     private void updateEnhancementEnabledUi(boolean enabled) {
         enhanceIntensitySlider.setEnabled(enabled);
+        float rowAlpha = enabled ? 1.0f : 0.40f;
         exciterSwitch.setEnabled(enabled);
         transientSwitch.setEnabled(enabled);
         midSideSwitch.setEnabled(enabled);
         softKneeSwitch.setEnabled(enabled);
+        if (exciterRow != null) exciterRow.setAlpha(rowAlpha);
+        if (transientRow != null) transientRow.setAlpha(rowAlpha);
+        if (midSideRow != null) midSideRow.setAlpha(rowAlpha);
+        if (softKneeRow != null) softKneeRow.setAlpha(rowAlpha);
     }
 
     // ---------------- Interactive Lens Tab Pill ----------------
@@ -1215,7 +1231,6 @@ final class AdvancedAudioBottomSheet {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
-            // Capture all touches on the pill directly so lens dragging and tab taps work seamlessly
             return true;
         }
 
@@ -1407,7 +1422,7 @@ final class AdvancedAudioBottomSheet {
         }
     }
 
-    // ---------------- Crisp Vector Top Bar Buttons (X & Checkmark) ----------------
+    // ---------------- Crisp Vector Top Bar Buttons ----------------
 
     private final class CircleVectorButton extends View {
         private final boolean isCheck;
@@ -1469,7 +1484,7 @@ final class AdvancedAudioBottomSheet {
         }
     }
 
-    // ---------------- Gallery-style Press-and-Hold A/B Button ----------------
+    // ---------------- A/B Hold Button ----------------
 
     private final class AbHoldButton extends View {
         private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
