@@ -329,7 +329,11 @@ public final class AudioProfileStore {
             activeSettings = resolved;
         }
         boolean srChanged = prev.targetSampleRate != resolved.targetSampleRate;
-        PlaybackBridge.onActiveSettingsChanged(resolved, true, srChanged);
+        boolean spChanged = Math.abs(prev.speed - resolved.speed) >= 0.0005f
+                || Math.abs(prev.pitch - resolved.pitch) >= 0.0005f
+                || Math.abs(resolved.speed - 1.0f) >= 0.0005f
+                || Math.abs(resolved.pitch - 1.0f) >= 0.0005f;
+        PlaybackBridge.onTrackSettingsChanged(resolved, spChanged, srChanged);
         return resolved;
     }
 

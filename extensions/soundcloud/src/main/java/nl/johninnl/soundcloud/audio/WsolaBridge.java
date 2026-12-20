@@ -21,14 +21,19 @@ public final class WsolaBridge {
     private static WsolaEngine engine(Object processor) {
         WsolaEngine e = ENGINES.get(processor);
         if (e == null) {
-            e = new WsolaEngine();
-            ENGINES.put(processor, e);
+            synchronized (ENGINES) {
+                e = ENGINES.get(processor);
+                if (e == null) {
+                    e = new WsolaEngine();
+                    ENGINES.put(processor, e);
+                }
+            }
         }
         return e;
     }
 
     public static void onSeekOrTrackChange() {
-        // Handled safely on the audio thread inside WsolaEngine.configure()/reset().
+        // Handled safely on the audio thread inside WsolaEngine.configure()/flush()/reset().
     }
 
     public static boolean shouldIntercept(Object processor) {

@@ -25,6 +25,7 @@ public final class CrossfadeController {
 
     private static long lastProgressPosMs = -1L;
     private static long lastProgressAtMs;
+    private static long lastPauseOrStopAtMs;
 
     private static Object fadingOutExo;
     private static AudioDspProcessor fadingOutDsp;
@@ -64,7 +65,7 @@ public final class CrossfadeController {
                 && (SystemClock.uptimeMillis() - pendingFadeInSetAtMs) <= FADE_IN_WAIT_TTL_MS;
         if (!activePending) {
             pendingFadeIn = false;
-            cancelFadingOutFast(180L);
+            cancelFadingOutFast(0L);
             AudioDspProcessor.clearFadeInAllExcept(fadingOutDsp);
         }
         synchronized (LOCK) {
@@ -106,7 +107,7 @@ public final class CrossfadeController {
         } else {
             MAIN.removeCallbacks(MONITOR_TASK);
             if (state == 4 || state == 1) {
-                cancelFadingOutFast(120L);
+                cancelFadingOutFast(0L);
             }
         }
     }
@@ -116,6 +117,7 @@ public final class CrossfadeController {
         boolean playingNow;
         synchronized (LOCK) {
             if (!isPlaying && !triggeredForCurrentItem && activeBaseExoRef.get() != null
+                    && (now - lastPauseOrStopAtMs) > 600L
                     && posMs > 0L && lastProgressPosMs >= 0L
                     && posMs > lastProgressPosMs && (posMs - lastProgressPosMs) < 2500L
                     && (now - lastProgressAtMs) < 1500L) {
@@ -137,7 +139,7 @@ public final class CrossfadeController {
             triggeredForCurrentItem = false;
             lastProgressPosMs = -1L;
         }
-        cancelFadingOutFast(100L);
+        cancelFadingOutFast(0L);
         scheduleMonitor(220L);
     }
 
@@ -146,10 +148,13 @@ public final class CrossfadeController {
             Object cur = activeBaseExoRef.get();
             if (cur != null && cur != baseExoPlayer) return;
             isPlaying = false;
+            lastProgressPosMs = -1L;
+            lastPauseOrStopAtMs = SystemClock.uptimeMillis();
         }
         pendingFadeIn = false;
         MAIN.removeCallbacks(MONITOR_TASK);
-        cancelFadingOutFast(140L);
+        cancelFadingOutFast(0L);
+        AudioDspProcessor.clearFadeInAllExcept(null);
     }
 
     public static void onResume(Object baseExoPlayer) {
@@ -167,9 +172,13 @@ public final class CrossfadeController {
             Object cur = activeBaseExoRef.get();
             if (cur != null && cur != baseExoPlayer) return;
             isPlaying = false;
+            lastProgressPosMs = -1L;
+            lastPauseOrStopAtMs = SystemClock.uptimeMillis();
         }
         pendingFadeIn = false;
         MAIN.removeCallbacks(MONITOR_TASK);
+        cancelFadingOutFast(0L);
+        AudioDspProcessor.clearFadeInAllExcept(null);
     }
 
     public static void onDestroy(Object baseExoPlayer) {

@@ -18,6 +18,7 @@ public final class WsolaEngine {
 
     private volatile float targetSpeed = 1.0f;
     private volatile float targetPitch = 1.0f;
+    private volatile boolean activeInSession;
     private float curSpeed = 1.0f;
     private float curPitch = 1.0f;
     private boolean snapParamsPending = true;
@@ -33,9 +34,6 @@ public final class WsolaEngine {
     private boolean tailPrimed;
     private double skipAcc;
 
-    private final float[] lastOutSample = new float[MAX_CHANNELS];
-    private final float[] declickFromSample = new float[MAX_CHANNELS];
-    private boolean hasLastOutSample;
     private boolean needEntryDeclick;
     private int entryDeclickPos;
 
@@ -57,10 +55,6 @@ public final class WsolaEngine {
 
     public void configure(int sampleRate, int channelCount, int encoding) {
         int newChannels = Math.max(1, Math.min(MAX_CHANNELS, channelCount));
-        if (this.channels != newChannels) {
-            hasLastOutSample = false;
-            Arrays.fill(lastOutSample, 0f);
-        }
         this.sampleRate = Math.max(8000, sampleRate);
         this.channels = newChannels;
         this.isFloat = (encoding == ENCODING_PCM_FLOAT);
@@ -83,7 +77,6 @@ public final class WsolaEngine {
         if (inBuf.length < cap) inBuf = new float[cap];
         if (resInBuf.length < cap) resInBuf = new float[cap];
         if (outBuf.length < cap) outBuf = new float[cap];
-        snapParamsPending = true;
         flush();
     }
 
@@ -95,26 +88,21 @@ public final class WsolaEngine {
         this.targetPitch = Math.max(0.25f, Math.min(4.0f, pitch));
     }
 
-    public boolean shouldHandle() {
+    private boolean hasNonUnityParams() {
         return Math.abs(targetSpeed - 1.0f) >= 0.001f || Math.abs(targetPitch - 1.0f) >= 0.001f;
     }
 
+    public boolean shouldHandle() {
+        return activeInSession || hasNonUnityParams();
+    }
+
     public void flush() {
-        if (snapParamsPending) {
-            curSpeed = targetSpeed;
-            curPitch = targetPitch;
-            snapParamsPending = false;
-            hasLastOutSample = false;
-            needEntryDeclick = false;
-            Arrays.fill(lastOutSample, 0f);
-            Arrays.fill(declickFromSample, 0f);
-        } else if (hasLastOutSample) {
-            System.arraycopy(lastOutSample, 0, declickFromSample, 0, channels);
-            needEntryDeclick = true;
-            entryDeclickPos = 0;
-        } else {
-            needEntryDeclick = false;
-        }
+        // Keep snapParamsPending=true until the first audio buffer arrives after configure/flush
+        // so speed/pitch don't warp from 1.0x if onSetSpeed arrives right after configure/flush.
+        snapParamsPending = true;
+        activeInSession = hasNonUnityParams();
+        needEntryDeclick = true;
+        entryDeclickPos = 0;
 
         inFrames = 0;
         resInFrames = 0;
@@ -136,11 +124,7 @@ public final class WsolaEngine {
         targetPitch = 1.0f;
         curSpeed = 1.0f;
         curPitch = 1.0f;
-        snapParamsPending = true;
-        hasLastOutSample = false;
-        needEntryDeclick = false;
-        Arrays.fill(lastOutSample, 0f);
-        Arrays.fill(declickFromSample, 0f);
+        activeInSession = false;
         flush();
     }
 
@@ -151,6 +135,7 @@ public final class WsolaEngine {
         int frames = bytes / bytesPerFrame;
         if (frames <= 0) return;
 
+        activeInSession = true;
         inputBytes += (long) frames * bytesPerFrame;
         ensureInCapacity(frames);
         int start = inFrames * channels;
@@ -174,6 +159,11 @@ public final class WsolaEngine {
         inputEnded = true;
         if (!eosFlushed) {
             eosFlushed = true;
+            if (snapParamsPending) {
+                curSpeed = targetSpeed;
+                curPitch = targetPitch;
+                snapParamsPending = false;
+            }
             boolean directToOut = Math.abs(curPitch - 1.0f) < 0.005f;
             if (tailPrimed) {
                 if (directToOut) appendOut(prevTail, 0, overlapFrames);
@@ -195,13 +185,13 @@ public final class WsolaEngine {
         if (outFrames <= 0) return EMPTY_BUFFER;
 
         if (needEntryDeclick && declickFrames > 0) {
+            // Smooth fade-in from silence (0.0) instead of old pre-seek audio sample
             int n = Math.min(outFrames, declickFrames - entryDeclickPos);
             for (int f = 0; f < n; f++) {
                 float w = 0.5f - 0.5f * (float) Math.cos(Math.PI * (entryDeclickPos + f + 1) / (float) declickFrames);
-                float inv = 1.0f - w;
                 int base = f * channels;
                 for (int c = 0; c < channels; c++) {
-                    outBuf[base + c] = declickFromSample[c] * inv + outBuf[base + c] * w;
+                    outBuf[base + c] *= w;
                 }
             }
             entryDeclickPos += n;
@@ -209,12 +199,6 @@ public final class WsolaEngine {
                 needEntryDeclick = false;
             }
         }
-
-        int lastBase = (outFrames - 1) * channels;
-        for (int c = 0; c < channels; c++) {
-            lastOutSample[c] = outBuf[lastBase + c];
-        }
-        hasLastOutSample = true;
 
         int totalSamples = outFrames * channels;
         int byteCount = outFrames * bytesPerFrame;

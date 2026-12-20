@@ -35,8 +35,8 @@ public final class PlaybackBridge {
 
     private static long lastSpeedApplyMs;
     private static WeakReference<Object> lastSpeedExoRef = new WeakReference<>(null);
-    private static float lastAppliedSpeed = -1f;
-    private static float lastAppliedPitch = -1f;
+    private static float lastAppliedSpeed = 1.0f;
+    private static float lastAppliedPitch = 1.0f;
     private static final Runnable SPEED_APPLY_TASK = PlaybackBridge::applySpeedAndPitchNow;
 
     private PlaybackBridge() {
@@ -127,9 +127,6 @@ public final class PlaybackBridge {
         if (urn != null) {
             lastTrackUrn = urn;
             if (isNewTrack) {
-                lastSpeedExoRef.clear();
-                lastAppliedSpeed = -1f;
-                lastAppliedPitch = -1f;
                 AudioDspProcessor.notifyNewTrackAll();
                 AudioProfileStore.onTrackChanged(urn);
             }
@@ -264,6 +261,17 @@ public final class PlaybackBridge {
         }
     }
 
+    static void onTrackSettingsChanged(
+            AudioSettingsSnapshot settings,
+            boolean speedOrPitchChanged,
+            boolean sampleRateChanged
+    ) {
+        if (speedOrPitchChanged) {
+            scheduleSpeedAndPitchUpdate(true);
+        }
+        MAIN.post(CrossfadeController::onSettingsChanged);
+    }
+
     public static void onActiveSettingsChanged(
             AudioSettingsSnapshot settings,
             boolean speedOrPitchChanged,
@@ -328,11 +336,27 @@ public final class PlaybackBridge {
             AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
             float speed = AudioProfileStore.isAbBypass() ? 1.0f : s.speed;
             float pitch = AudioProfileStore.isAbBypass() ? 1.0f : s.pitch;
-            if (!force && exo == lastSpeedExoRef.get()
+
+            boolean isDefault = Math.abs(speed - 1.0f) < 0.0005f && Math.abs(pitch - 1.0f) < 0.0005f;
+            boolean sameExo = (exo == lastSpeedExoRef.get());
+            boolean prevWasDefault = Math.abs(lastAppliedSpeed - 1.0f) < 0.0005f
+                    && Math.abs(lastAppliedPitch - 1.0f) < 0.0005f;
+
+            // Never touch ExoPlayer playback parameters when already at default 1.0x/1.0x
+            // to avoid redundant AudioSink drains and MediaSession state delays.
+            if (isDefault && (!sameExo || prevWasDefault)) {
+                lastSpeedExoRef = new WeakReference<>(exo);
+                lastAppliedSpeed = speed;
+                lastAppliedPitch = pitch;
+                return;
+            }
+
+            if (!force && sameExo
                     && Math.abs(speed - lastAppliedSpeed) < 0.0005f
                     && Math.abs(pitch - lastAppliedPitch) < 0.0005f) {
                 return;
             }
+
             lastSpeedApplyMs = SystemClock.uptimeMillis();
             lastSpeedExoRef = new WeakReference<>(exo);
             lastAppliedSpeed = speed;
