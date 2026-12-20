@@ -1,3 +1,9 @@
+## [1.12.0-dev.10](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.9...v1.12.0-dev.10) (2026-12-20)
+
+### 🐛 Bug Fixes
+
+* glass ([1c54735](https://github.com/2kshoka/morphe-patches/commit/1c54735db1f5376ff1eaffa03019630a6f1c2954))
+
 ## [1.12.0-dev.9](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.8...v1.12.0-dev.9) (2026-12-20)
 
 ### 🐛 Bug Fixes
