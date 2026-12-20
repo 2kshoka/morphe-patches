@@ -7,11 +7,14 @@ import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import patches.shared.uniqueMatch
 
 private const val LIQUID_GLASS_HOOK = "Lnl/johninnl/soundcloud/LiquidGlassTabBar;"
 private const val PLAY_PAUSE_BTN = "Lcom/soundcloud/android/player/ui/PlayPauseButton;"
+private const val PLAY_STATE_PLAYING =
+    "Lcom/soundcloud/android/ui/components/compose/buttons/PlayButtonState\$Playing;"
 
 @Suppress("unused")
 val liquidGlassTabBarPatch = bytecodePatch(
@@ -63,8 +66,9 @@ val liquidGlassTabBarPatch = bytecodePatch(
             m.returnType == "V" &&
                 m.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/String;", "Z") &&
                 m.implementation?.instructions?.any { insn ->
-                    ((insn as? ReferenceInstruction)?.reference as? TypeReference)?.type ==
-                        "Lcom/soundcloud/android/ui/components/compose/buttons/PlayButtonState\$Playing;"
+                    val ref = (insn as? ReferenceInstruction)?.reference
+                    (ref as? FieldReference)?.definingClass == PLAY_STATE_PLAYING ||
+                        (ref as? TypeReference)?.type == PLAY_STATE_PLAYING
                 } == true
         } ?: throw PatchException("PlayPauseButton playing-state updater method not found")
         playStateMethod.addInstructions(
