@@ -90,10 +90,12 @@ public final class LiquidGlassTabBar {
     /** Window must stay unfocused at least this long before regaining focus counts as a real resume. */
     private static final long FOCUS_HARD_RESET_MS = 800L;
     private static final long HARD_RESET_COOLDOWN_MS = 1500L;
-    /** Disabled like button only dims after it stays disabled this long (it flickers during requests). */
-    private static final long DISABLED_DIM_DELAY_MS = 450L;
     private static final float PLAY_GLYPH_SCALE = 1.3f;
     private static final float HEART_SCALE = 0.9f;
+    /** Horizontal squeeze of the mini player heart (height is untouched). */
+    private static final float HEART_WIDTH_SCALE = 0.9f;
+    /** After (re)install the glass is re-captured on every frame for this long. */
+    private static final long INSTALL_BOOST_MS = 900L;
 
     private static final int KIND_UNKNOWN = 0;
     private static final int KIND_HOME = 1;
@@ -527,11 +529,11 @@ public final class LiquidGlassTabBar {
                 shapePath.quadTo(ox + 3.6f * s, oy + 9.2f * s, ox + 4.3f * s, oy + 8.6f * s);
                 shapePath.close();
 
-                auxPath.moveTo(ox + 9.5f * s, oy + 21.4f * s);
-                auxPath.lineTo(ox + 9.5f * s, oy + 15.6f * s);
-                auxPath.quadTo(ox + 9.5f * s, oy + 13.0f * s, ox + 12.0f * s, oy + 13.0f * s);
-                auxPath.quadTo(ox + 14.5f * s, oy + 13.0f * s, ox + 14.5f * s, oy + 15.6f * s);
-                auxPath.lineTo(ox + 14.5f * s, oy + 21.4f * s);
+                auxPath.moveTo(ox + 10.3f * s, oy + 21.4f * s);
+                auxPath.lineTo(ox + 10.3f * s, oy + 16.8f * s);
+                auxPath.quadTo(ox + 10.3f * s, oy + 14.8f * s, ox + 12.0f * s, oy + 14.8f * s);
+                auxPath.quadTo(ox + 13.7f * s, oy + 14.8f * s, ox + 13.7f * s, oy + 16.8f * s);
+                auxPath.lineTo(ox + 13.7f * s, oy + 21.4f * s);
                 auxPath.close();
                 shapePath.op(auxPath, Path.Op.DIFFERENCE);
             } else if (kind == KIND_FEED) {
@@ -857,17 +859,7 @@ public final class LiquidGlassTabBar {
             canvas.save();
             canvas.translate(cx, cy);
 
-            if (t <= 0.01f) {
-                float triBack = -4.3f * d;
-                float triTip = 6.9f * d;
-                float triHalfH = 6.8f * d;
-                playPath.reset();
-                playPath.moveTo(triBack, -triHalfH);
-                playPath.lineTo(triTip, 0f);
-                playPath.lineTo(triBack, triHalfH);
-                playPath.close();
-                canvas.drawPath(playPath, glyphFillPaint);
-            } else if (t >= 0.99f) {
+            if (t >= 0.99f) {
                 float outerX = 5.2f * d;
                 float innerX = 1.5f * d;
                 float halfH = 6.6f * d;
@@ -877,30 +869,39 @@ public final class LiquidGlassTabBar {
                 canvas.drawRoundRect(barRectA, corner, corner, glyphFillPaint);
                 canvas.drawRoundRect(barRectB, corner, corner, glyphFillPaint);
             } else {
-                canvas.rotate(-90f * (1f - t));
-
+                // The triangle is cut by a vertical line into a left trapezoid and a right "arrow head".
+                // The trapezoid stretches into the left bar, the arrow head widens into the right bar.
+                // No rotation and no seam along the axis, so there is never a pinched sharp corner.
+                // Both halves overlap slightly around the cut so nothing shows through while morphing.
                 float triBack = -4.3f * d;
                 float triTip = 6.9f * d;
                 float triHalfH = 6.8f * d;
-                float midHypY = (triBack + triTip) * 0.5f;
-                float midHypX = triHalfH * 0.5f;
+                float slope = triHalfH / (triTip - triBack);
+                float midX = (triBack + triTip) * 0.5f;
+                float ov = 1.1f * d;
+                float edgeR = triHalfH - (midX + ov - triBack) * slope;
+                float edgeL = triHalfH - (midX - ov - triBack) * slope;
+                // Blunt tip: a flat 1.8dp end instead of a single point, so the play glyph (t = 0)
+                // and the morph share exactly the same soft tip.
+                float tipHalf = 0.9f * d;
+                float tipX = triBack + (triTip - triBack) * (1f - tipHalf / triHalfH);
 
                 float outerX = 5.2f * d;
                 float innerX = 1.5f * d;
                 float halfH = 6.6f * d;
 
                 pathA.reset();
-                pathA.moveTo(lerp(-triHalfH, -outerX, t), lerp(triBack, -halfH, t));
-                pathA.lineTo(lerp(0f, -innerX, t), lerp(triBack, -halfH, t));
-                pathA.lineTo(lerp(0f, -innerX, t), lerp(triTip, halfH, t));
-                pathA.lineTo(lerp(-midHypX, -outerX, t), lerp(midHypY, halfH, t));
+                pathA.moveTo(lerp(triBack, -outerX, t), lerp(-triHalfH, -halfH, t));
+                pathA.lineTo(lerp(midX + ov, -innerX, t), lerp(-edgeR, -halfH, t));
+                pathA.lineTo(lerp(midX + ov, -innerX, t), lerp(edgeR, halfH, t));
+                pathA.lineTo(lerp(triBack, -outerX, t), lerp(triHalfH, halfH, t));
                 pathA.close();
 
                 pathB.reset();
-                pathB.moveTo(lerp(0f, innerX, t), lerp(triBack, -halfH, t));
-                pathB.lineTo(lerp(triHalfH, outerX, t), lerp(triBack, -halfH, t));
-                pathB.lineTo(lerp(midHypX, outerX, t), lerp(midHypY, halfH, t));
-                pathB.lineTo(lerp(0f, innerX, t), lerp(triTip, halfH, t));
+                pathB.moveTo(lerp(midX - ov, innerX, t), lerp(-edgeL, -halfH, t));
+                pathB.lineTo(lerp(tipX, outerX, t), lerp(-tipHalf, -halfH, t));
+                pathB.lineTo(lerp(tipX, outerX, t), lerp(tipHalf, halfH, t));
+                pathB.lineTo(lerp(midX - ov, innerX, t), lerp(edgeL, halfH, t));
                 pathB.close();
 
                 canvas.drawPath(pathA, glyphFillPaint);
@@ -931,11 +932,11 @@ public final class LiquidGlassTabBar {
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path heartPath = new Path();
+        private final Matrix heartMat = new Matrix();
 
         private int cachedW = -1, cachedH = -1;
         private boolean cachedLiked = false, cachedDark = true;
         private boolean shaderDirty = true;
-        private long disabledSinceMs = 0L;
 
         MiniHeartDrawable(View host, float density, boolean liked, boolean enabled, boolean dark) {
             this.host = host;
@@ -943,7 +944,6 @@ public final class LiquidGlassTabBar {
             this.liked = liked;
             this.enabled = enabled;
             this.dark = dark;
-            this.disabledSinceMs = enabled ? 0L : SystemClock.uptimeMillis();
 
             glowPaint.setStyle(Paint.Style.STROKE);
             glowPaint.setStrokeWidth(3.4f * density);
@@ -968,7 +968,6 @@ public final class LiquidGlassTabBar {
             }
             if (this.enabled != enabled) {
                 this.enabled = enabled;
-                this.disabledSinceMs = enabled ? 0L : SystemClock.uptimeMillis();
                 host.postInvalidateOnAnimation();
             }
             if (this.dark != dark) {
@@ -995,6 +994,8 @@ public final class LiquidGlassTabBar {
             heartPath.cubicTo(cx + 7.3f * k, cy - 8.5f * k, cx + 9.8f * k, cy - 6.4f * k, cx + 9.8f * k, cy - 3.2f * k);
             heartPath.cubicTo(cx + 9.8f * k, cy + 0.8f * k, cx + 4.2f * k, cy + 4.7f * k, cx, cy + 7.4f * k);
             heartPath.close();
+            heartMat.setScale(HEART_WIDTH_SCALE, 1f, cx, cy);
+            heartPath.transform(heartMat);
         }
 
         private void rebuildShaders(int w, int h) {
@@ -1047,15 +1048,9 @@ public final class LiquidGlassTabBar {
                 }
             }
 
+            // The heart is never dimmed: the button reports itself disabled for short moments
+            // (request in flight, page swap) and that made a liked heart look washed out.
             int save = canvas.save();
-            if (!enabled) {
-                // Short disabled blips (like request in flight, page swap) must not dim the heart.
-                if (SystemClock.uptimeMillis() - disabledSinceMs >= DISABLED_DIM_DELAY_MS) {
-                    canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, 170);
-                } else {
-                    host.postInvalidateOnAnimation();
-                }
-            }
             canvas.translate(b.left, b.top);
             if (Math.abs(popScale - 1f) > 0.002f) {
                 canvas.scale(popScale, popScale, w * 0.5f, h * 0.5f);
@@ -1274,6 +1269,8 @@ public final class LiquidGlassTabBar {
         private boolean attached = false;
         private boolean capturing = false;
         private long lastHardResetMs = 0L;
+        private long boostUntilMs = 0L;
+        private long lastMiniSlowSearchMs = 0L;
         private long focusLostAtMs = 0L;
         private boolean activityWasStopped = false;
         private Application lifecycleApp;
@@ -1347,8 +1344,11 @@ public final class LiquidGlassTabBar {
             }
         }
 
+        private int failureCount = 0;
+
         private void logOnce(Throwable t) {
-            if (failureLogged) return;
+            if (failureCount >= 5) return;
+            failureCount++;
             failureLogged = true;
             Log.e(TAG, "liquid glass failure (logged once)", t);
         }
@@ -1424,36 +1424,31 @@ public final class LiquidGlassTabBar {
             }
         }
 
-        /** Full reset. Only for a real return to the app (activity restarted, window refocused after a while). */
+        /**
+         * Real return to the app (activity restarted, window refocused after a while).
+         * The hardware renderer may have thrown away every display list and effect layer, so instead of
+         * patching nodes one by one the controller is torn down and installed again, which is exactly the
+         * path a cold start takes (and that one is known to produce a working glass bar).
+         */
         private void recoverAfterResume() {
             if (!attached) return;
             lastHardResetMs = SystemClock.uptimeMillis();
-            lastMiniDiscoveryMs = 0L;
-            barValid = false;
-            barBackdropDirty = true;
-            miniBackdropDirty = true;
-            tabsDirty = true;
-            baseEffect = null;
-            backdropNode = null;
-            barGlassNode = null;
-            pillCombinedNode = null;
-            pillGlassNode = null;
-            for (int i = 0; i < miniPagesList.size(); i++) {
-                MiniPlayerGlassDrawable md = miniDrawables.get(miniPagesList.get(i));
-                if (md != null) {
-                    md.valid = false;
-                    md.captured = false;
-                    md.glassNode = null;
-                    md.backdropNode = null;
-                }
+            bar.post(() -> {
+                if (attached) reinstall();
+            });
+        }
+
+        private void reinstall() {
+            final ViewGroup target = bar;
+            try {
+                teardown();
+            } catch (Throwable t) {
+                logOnce(t);
             }
-            if (hookedWindow == null || hookedWindow.getCallback() != proxyWindowCallback) {
-                windowHooked = false;
-                hookWindowTouch();
+            synchronized (ATTACHED) {
+                ATTACHED.remove(target);
             }
-            ensureBarDecorationsAttached(true);
-            syncTabState(true);
-            bar.invalidate();
+            LiquidGlassTabBar.attach(target);
         }
 
         private final Application.ActivityLifecycleCallbacks lifecycleCallbacks =
@@ -1614,6 +1609,7 @@ public final class LiquidGlassTabBar {
         public void onViewAttachedToWindow(View v) {
             if (attached) return;
             attached = true;
+            boostUntilMs = SystemClock.uptimeMillis() + INSTALL_BOOST_MS;
             tabsDirty = true;
             barValid = false;
             barBackdropDirty = true;
@@ -1689,6 +1685,8 @@ public final class LiquidGlassTabBar {
             miniBackdropDirty = true;
             tabsDirty = true;
             lastMiniDiscoveryMs = 0L;
+            // A layout pass is what creates the mini player: look for it on the very next frame.
+            if (miniPlayerPill == null || !miniPlayerPill.isAttachedToWindow()) lastMiniSearchMs = 0L;
         }
 
         @Override
@@ -2953,13 +2951,19 @@ public final class LiquidGlassTabBar {
                 }
                 return refreshTrackedMiniPages();
             }
-            if (now - lastMiniSearchMs < 400L) return false;
+            if (now - lastMiniSearchMs < 100L) return false;
             lastMiniSearchMs = now;
             View root = bar.getRootView();
             if (root == null) return false;
             View content = root.findViewById(android.R.id.content);
             if (content == null) content = root;
-            View anchor = findMiniPlayerAnchor(content);
+            // Cheap lookup by id first, the full tree walk only as a slower fallback.
+            View anchor = findMiniAnchorFast(content);
+            if (anchor == null) {
+                if (now - lastMiniSlowSearchMs < 400L) return false;
+                lastMiniSlowSearchMs = now;
+                anchor = findMiniPlayerAnchor(content);
+            }
             if (anchor == null) return false;
             View pill = null;
             ViewParent p = anchor.getParent();
@@ -2995,6 +2999,17 @@ public final class LiquidGlassTabBar {
             lastMiniDiscoveryMs = now;
             styleMiniPages();
             return refreshTrackedMiniPages();
+        }
+
+        private View findMiniAnchorFast(View content) {
+            resolveMiniIds(content.getContext());
+            View v = idPlayPauseBtn > 0 ? content.findViewById(idPlayPauseBtn) : null;
+            if (v != null && v.isShown()) return v;
+            v = idLikeBtn > 0 ? content.findViewById(idLikeBtn) : null;
+            if (v != null && v.isShown()) return v;
+            v = idFollowBtn > 0 ? content.findViewById(idFollowBtn) : null;
+            if (v != null && v.isShown()) return v;
+            return null;
         }
 
         private View findMiniPlayerAnchor(View v) {
@@ -3039,6 +3054,12 @@ public final class LiquidGlassTabBar {
                 ensureBarDecorationsAttached(false);
                 wasBarShown = shown;
                 lastPreDrawMs = now;
+                if (now < boostUntilMs) {
+                    // Right after (re)install keep capturing every frame so the glass never stays on a stale or empty backdrop.
+                    barBackdropDirty = true;
+                    miniBackdropDirty = true;
+                    bar.postInvalidateOnAnimation();
+                }
 
                 syncTabState(false);
                 boolean followJustHidden = locateAndStyleMiniPlayer();
@@ -3357,16 +3378,25 @@ public final class LiquidGlassTabBar {
             float rr = rl + w;
             float rb = rt + h;
 
+            // beginRecording sits inside the try on purpose: if it throws, `capturing` must still be
+            // reset, otherwise every glass drawable stays disabled for good.
             capturing = true;
-            Canvas c = node.beginRecording(w, h);
+            Canvas c = null;
             try {
+                c = node.beginRecording(w, h);
                 drawBackdropBase(c, content, winLeft, winTop, rootW, rootH);
                 c.translate(dx, dy);
                 drawViewExcludingTargets(c, content, rl, rt, rr, rb, rootW, rootH);
             } catch (Throwable t) {
                 logOnce(t);
             } finally {
-                node.endRecording();
+                if (c != null) {
+                    try {
+                        node.endRecording();
+                    } catch (Throwable t2) {
+                        logOnce(t2);
+                    }
+                }
                 capturing = false;
             }
         }
