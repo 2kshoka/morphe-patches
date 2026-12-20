@@ -3,11 +3,15 @@ package patches.soundcloud
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import patches.shared.uniqueMatch
 
 private const val LIQUID_GLASS_HOOK = "Lnl/johninnl/soundcloud/LiquidGlassTabBar;"
+private const val PLAY_PAUSE_BTN = "Lcom/soundcloud/android/player/ui/PlayPauseButton;"
 
 @Suppress("unused")
 val liquidGlassTabBarPatch = bytecodePatch(
@@ -30,17 +34,61 @@ val liquidGlassTabBarPatch = bytecodePatch(
                 name = "<init>",
                 parameters = listOf("Landroid/content/Context;", "Landroid/util/AttributeSet;", "I"),
             ).uniqueMatch().method.apply {
-                // Insert before the real return-void instead of "last instruction - 1",
-                // so the hook never lands in the wrong place if the constructor ends differently.
                 val returnIdx = instructions.indexOfLast { it.opcode == Opcode.RETURN_VOID }
                 require(returnIdx >= 0) { "$targetClass.<init> has no return-void" }
                 addInstructions(
                     returnIdx,
-                    """
-                        invoke-static {p0}, $LIQUID_GLASS_HOOK->attach(Landroid/view/View;)V
-                    """.trimIndent(),
+                    "invoke-static {p0}, $LIQUID_GLASS_HOOK->attach(Landroid/view/View;)V",
                 )
             }
         }
+
+        // Capture ordered NavigationModel targets so tab icons match regardless of language or hidden items.
+        Fingerprint(
+            definingClass = "Lcom/soundcloud/android/foundation/navigation/NavigationModel;",
+            name = "<init>",
+            parameters = listOf("Ljava/util/List;"),
+        ).uniqueMatch().method.apply {
+            val returnIdx = instructions.indexOfLast { it.opcode == Opcode.RETURN_VOID }
+            require(returnIdx >= 0) { "NavigationModel.<init> has no return-void" }
+            addInstructions(
+                returnIdx,
+                "invoke-static/range {p1 .. p1}, $LIQUID_GLASS_HOOK->onNavigationItems(Ljava/util/List;)V",
+            )
+        }
+
+        // Bridge PlayPauseButton state, enabled flag and progress to the native Liquid Glass morph drawable.
+        val playPauseClass = mutableClassDefBy(PLAY_PAUSE_BTN)
+        val playStateMethod = playPauseClass.methods.singleOrNull { m ->
+            m.returnType == "V" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/String;", "Z") &&
+                m.implementation?.instructions?.any { insn ->
+                    ((insn as? ReferenceInstruction)?.reference as? TypeReference)?.type ==
+                        "Lcom/soundcloud/android/ui/components/compose/buttons/PlayButtonState\$Playing;"
+                } == true
+        } ?: throw PatchException("PlayPauseButton playing-state updater method not found")
+        playStateMethod.addInstructions(
+            0,
+            "invoke-static {p0, p2}, $LIQUID_GLASS_HOOK->onMiniPlayPauseState(Landroid/view/View;Z)V",
+        )
+
+        Fingerprint(
+            definingClass = PLAY_PAUSE_BTN,
+            name = "setEnabled",
+            returnType = "V",
+            parameters = listOf("Z"),
+        ).uniqueMatch().method.addInstructions(
+            0,
+            "invoke-static/range {p0 .. p1}, $LIQUID_GLASS_HOOK->onMiniPlayPauseEnabled(Landroid/view/View;Z)V",
+        )
+
+        val progressMethod = playPauseClass.methods.singleOrNull { m ->
+            m.returnType == "V" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf("F")
+        } ?: throw PatchException("PlayPauseButton progress setter method not found")
+        progressMethod.addInstructions(
+            0,
+            "invoke-static/range {p0 .. p1}, $LIQUID_GLASS_HOOK->onMiniPlayPauseProgress(Landroid/view/View;F)V",
+        )
     }
 }
