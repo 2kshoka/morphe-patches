@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-20T16:38:24",
-  "description": "## [1.12.0-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.4...v1.12.0-dev.5) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* Update liquid glass interface ([6f71bc3](https://github.com/2kshoka/morphe-patches/commit/6f71bc34fcecd8a41162e921db1dd45a23a7d690))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.5/patches-1.12.0-dev.5.mpp",
+  "created_at": "2026-12-20T16:50:18",
+  "description": "## [1.12.0-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.5...v1.12.0-dev.6) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* dsp processor ([b0ea287](https://github.com/2kshoka/morphe-patches/commit/b0ea287fefada7538a4bbd26f95f32b0680e9005))\n* dsp processor ([3812026](https://github.com/2kshoka/morphe-patches/commit/381202636023e170100dbba11ae7d59992283c98))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.6/patches-1.12.0-dev.6.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.5",
+  "version": "1.12.0-dev.6",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

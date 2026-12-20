@@ -1,3 +1,10 @@
+## [1.12.0-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.5...v1.12.0-dev.6) (2026-12-20)
+
+### 🐛 Bug Fixes
+
+* dsp processor ([b0ea287](https://github.com/2kshoka/morphe-patches/commit/b0ea287fefada7538a4bbd26f95f32b0680e9005))
+* dsp processor ([3812026](https://github.com/2kshoka/morphe-patches/commit/381202636023e170100dbba11ae7d59992283c98))
+
 ## [1.12.0-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.4...v1.12.0-dev.5) (2026-12-20)
 
 ### 🐛 Bug Fixes
