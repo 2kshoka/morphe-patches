@@ -1,3 +1,9 @@
+## [1.12.0-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.2...v1.12.0-dev.3) (2026-12-20)
+
+### 🐛 Bug Fixes
+
+* upd liqud glass and add hide plus icon ([3aaefed](https://github.com/2kshoka/morphe-patches/commit/3aaefed68dda5fcbbfec985786c47de7ad23c422))
+
 ## [1.12.0-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.1...v1.12.0-dev.2) (2026-12-19)
 
 ### 🐛 Bug Fixes
