@@ -3,15 +3,7 @@ package nl.johninnl.soundcloud.audio;
 import java.util.Arrays;
 
 /**
- * Reworked ITU-R BS.1770-4 K-weighted loudness normalizer.
- *
- * Key improvements over naive EMA normalizers:
- * 1) Runs BEFORE user EQ / Bass Boost so EQ adjustments don't fight loudness target.
- * 2) Configurable Target LUFS (-24 .. -6 LUFS).
- * 3) Quiet-intro protection: caps upward boost during low-level intros (<-38 LUFS)
- *    so subsequent drops do not slam into the limiter.
- * 4) Asymmetric slew: fast downward protection (18-30 dB/s) vs gentle upward recovery (2.2 dB/s).
- * 5) Proper reset on track change so Track B never inherits Track A's gain.
+ * ITU-R BS.1770-4 K-weighted loudness normalizer with seek-state preservation.
  */
 final class LoudnessNormalizerStage implements DspStage {
 
@@ -23,20 +15,18 @@ final class LoudnessNormalizerStage implements DspStage {
     private static final double REL_GATE_LU = -10.0;
 
     private static final int SUB_BLOCK_MS = 100;
-    private static final int RING_BLOCKS = 30; // 3.0s short-term window
+    private static final int RING_BLOCKS = 30;
 
-    private static final double UP_SLEW_DB_PER_SEC = 2.2;
-    private static final double DOWN_SLEW_DB_PER_SEC = 18.0;
-    private static final double FAST_DOWN_SLEW_DB_PER_SEC = 32.0;
+    private static final double UP_SLEW_DB_PER_SEC = 1.8;
+    private static final double DOWN_SLEW_DB_PER_SEC = 16.0;
+    private static final double FAST_DOWN_SLEW_DB_PER_SEC = 28.0;
     private static final double BYPASS_SLEW_DB_PER_SEC = 36.0;
 
     private int sampleRate = 44100;
     private int channels = 2;
     private int blockFrames = 4410;
 
-    // Stage 1: K-weighting high-shelf (+4 dB @ 1681.97 Hz)
     private double s1b0 = 1, s1b1, s1b2, s1a1, s1a2;
-    // Stage 2: K-weighting RLB high-pass (@ 38.13 Hz)
     private double s2b0 = 1, s2b1, s2b2, s2a1, s2a2;
     private double[] s1z1 = new double[0], s1z2 = new double[0];
     private double[] s2z1 = new double[0], s2z2 = new double[0];
@@ -62,7 +52,7 @@ final class LoudnessNormalizerStage implements DspStage {
         this.sampleRate = Math.max(8000, sampleRate);
         this.channels = Math.max(1, channels);
         this.blockFrames = Math.max(160, (this.sampleRate * SUB_BLOCK_MS) / 1000);
-        this.controlStride = Math.max(16, this.sampleRate / 1378); // ~0.7ms control tick
+        this.controlStride = Math.max(16, this.sampleRate / 1378);
 
         if (s1z1.length != this.channels) {
             s1z1 = new double[this.channels];
@@ -87,6 +77,16 @@ final class LoudnessNormalizerStage implements DspStage {
         gatedActiveMs = 0L;
         currentGainDb = 0.0;
         currentLinear = 1.0;
+        linearStep = 0.0;
+        controlCountdown = 0;
+    }
+
+    @Override
+    public void onSeekFlush() {
+        // Keep measured track loudness and current gain across seeks to prevent volume pumping.
+        clearFilters();
+        blockAcc = 0.0;
+        blockSamples = 0;
         linearStep = 0.0;
         controlCountdown = 0;
     }
@@ -118,7 +118,6 @@ final class LoudnessNormalizerStage implements DspStage {
                 s2z2[c] = s2b2 * y1 - s2a2 * y2;
                 meanSq += y2 * y2;
             }
-            // BS.1770 channel-weighted energy: stereo = L^2 + R^2, mono = 2*M^2
             blockAcc += (2.0 / channels) * meanSq;
             blockSamples++;
 
@@ -148,7 +147,6 @@ final class LoudnessNormalizerStage implements DspStage {
         ringIdx = (ringIdx + 1) % RING_BLOCKS;
         if (ringCount < RING_BLOCKS) ringCount++;
 
-        // 400ms momentary loudness (last 4 x 100ms blocks)
         int mWin = Math.min(4, ringCount);
         double mSum = 0.0;
         for (int i = 0; i < mWin; i++) {
@@ -163,8 +161,7 @@ final class LoudnessNormalizerStage implements DspStage {
                     integratedLufs = momentaryLufs;
                     hasIntegrated = true;
                 } else if (momentaryLufs >= integratedLufs + REL_GATE_LU) {
-                    // Faster adapt in first ~2s, smooth steady convergence afterwards
-                    double alpha = gatedActiveMs < 2000L ? 0.14 : 0.025;
+                    double alpha = gatedActiveMs < 1500L ? 0.07 : 0.025;
                     integratedLufs += (momentaryLufs - integratedLufs) * alpha;
                 }
                 gatedActiveMs += SUB_BLOCK_MS;
@@ -178,17 +175,16 @@ final class LoudnessNormalizerStage implements DspStage {
             stepGainDb(0.0, BYPASS_SLEW_DB_PER_SEC * dt, BYPASS_SLEW_DB_PER_SEC * dt);
             return;
         }
-        if (!hasIntegrated) {
+        if (!hasIntegrated || ringCount < 2) {
             linearStep = 0.0;
             return;
         }
 
-        // Compute short-term (3.0s) and momentary (0.4s) reference to catch sudden drops quickly
         double stSum = 0.0;
         for (int i = 0; i < ringCount; i++) {
             stSum += ringBlocks[i];
         }
-        double shortTermPower = ringCount > 0 ? stSum / ringCount : 0.0;
+        double shortTermPower = stSum / ringCount;
         double shortTermLufs = shortTermPower > 1e-12 ? (-0.691 + 10.0 * Math.log10(shortTermPower)) : -70.0;
 
         int mWin = Math.min(4, ringCount);
@@ -197,17 +193,19 @@ final class LoudnessNormalizerStage implements DspStage {
             int idx = (ringIdx - 1 - i + RING_BLOCKS) % RING_BLOCKS;
             mSum += ringBlocks[idx];
         }
-        double momPower = mWin > 0 ? mSum / mWin : 0.0;
+        double momPower = mSum / mWin;
         double momLufs = momPower > 1e-12 ? (-0.691 + 10.0 * Math.log10(momPower)) : -70.0;
 
-        // Protect against quiet intros blasting into drops:
-        // Reference the higher of integrated vs momentary for downward protection
         double effectiveRef = Math.max(integratedLufs, Math.max(shortTermLufs, momLufs - 2.0));
         double desiredDb = targetLufs - effectiveRef;
 
-        double maxUpAllowed = (gatedActiveMs < 1000L || integratedLufs < QUIET_INTRO_LUFS)
-                ? INTRO_MAX_BOOST_DB
-                : MAX_GAIN_DB;
+        double maxUpAllowed;
+        if (integratedLufs < QUIET_INTRO_LUFS) {
+            maxUpAllowed = INTRO_MAX_BOOST_DB;
+        } else {
+            double ramp = Math.max(0.0, Math.min(1.0, (gatedActiveMs - 500.0) / 2000.0));
+            maxUpAllowed = INTRO_MAX_BOOST_DB + ramp * (MAX_GAIN_DB - INTRO_MAX_BOOST_DB);
+        }
         desiredDb = Math.max(MIN_GAIN_DB, Math.min(maxUpAllowed, desiredDb));
 
         double downStep = (momLufs + currentGainDb > targetLufs + 3.0)

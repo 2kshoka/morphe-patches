@@ -130,7 +130,6 @@ public final class PlaybackBridge {
                 lastSpeedExoRef.clear();
                 lastAppliedSpeed = -1f;
                 lastAppliedPitch = -1f;
-                WsolaBridge.onSeekOrTrackChange();
                 AudioDspProcessor.notifyNewTrackAll();
                 AudioProfileStore.onTrackChanged(urn);
             }
@@ -140,7 +139,7 @@ public final class PlaybackBridge {
 
     public static void onAfterPlay(Object baseExoPlayer) {
         if (baseExoPlayer == null) return;
-        applySpeedAndPitchToBase(baseExoPlayer, true);
+        applySpeedAndPitchToBase(baseExoPlayer, false);
         CrossfadeController.onAfterPlay(baseExoPlayer);
     }
 
@@ -151,21 +150,20 @@ public final class PlaybackBridge {
 
     public static void onSeek(Object baseExoPlayer, long posMs) {
         if (baseExoPlayer != null) {
-            WsolaBridge.onSeekOrTrackChange();
-            CrossfadeController.onSeek();
+            CrossfadeController.onSeek(baseExoPlayer);
         }
     }
 
     public static void onPause(Object baseExoPlayer) {
         if (baseExoPlayer != null) {
-            CrossfadeController.onPause();
+            CrossfadeController.onPause(baseExoPlayer);
         }
     }
 
     public static void onResume(Object baseExoPlayer) {
         if (baseExoPlayer != null) {
-            CrossfadeController.onResume();
-            applySpeedAndPitchToBase(baseExoPlayer, true);
+            CrossfadeController.onResume(baseExoPlayer);
+            applySpeedAndPitchToBase(baseExoPlayer, false);
         }
     }
 

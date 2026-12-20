@@ -3,9 +3,7 @@ package nl.johninnl.soundcloud.audio;
 import java.util.Arrays;
 
 /**
- * Stereo-linked Soft-Knee Dynamic Range Compressor (Threshold, Ratio, Makeup Gain)
- * followed by a 2.5ms Look-Ahead Master Peak Limiter and C1-continuous tanh anti-clip guard.
- * Eliminates transient clicks/popping even with extreme +12 dB EQ boosts.
+ * Stereo-linked Soft-Knee Dynamic Range Compressor + 2.5ms Look-Ahead Master Peak Limiter.
  */
 final class CompressorAndLimiterStage implements DspStage {
 
@@ -16,13 +14,11 @@ final class CompressorAndLimiterStage implements DspStage {
     private int channels = 2;
     private int glideFrames = 882;
 
-    // Compressor state
     private double compAttackCoef, compReleaseCoef;
     private double compEnvDb = -96.0;
     private final SmoothRamp compMix = new SmoothRamp(0.0);
     private final SmoothRamp compMakeupLin = new SmoothRamp(1.0);
 
-    // 2.5ms Look-Ahead Master Peak Limiter state
     private int lookAheadFrames = 110;
     private double[] delayBuf = new double[0];
     private int delayPos;
@@ -42,7 +38,7 @@ final class CompressorAndLimiterStage implements DspStage {
         compAttackCoef = 1.0 - Math.exp(-1.0 / (0.008 * this.sampleRate));
         compReleaseCoef = 1.0 - Math.exp(-1.0 / (0.120 * this.sampleRate));
 
-        lookAheadFrames = Math.max(16, (int) Math.round(0.0025 * this.sampleRate)); // 2.5 ms look-ahead
+        lookAheadFrames = Math.max(16, (int) Math.round(0.0025 * this.sampleRate));
         delayBuf = new double[lookAheadFrames * this.channels];
         limAttackCoef = 1.0 - Math.exp(-1.0 / (0.0008 * this.sampleRate));
         limReleaseCoef = 1.0 - Math.exp(-1.0 / (0.095 * this.sampleRate));
@@ -64,11 +60,16 @@ final class CompressorAndLimiterStage implements DspStage {
     }
 
     @Override
-    public void onNewTrack() {
+    public void onSeekFlush() {
         Arrays.fill(delayBuf, 0.0);
         delayPos = 0;
         compEnvDb = -96.0;
         limGain = 1.0;
+    }
+
+    @Override
+    public void onNewTrack() {
+        onSeekFlush();
     }
 
     @Override
@@ -79,6 +80,8 @@ final class CompressorAndLimiterStage implements DspStage {
         double ratio = Math.max(1.0, params.compRatio);
         double slope = (1.0 / ratio) - 1.0;
         double halfKnee = COMP_KNEE_DB * 0.5;
+        double kneeLowDb = thresh - halfKnee;
+        double kneeLowLin = Math.pow(10.0, kneeLowDb / 20.0);
 
         for (int f = 0; f < frames; f++) {
             double cMix = compMix.next();
@@ -95,25 +98,35 @@ final class CompressorAndLimiterStage implements DspStage {
                     double a = Math.abs(interleaved[base + c]);
                     if (a > peak) peak = a;
                 }
-                double inDb = 20.0 * Math.log10(Math.max(1e-5, peak));
-                double coef = inDb > compEnvDb ? compAttackCoef : compReleaseCoef;
-                compEnvDb += (inDb - compEnvDb) * coef;
-
-                double over = compEnvDb - thresh;
-                double gainRedDb = 0.0;
-                if (over > -halfKnee) {
-                    if (over < halfKnee) {
-                        double t = over + halfKnee;
-                        gainRedDb = (slope * t * t) / (2.0 * COMP_KNEE_DB);
-                    } else {
-                        gainRedDb = slope * over;
+                if (peak <= kneeLowLin && compEnvDb <= kneeLowDb) {
+                    compEnvDb += (-96.0 - compEnvDb) * compReleaseCoef;
+                    double finalCompGain = 1.0 + cMix * (cMakeup - 1.0);
+                    if (Math.abs(finalCompGain - 1.0) > 1e-5) {
+                        for (int c = 0; c < channels; c++) {
+                            interleaved[base + c] *= finalCompGain;
+                        }
                     }
-                }
-                double targetCompGain = Math.pow(10.0, gainRedDb / 20.0) * cMakeup;
-                double finalCompGain = 1.0 + cMix * (targetCompGain - 1.0);
+                } else {
+                    double inDb = 20.0 * Math.log10(Math.max(1e-5, peak));
+                    double coef = inDb > compEnvDb ? compAttackCoef : compReleaseCoef;
+                    compEnvDb += (inDb - compEnvDb) * coef;
 
-                for (int c = 0; c < channels; c++) {
-                    interleaved[base + c] *= finalCompGain;
+                    double over = compEnvDb - thresh;
+                    double gainRedDb = 0.0;
+                    if (over > -halfKnee) {
+                        if (over < halfKnee) {
+                            double t = over + halfKnee;
+                            gainRedDb = (slope * t * t) / (2.0 * COMP_KNEE_DB);
+                        } else {
+                            gainRedDb = slope * over;
+                        }
+                    }
+                    double targetCompGain = (gainRedDb < -1e-4 ? Math.pow(10.0, gainRedDb / 20.0) : 1.0) * cMakeup;
+                    double finalCompGain = 1.0 + cMix * (targetCompGain - 1.0);
+
+                    for (int c = 0; c < channels; c++) {
+                        interleaved[base + c] *= finalCompGain;
+                    }
                 }
             }
 
@@ -141,7 +154,6 @@ final class CompressorAndLimiterStage implements DspStage {
                 delayBuf[dBase + c] = interleaved[base + c];
                 double y = delayed * limGain;
 
-                // Smooth C1-continuous tanh soft knee catches any tiny residual overshoot cleanly
                 double abs = Math.abs(y);
                 if (abs > knee) {
                     double soft = knee + span * Math.tanh((abs - knee) / span);

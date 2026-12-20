@@ -21,6 +21,7 @@ public final class AudioDspProcessor {
     private static final Object REG_LOCK = new Object();
     private static final List<AudioDspProcessor> ACTIVE_INSTANCES = new ArrayList<>();
     private static AudioDspProcessor lastCreated;
+    private static volatile AudioDspProcessor lastActiveNormalDsp;
 
     private final SilenceSkipperGate silenceGate = new SilenceSkipperGate();
     private final LoudnessNormalizerStage loudnessStage = new LoudnessNormalizerStage();
@@ -49,6 +50,9 @@ public final class AudioDspProcessor {
     private final SmoothRamp abWetMix = new SmoothRamp(1.0);
     private boolean lastAbBypass;
 
+    private int entryRampFrames = 110;
+    private int entryRampPos = 0;
+
     private volatile int deckMode = DECK_NORMAL;
     private volatile long deckFadeTotalSamples;
     private long deckFadeProgressSamples;
@@ -75,6 +79,22 @@ public final class AudioDspProcessor {
         }
     }
 
+    public static AudioDspProcessor getLastActiveNormalDsp() {
+        AudioDspProcessor p = lastActiveNormalDsp;
+        if (p != null && p.deckMode != DECK_FADE_OUT) {
+            return p;
+        }
+        synchronized (REG_LOCK) {
+            for (int i = ACTIVE_INSTANCES.size() - 1; i >= 0; i--) {
+                AudioDspProcessor cand = ACTIVE_INSTANCES.get(i);
+                if (cand.deckMode != DECK_FADE_OUT && cand.configuredActive) {
+                    return cand;
+                }
+            }
+        }
+        return null;
+    }
+
     public static void notifyNewTrackAll() {
         synchronized (REG_LOCK) {
             for (Iterator<AudioDspProcessor> it = ACTIVE_INSTANCES.iterator(); it.hasNext(); ) {
@@ -91,6 +111,16 @@ public final class AudioDspProcessor {
             for (AudioDspProcessor p : ACTIVE_INSTANCES) {
                 if (p != fadingOutDsp && p.deckMode != DECK_FADE_OUT) {
                     p.configureFadeIn(fadeMs);
+                }
+            }
+        }
+    }
+
+    public static void clearFadeInAllExcept(AudioDspProcessor fadingOutDsp) {
+        synchronized (REG_LOCK) {
+            for (AudioDspProcessor p : ACTIVE_INSTANCES) {
+                if (p != fadingOutDsp && p.deckMode == DECK_FADE_IN) {
+                    p.clearDeckFade();
                 }
             }
         }
@@ -129,6 +159,7 @@ public final class AudioDspProcessor {
 
     private void onNewTrackInternal() {
         silenceGate.reset();
+        entryRampPos = 0;
         for (DspStage s : stages) {
             s.onNewTrack();
         }
@@ -137,6 +168,12 @@ public final class AudioDspProcessor {
     public void configure(int sr, int ch, int enc) {
         configuredActive = sr > 0 && ch > 0 && (enc == PCM_16BIT || enc == PCM_FLOAT);
         if (!configuredActive) return;
+
+        synchronized (REG_LOCK) {
+            if (!ACTIVE_INSTANCES.contains(this)) {
+                ACTIVE_INSTANCES.add(this);
+            }
+        }
 
         this.inSampleRate = sr;
         this.channels = ch;
@@ -150,6 +187,9 @@ public final class AudioDspProcessor {
         } else {
             this.outSampleRate = sr;
         }
+
+        this.entryRampFrames = Math.max(32, (int) Math.round(0.0025 * this.outSampleRate));
+        this.entryRampPos = 0;
 
         silenceGate.configure(sr);
         for (DspStage s : stages) {
@@ -209,13 +249,19 @@ public final class AudioDspProcessor {
         }
 
         int dMode = deckMode;
+        if (dMode != DECK_FADE_OUT) {
+            lastActiveNormalDsp = this;
+        }
+
         boolean needResample = outSampleRate != inSampleRate;
+        boolean bypassDsp = (abBypass && !abWetMix.isGliding()) || params.isAudioDspNeutral();
         boolean fastBypass = !needResample
                 && dMode == DECK_NORMAL
-                && abBypass && !abWetMix.isGliding()
+                && bypassDsp
                 && !FftSpectrumTap.isVisualizerVisible();
 
         if (fastBypass) {
+            entryRampPos = entryRampFrames;
             ensureOutCapacity(remaining);
             outBuffer.clear();
             int oldLimit = input.limit();
@@ -227,28 +273,44 @@ public final class AudioDspProcessor {
             return;
         }
 
+        boolean skipSilence = params.skipSilenceEnabled && !abBypass && dMode != DECK_FADE_OUT;
+        boolean needDry = skipSilence || abBypass || abWetMix.isGliding();
+
         int totalSamples = frames * channels;
         if (workBuf.length < totalSamples) {
             workBuf = new double[totalSamples];
+        }
+        if (needDry && dryBuf.length < totalSamples) {
             dryBuf = new double[totalSamples];
         }
 
         if (isFloat) {
-            for (int i = 0; i < totalSamples; i++) {
-                double v = input.getFloat();
-                workBuf[i] = v;
-                dryBuf[i] = v;
+            if (needDry) {
+                for (int i = 0; i < totalSamples; i++) {
+                    double v = input.getFloat();
+                    workBuf[i] = v;
+                    dryBuf[i] = v;
+                }
+            } else {
+                for (int i = 0; i < totalSamples; i++) {
+                    workBuf[i] = input.getFloat();
+                }
             }
         } else {
-            for (int i = 0; i < totalSamples; i++) {
-                double v = input.getShort() / 32768.0;
-                workBuf[i] = v;
-                dryBuf[i] = v;
+            if (needDry) {
+                for (int i = 0; i < totalSamples; i++) {
+                    double v = input.getShort() / 32768.0;
+                    workBuf[i] = v;
+                    dryBuf[i] = v;
+                }
+            } else {
+                for (int i = 0; i < totalSamples; i++) {
+                    workBuf[i] = input.getShort() / 32768.0;
+                }
             }
         }
 
-        // Conservative pre-DSP Silence Skipper (skip dead air <-58 dBFS, >1.2s; never cuts outgoing crossfade deck)
-        if (params.skipSilenceEnabled && !abBypass && dMode != DECK_FADE_OUT) {
+        if (skipSilence) {
             frames = silenceGate.process(workBuf, dryBuf, frames, channels);
             if (frames <= 0) {
                 pendingOutput = getEmptyDirectBuffer();
@@ -290,6 +352,19 @@ public final class AudioDspProcessor {
         if (finalFrames <= 0) {
             pendingOutput = getEmptyDirectBuffer();
             return;
+        }
+
+        // Smooth 2.5ms de-click ramp on track start or after seek flush
+        if (entryRampPos < entryRampFrames && dMode == DECK_NORMAL) {
+            int n = Math.min(finalFrames, entryRampFrames - entryRampPos);
+            for (int f = 0; f < n; f++) {
+                double g = 0.5 - 0.5 * Math.cos((Math.PI * (entryRampPos + f + 1)) / entryRampFrames);
+                int base = f * channels;
+                for (int c = 0; c < channels; c++) {
+                    finalBuf[base + c] *= g;
+                }
+            }
+            entryRampPos += n;
         }
 
         if (dMode != DECK_NORMAL) {
@@ -377,15 +452,23 @@ public final class AudioDspProcessor {
     public void flush() {
         pendingOutput = getEmptyDirectBuffer();
         inputEnded = false;
+        entryRampPos = 0;
         silenceGate.reset();
         for (DspStage s : stages) {
-            s.reset();
+            s.onSeekFlush();
         }
         resampler.reset();
     }
 
     public void reset() {
-        flush();
+        pendingOutput = getEmptyDirectBuffer();
+        inputEnded = false;
+        entryRampPos = 0;
+        silenceGate.reset();
+        for (DspStage s : stages) {
+            s.reset();
+        }
+        resampler.reset();
         configuredActive = false;
         synchronized (REG_LOCK) {
             ACTIVE_INSTANCES.remove(this);

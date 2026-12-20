@@ -28,11 +28,7 @@ public final class WsolaBridge {
     }
 
     public static void onSeekOrTrackChange() {
-        synchronized (ENGINES) {
-            for (WsolaEngine e : ENGINES.values()) {
-                if (e != null) e.markDiscontinuity();
-            }
-        }
+        // Handled safely on the audio thread inside WsolaEngine.configure()/reset().
     }
 
     public static boolean shouldIntercept(Object processor) {
