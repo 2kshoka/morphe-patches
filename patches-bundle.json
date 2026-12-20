@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-20T15:29:00",
-  "description": "## [1.12.0-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.2...v1.12.0-dev.3) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* upd liqud glass and add hide plus icon ([3aaefed](https://github.com/2kshoka/morphe-patches/commit/3aaefed68dda5fcbbfec985786c47de7ad23c422))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.3/patches-1.12.0-dev.3.mpp",
+  "created_at": "2026-12-20T15:34:25",
+  "description": "## [1.12.0-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.3...v1.12.0-dev.4) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* morphe error ([664ce78](https://github.com/2kshoka/morphe-patches/commit/664ce78c192cf05da9f29881fa86fd25748d8511))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.4/patches-1.12.0-dev.4.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.3",
+  "version": "1.12.0-dev.4",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

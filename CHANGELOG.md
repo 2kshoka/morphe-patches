@@ -1,3 +1,9 @@
+## [1.12.0-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.3...v1.12.0-dev.4) (2026-12-20)
+
+### 🐛 Bug Fixes
+
+* morphe error ([664ce78](https://github.com/2kshoka/morphe-patches/commit/664ce78c192cf05da9f29881fa86fd25748d8511))
+
 ## [1.12.0-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.2...v1.12.0-dev.3) (2026-12-20)
 
 ### 🐛 Bug Fixes
