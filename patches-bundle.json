@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-20T17:16:34",
-  "description": "## [1.12.0-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.6...v1.12.0-dev.7) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* dsp and mediasession ([49a8814](https://github.com/2kshoka/morphe-patches/commit/49a8814b5a66acb8afa546f1f55f22fb2d8d3290))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.7/patches-1.12.0-dev.7.mpp",
+  "created_at": "2026-12-20T17:49:31",
+  "description": "## [1.12.0-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.7...v1.12.0-dev.8) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* liquid glass interface ([29912b9](https://github.com/2kshoka/morphe-patches/commit/29912b9ea9ba714b0e7bcc74718231eb707a2745))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.8/patches-1.12.0-dev.8.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.7",
+  "version": "1.12.0-dev.8",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

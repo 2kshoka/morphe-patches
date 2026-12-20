@@ -1,3 +1,9 @@
+## [1.12.0-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.7...v1.12.0-dev.8) (2026-12-20)
+
+### 🐛 Bug Fixes
+
+* liquid glass interface ([29912b9](https://github.com/2kshoka/morphe-patches/commit/29912b9ea9ba714b0e7bcc74718231eb707a2745))
+
 ## [1.12.0-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.6...v1.12.0-dev.7) (2026-12-20)
 
 ### 🐛 Bug Fixes
