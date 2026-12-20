@@ -160,7 +160,7 @@ Official SoundCloud APKM builds matching this version, build number, and signing
 ## Patch Index
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.12.0-dev.10](https://github.com/2kshoka/morphe-patches/releases/tag/v1.12.0-dev.10)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;20 patches total
+> **[v1.12.0-dev.11](https://github.com/2kshoka/morphe-patches/releases/tag/v1.12.0-dev.11)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;20 patches total
 <details open>
 <summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;20 patches</summary>
 <br>

@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-20T23:10:36",
-  "description": "## [1.12.0-dev.10](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.9...v1.12.0-dev.10) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* glass ([1c54735](https://github.com/2kshoka/morphe-patches/commit/1c54735db1f5376ff1eaffa03019630a6f1c2954))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.10/patches-1.12.0-dev.10.mpp",
+  "created_at": "2026-12-20T23:52:30",
+  "description": "## [1.12.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.10...v1.12.0-dev.11) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* glass 2 ([74c8fcc](https://github.com/2kshoka/morphe-patches/commit/74c8fcc0477333e5d54149b4955608866c25de77))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.11/patches-1.12.0-dev.11.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.10",
+  "version": "1.12.0-dev.11",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
