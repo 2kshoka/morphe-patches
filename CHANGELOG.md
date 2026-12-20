@@ -1,3 +1,9 @@
+## [1.12.0-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.6...v1.12.0-dev.7) (2026-12-20)
+
+### 🐛 Bug Fixes
+
+* dsp and mediasession ([49a8814](https://github.com/2kshoka/morphe-patches/commit/49a8814b5a66acb8afa546f1f55f22fb2d8d3290))
+
 ## [1.12.0-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.5...v1.12.0-dev.6) (2026-12-20)
 
 ### 🐛 Bug Fixes
