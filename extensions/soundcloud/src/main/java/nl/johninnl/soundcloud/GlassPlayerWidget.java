@@ -16,7 +16,6 @@ import android.widget.RemoteViews;
 
 import java.util.ArrayList;
 import java.util.Locale;
-import java.util.regex.Pattern;
 
 /**
  * Runtime decorator for SoundCloud's existing player AppWidget (RemoteViews).
@@ -66,6 +65,7 @@ public final class GlassPlayerWidget {
     private static int lastArtContentHash;
     private static Bitmap lastRoundedArt;
     private static String lastTrackKey = "";
+    private static String lastAnimatedTrackKey = "";
     private static boolean coverOnNextFlipper = true;
     private static long coverAnimUntil;
     private static long playAnimUntil;
@@ -75,11 +75,6 @@ public final class GlassPlayerWidget {
     private static Boolean lastPlaying;
     private static Boolean lastLiked;
 
-    private static final long PRESS_WINDOW_MS = 6000L;
-    private static final Pattern PREV_WORD = Pattern.compile("(^|[^a-z])prev([^a-z]|$)");
-    private static final Pattern NEXT_WORD = Pattern.compile("(^|[^a-z])(next|skip)([^a-z]|$)");
-    private static boolean pressWasNext = true;
-    private static long pressTime;
     private static final ArrayList<String> COVER_KEYS = new ArrayList<>();
     private static String lastCoverKey = "";
     private static boolean lastSlideNext = true;
@@ -124,7 +119,6 @@ public final class GlassPlayerWidget {
     public static void prepareMedia(Bitmap artwork, Boolean isPlaying) {
         pendingArtwork = artwork;
         pendingPlaying = isPlaying;
-        Log.d(TAG, "prepareMedia playing=" + isPlaying);
     }
 
     public static void prepareTrack(String trackKey, int flags) {
@@ -150,6 +144,7 @@ public final class GlassPlayerWidget {
                 lastArtSourceId = 0;
                 lastArtContentHash = 0;
                 lastTrackKey = "";
+                lastAnimatedTrackKey = "";
                 lastPlaying = null;
                 lastLiked = null;
                 coverAnimUntil = 0L;
@@ -185,6 +180,7 @@ public final class GlassPlayerWidget {
                 COVER_KEYS.clear();
                 lastCoverKey = "";
                 lastTrackKey = "";
+                lastAnimatedTrackKey = "";
             }
 
             String trackKey = pendingTrackKey;
@@ -216,10 +212,15 @@ public final class GlassPlayerWidget {
 
             String coverKey = Integer.toHexString(palette.cacheHash());
 
+            boolean canAnimateForTrack = trackKey.isEmpty() || !trackKey.equals(lastAnimatedTrackKey);
             boolean animateCover = !fresh && rawArt != null && lastRoundedArt != null
-                    && (artContentHash != lastArtContentHash || !sameTrack);
+                    && artContentHash != lastArtContentHash
+                    && canAnimateForTrack;
 
             boolean slideToNext = animateCover ? decideSlideDirection(coverKey) : true;
+            if (animateCover && !trackKey.isEmpty()) {
+                lastAnimatedTrackKey = trackKey;
+            }
             if (fresh) {
                 rememberFirstCover(coverKey);
             }
@@ -259,6 +260,7 @@ public final class GlassPlayerWidget {
         lastArtContentHash = 0;
         lastRoundedArt = null;
         lastTrackKey = "";
+        lastAnimatedTrackKey = "";
         lastPlaying = null;
         lastLiked = null;
         coverOnNextFlipper = true;
@@ -267,40 +269,13 @@ public final class GlassPlayerWidget {
         likeAnimUntil = 0L;
         nextFlipperChild = 0;
         prevFlipperChild = 0;
-        pressWasNext = true;
-        pressTime = 0L;
         COVER_KEYS.clear();
         lastCoverKey = "";
         lastSlideNext = true;
     }
 
     public static void onWidgetIntent(Intent intent) {
-        try {
-            if (intent == null) return;
-            StringBuilder sb = new StringBuilder();
-            String action = intent.getAction();
-            if (action != null) sb.append(action);
-            if (intent.getComponent() != null) {
-                sb.append(' ').append(intent.getComponent().getShortClassName());
-            }
-            Bundle extras = intent.getExtras();
-            if (extras != null) {
-                for (String key : extras.keySet()) {
-                    sb.append(' ').append(key);
-                    Object value = extras.get(key);
-                    if (value != null) sb.append('=').append(value);
-                }
-            }
-            String text = sb.toString().toLowerCase(Locale.ROOT);
-            if (text.contains("previous") || PREV_WORD.matcher(text).find()) {
-                pressWasNext = false;
-                pressTime = SystemClock.elapsedRealtime();
-            } else if (text.contains("next") || NEXT_WORD.matcher(text).find()) {
-                pressWasNext = true;
-                pressTime = SystemClock.elapsedRealtime();
-            }
-        } catch (Throwable ignored) {
-        }
+        // Kept for bytecode hook compatibility; direction uses cover history.
     }
 
     private static void rememberFirstCover(String key) {
@@ -312,10 +287,6 @@ public final class GlassPlayerWidget {
         lastSlideNext = true;
     }
 
-    /**
-     * Original cover-history slide direction: going back to the cover shown before the current one
-     * slides right; next / auto-advance slides left.
-     */
     private static boolean decideSlideDirection(String key) {
         if (key == null || key.isEmpty()) {
             return true;
@@ -429,7 +400,7 @@ public final class GlassPlayerWidget {
             rv.setFloat(incomingView, "setAlpha", 1.0f);
             rv.setInt(shownView, "setImageAlpha", 255);
             rv.setInt(incomingView, "setImageAlpha", 255);
-            rv.setDisplayedChild(flipper, shown);
+            // Single setDisplayedChild avoids playing the entrance animation twice.
             rv.setDisplayedChild(flipper, incoming);
 
             if (slideToNext) nextFlipperChild = incoming; else prevFlipperChild = incoming;
@@ -450,7 +421,6 @@ public final class GlassPlayerWidget {
         rv.setViewVisibility(flipper, View.VISIBLE);
         rv.setFloat(flipper, "setAlpha", 1.0f);
 
-        // Always update both children so a coalesced RemoteViews update never leaves the old cover stuck.
         rv.setImageViewBitmap(view0, art);
         rv.setImageViewBitmap(view1, art);
         rv.setFloat(view0, "setAlpha", 1.0f);
@@ -567,9 +537,8 @@ public final class GlassPlayerWidget {
             palette = WidgetPaletteExtractor.defaultPalette();
         }
 
-        int contentHash = rawArt != null
-                ? (31 * palette.cacheHash() + rawArt.getWidth() * 31 + rawArt.getHeight())
-                : 0;
+        // Resolution-independent hash so thumbnail -> full-res upgrade never triggers a second slide.
+        int contentHash = rawArt != null ? palette.cacheHash() : 0;
 
         float cornerRadiusPx = artPx * 0.22f;
         Bitmap rounded = rawArt != null
