@@ -107,6 +107,8 @@ public final class LiquidGlassTabBar {
     private static final WeakHashMap<View, Boolean> ATTACHED = new WeakHashMap<>();
     private static final WeakHashMap<View, MiniPlayState> MINI_PLAY_STATES = new WeakHashMap<>();
     private static final WeakHashMap<View, MiniPlayPauseDrawable> MINI_PLAY_DRAWABLES = new WeakHashMap<>();
+    /** One heart per like button for the whole process, so a second controller can never stack another one on top. */
+    private static final WeakHashMap<View, MiniHeartDrawable> MINI_HEART_DRAWABLES = new WeakHashMap<>();
     private static WeakReference<Controller> ACTIVE_CONTROLLER = new WeakReference<>(null);
 
     private static volatile HashMap<Integer, Integer> NAV_KIND_BY_INDEX = new HashMap<>();
@@ -1243,7 +1245,6 @@ public final class LiquidGlassTabBar {
         private final WeakHashMap<View, Drawable> miniOriginalBg = new WeakHashMap<>();
         private final WeakHashMap<View, MiniPlayerGlassDrawable> miniDrawables = new WeakHashMap<>();
         private final WeakHashMap<View, MiniPageViews> miniPageViews = new WeakHashMap<>();
-        private final WeakHashMap<View, MiniHeartDrawable> miniHeartDrawables = new WeakHashMap<>();
         private final ArrayList<View> miniPagesList = new ArrayList<>(4);
         private ViewGroup miniPager;
         private View miniPageRoot;
@@ -1269,6 +1270,7 @@ public final class LiquidGlassTabBar {
         private boolean attached = false;
         private boolean capturing = false;
         private long lastHardResetMs = 0L;
+        private boolean barCaptured = false;
         private long boostUntilMs = 0L;
         private long lastMiniSlowSearchMs = 0L;
         private long focusLostAtMs = 0L;
@@ -1411,6 +1413,7 @@ public final class LiquidGlassTabBar {
          */
         private void softRefresh() {
             if (!attached) return;
+            barCaptured = false;
             barValid = false;
             barBackdropDirty = true;
             miniBackdropDirty = true;
@@ -1425,30 +1428,42 @@ public final class LiquidGlassTabBar {
         }
 
         /**
-         * Real return to the app (activity restarted, window refocused after a while).
-         * The hardware renderer may have thrown away every display list and effect layer, so instead of
-         * patching nodes one by one the controller is torn down and installed again, which is exactly the
-         * path a cold start takes (and that one is known to produce a working glass bar).
+         * Real return to the app (activity restarted, window refocused after a while). The hardware renderer
+         * may have dropped every display list and effect layer, so all nodes are rebuilt from scratch and the
+         * backdrop is captured again on the next frames.
          */
         private void recoverAfterResume() {
             if (!attached) return;
-            lastHardResetMs = SystemClock.uptimeMillis();
-            bar.post(() -> {
-                if (attached) reinstall();
-            });
-        }
-
-        private void reinstall() {
-            final ViewGroup target = bar;
-            try {
-                teardown();
-            } catch (Throwable t) {
-                logOnce(t);
+            long now = SystemClock.uptimeMillis();
+            lastHardResetMs = now;
+            boostUntilMs = now + INSTALL_BOOST_MS;
+            lastMiniDiscoveryMs = 0L;
+            barCaptured = false;
+            barValid = false;
+            barBackdropDirty = true;
+            miniBackdropDirty = true;
+            tabsDirty = true;
+            baseEffect = null;
+            backdropNode = null;
+            barGlassNode = null;
+            pillCombinedNode = null;
+            pillGlassNode = null;
+            for (int i = 0; i < miniPagesList.size(); i++) {
+                MiniPlayerGlassDrawable md = miniDrawables.get(miniPagesList.get(i));
+                if (md != null) {
+                    md.valid = false;
+                    md.captured = false;
+                    md.glassNode = null;
+                    md.backdropNode = null;
+                }
             }
-            synchronized (ATTACHED) {
-                ATTACHED.remove(target);
+            if (hookedWindow == null || hookedWindow.getCallback() != proxyWindowCallback) {
+                windowHooked = false;
+                hookWindowTouch();
             }
-            LiquidGlassTabBar.attach(target);
+            ensureBarDecorationsAttached(true);
+            syncTabState(true);
+            bar.invalidate();
         }
 
         private final Application.ActivityLifecycleCallbacks lifecycleCallbacks =
@@ -1609,6 +1624,7 @@ public final class LiquidGlassTabBar {
         public void onViewAttachedToWindow(View v) {
             if (attached) return;
             attached = true;
+            barCaptured = false;
             boostUntilMs = SystemClock.uptimeMillis() + INSTALL_BOOST_MS;
             tabsDirty = true;
             barValid = false;
@@ -2753,13 +2769,22 @@ public final class LiquidGlassTabBar {
                     int tc = ((TextView) likeBtn).getCurrentTextColor();
                     liked = Color.red(tc) > Color.blue(tc) + 50;
                 }
-                MiniHeartDrawable hd = miniHeartDrawables.get(likeBtn);
-                if (hd == null) {
-                    hd = new MiniHeartDrawable(likeBtn, density, liked, likeBtn.isEnabled(), dark);
-                    miniHeartDrawables.put(likeBtn, hd);
-                    likeBtn.getOverlay().add(hd);
-                } else {
-                    hd.syncState(liked, likeBtn.isEnabled(), dark);
+                // The heart lives in the button's overlay, so it is multiplied by the button's own alpha.
+                // The app dims the like button while it is busy, which made a liked heart look washed out.
+                float likeAlpha = likeBtn.getAlpha();
+                if (liked && likeAlpha < 0.99f && likeAlpha > 0.15f) {
+                    likeBtn.setAlpha(1f);
+                }
+                MiniHeartDrawable hd;
+                synchronized (MINI_HEART_DRAWABLES) {
+                    hd = MINI_HEART_DRAWABLES.get(likeBtn);
+                    if (hd == null) {
+                        hd = new MiniHeartDrawable(likeBtn, density, liked, likeBtn.isEnabled(), dark);
+                        MINI_HEART_DRAWABLES.put(likeBtn, hd);
+                        likeBtn.getOverlay().add(hd);
+                    } else {
+                        hd.syncState(liked, likeBtn.isEnabled(), dark);
+                    }
                 }
                 int lw = likeBtn.getWidth();
                 int lh = likeBtn.getHeight();
@@ -3059,6 +3084,12 @@ public final class LiquidGlassTabBar {
                     barBackdropDirty = true;
                     miniBackdropDirty = true;
                     bar.postInvalidateOnAnimation();
+                } else if (boostUntilMs != 0L) {
+                    boostUntilMs = 0L;
+                    Log.i(TAG, "glass state: barShown=" + shown + " barCaptured=" + barCaptured
+                            + " backdropList=" + (backdropNode != null && backdropNode.hasDisplayList())
+                            + " glassList=" + (barGlassNode != null && barGlassNode.hasDisplayList())
+                            + " playerExpanded=" + isPlayerExpanded() + " miniPages=" + miniPagesList.size());
                 }
 
                 syncTabState(false);
@@ -3094,9 +3125,12 @@ public final class LiquidGlassTabBar {
                         lastBarWinY = tmpLoc[1];
                         barBackdropDirty = true;
                     }
-                    boolean sheetCoversBar = miniPlayerSheet != null && miniPlayerSheet.isShown()
-                            && miniPlayerSheet.getTop() <= tmpLoc[1] + dp(8f);
-                    if (!sheetCoversBar && (barBackdropDirty || trackingTouch
+                    // The old check (sheet top <= bar top) is also true for a collapsed mini player, because
+                    // the collapsed sheet sits just above the bar. That switched the backdrop capture off for
+                    // as long as a mini player existed: the glass stopped following the content and, once the
+                    // system dropped the display lists on minimize, stayed empty for good.
+                    boolean sheetCoversBar = isPlayerExpanded();
+                    if (!sheetCoversBar && (barBackdropDirty || trackingTouch || !barCaptured
                             || backdropNode == null || !backdropNode.hasDisplayList()
                             || (now - lastBarCaptureMs) >= BACKDROP_IDLE_REFRESH_MS)) {
                         captureBarBackdrop();
@@ -3290,6 +3324,7 @@ public final class LiquidGlassTabBar {
             int pad = lensPad();
             captureBackdrop(backdropNode, tmpLoc[0], tmpLoc[1] - pad, bar.getWidth(), bar.getHeight() + pad,
                     root, rootW, rootH);
+            barCaptured = true;
         }
 
         private void captureMiniPages() {
