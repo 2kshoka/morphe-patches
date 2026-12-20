@@ -39,6 +39,7 @@ expected = sorted([
     "Enable SoundCloud Go",
     "Hide Cast icon",
     "Hide Message icon",
+    "Hide plus icon",
     "Glass player widget",
     "Advanced audio settings",
     "Synced Lyrics Overlay",
@@ -57,6 +58,7 @@ non_default = sorted(p["name"] for p in patches if not p.get("default"))
 expected_opt_in = sorted([
 "Hide Cast icon",
 "Hide Message icon",
+"Hide plus icon",
 "Liquid glass tab bar",
 "Realtime miniplayer audio visualizer",
 "Russian language",
