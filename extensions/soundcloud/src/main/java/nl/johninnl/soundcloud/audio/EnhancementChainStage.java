@@ -5,9 +5,9 @@ import java.util.Arrays;
 /**
  * Fixed-order Audio Enhancement DSP chain:
  *   1. Harmonic Exciter (2x-oversampled HF nonlinear harmonics, zero aliasing)
- *   2. Transient Shaper (headroom-safe envelope attack shaping)
+ *   2. Transient Shaper (headroom-safe envelope attack shaping with startup warmup)
  *   3. Mid/Side Processing (controlled stereo widening + <130 Hz mono bass anchor)
- *   4. Soft-Knee Limiter (stereo-linked 2.5ms look-ahead + C1-continuous tanh soft knee)
+ *   4. Soft-Knee Limiter (stereo-linked 2.5ms look-ahead peak-hold + C1-continuous tanh soft knee)
  */
 final class EnhancementChainStage implements DspStage {
 
@@ -32,6 +32,8 @@ final class EnhancementChainStage implements DspStage {
     private double slowAttackCoef, slowReleaseCoef;
     private double gainSmoothCoef;
     private double fastEnv, slowEnv, transGain = 1.0;
+    private int transWarmupFrames = 1764;
+    private int transWarmupPos = 0;
     private final SmoothRamp transientAmount = new SmoothRamp(0.0);
 
     // 3. Mid/Side Linkwitz-Riley 4th-order crossover @ 130 Hz
@@ -46,12 +48,17 @@ final class EnhancementChainStage implements DspStage {
     private int lookAheadFrames = 110;
     private double[] delayBuf = new double[0];
     private int delayPos;
+    private long[] dqPos = new long[0];
+    private double[] dqVal = new double[0];
+    private int dqHead;
+    private int dqSize;
+    private long frameCounter;
+
     private double limAttackCoef, limReleaseCoef;
     private double limGain = 1.0;
     private int bypassDrainCount;
     private final SmoothRamp limEnableMix = new SmoothRamp(0.0);
 
-    // Gentle calibrated input headroom (-2.5 dB at 100% intensity) so chain never slams into clipping
     private final SmoothRamp headroomRamp = new SmoothRamp(1.0);
 
     private AudioSettingsSnapshot applied;
@@ -84,32 +91,22 @@ final class EnhancementChainStage implements DspStage {
         slowAttackCoef = 1.0 - Math.exp(-1.0 / (0.045 * this.sampleRate));
         slowReleaseCoef = 1.0 - Math.exp(-1.0 / (0.160 * this.sampleRate));
         gainSmoothCoef = 1.0 - Math.exp(-1.0 / (0.0020 * this.sampleRate));
+        transWarmupFrames = Math.max(64, (int) Math.round(0.050 * this.sampleRate));
 
-        lookAheadFrames = Math.max(16, (int) Math.round(0.0025 * this.sampleRate)); // 2.5 ms look-ahead
+        lookAheadFrames = Math.max(16, (int) Math.round(0.0025 * this.sampleRate));
         delayBuf = new double[lookAheadFrames * this.channels];
-        limAttackCoef = 1.0 - Math.exp(-1.0 / (0.0008 * this.sampleRate));  // smooth 0.8ms attack inside 2.5ms window
-        limReleaseCoef = 1.0 - Math.exp(-1.0 / (0.095 * this.sampleRate));  // smooth 95ms release
+        dqPos = new long[lookAheadFrames];
+        dqVal = new double[lookAheadFrames];
+        limAttackCoef = 1.0 - Math.exp(-1.0 / (0.00045 * this.sampleRate));
+        limReleaseCoef = 1.0 - Math.exp(-1.0 / (0.095 * this.sampleRate));
 
         reset();
     }
 
     @Override
     public void reset() {
-        Arrays.fill(exciterPrev, 0.0);
-        Arrays.fill(delayBuf, 0.0);
-        delayPos = 0;
+        clearStateOnly();
         bypassDrainCount = lookAheadFrames;
-        exciterHpf.clear();
-        exciterPostHpf.clear();
-        exciterLpf.clear();
-        msLp1.clear();
-        msLp2.clear();
-        msHp1.clear();
-        msHp2.clear();
-        fastEnv = 0.0;
-        slowEnv = 0.0;
-        transGain = 1.0;
-        limGain = 1.0;
         exciterMix.snap(0.0);
         transientAmount.snap(0.0);
         msSideBoost.snap(1.0);
@@ -120,13 +117,33 @@ final class EnhancementChainStage implements DspStage {
     }
 
     @Override
+    public void onSeekFlush() {
+        clearStateOnly();
+    }
+
+    @Override
     public void onNewTrack() {
+        clearStateOnly();
+    }
+
+    private void clearStateOnly() {
         Arrays.fill(exciterPrev, 0.0);
         Arrays.fill(delayBuf, 0.0);
         delayPos = 0;
+        dqHead = 0;
+        dqSize = 0;
+        frameCounter = 0L;
+        exciterHpf.clear();
+        exciterPostHpf.clear();
+        exciterLpf.clear();
+        msLp1.clear();
+        msLp2.clear();
+        msHp1.clear();
+        msHp2.clear();
         fastEnv = 0.0;
         slowEnv = 0.0;
         transGain = 1.0;
+        transWarmupPos = 0;
         limGain = 1.0;
     }
 
@@ -137,9 +154,11 @@ final class EnhancementChainStage implements DspStage {
             return;
         }
 
-        final double knee = 0.74;     // -2.6 dBFS smooth soft knee start
-        final double ceiling = 0.965; // -0.3 dBFS ceiling
+        final double knee = 0.74;
+        final double ceiling = 0.965;
         final double span = ceiling - knee;
+        final double safetyKnee = 0.945;
+        final double safetySpan = ceiling - safetyKnee;
 
         for (int f = 0; f < frames; f++) {
             double hr = headroomRamp.next();
@@ -151,14 +170,13 @@ final class EnhancementChainStage implements DspStage {
 
             int base = f * channels;
 
-            // Gentle calibrated headroom before additive enhancement stages
             if (hr < 0.9999) {
                 for (int c = 0; c < channels; c++) {
                     interleaved[base + c] *= hr;
                 }
             }
 
-            // ---- 1. Harmonic Exciter (2x oversampled to prevent HF aliasing) ----
+            // ---- 1. Harmonic Exciter ----
             if (exMix > 1e-4) {
                 for (int c = 0; c < channels; c++) {
                     double x = interleaved[base + c];
@@ -185,9 +203,14 @@ final class EnhancementChainStage implements DspStage {
                 fastEnv += (det - fastEnv) * (det > fastEnv ? fastAttackCoef : fastReleaseCoef);
                 slowEnv += (det - slowEnv) * (det > slowEnv ? slowAttackCoef : slowReleaseCoef);
 
+                double warmup = 1.0;
+                if (transWarmupPos < transWarmupFrames) {
+                    transWarmupPos++;
+                    warmup = (double) transWarmupPos / transWarmupFrames;
+                }
                 double diff = Math.max(0.0, fastEnv - slowEnv);
                 double normDiff = diff / (slowEnv + 0.032);
-                double targetGain = 1.0 + Math.min(0.62, normDiff * trAmt * 0.85);
+                double targetGain = 1.0 + Math.min(0.62, normDiff * trAmt * warmup * 0.85);
                 transGain += (targetGain - transGain) * gainSmoothCoef;
                 for (int c = 0; c < channels; c++) {
                     interleaved[base + c] *= transGain;
@@ -217,7 +240,7 @@ final class EnhancementChainStage implements DspStage {
                 interleaved[base + 1] = inR + msMix * (outR - inR);
             }
 
-            // ---- 4. Soft-Knee Limiter (Stereo-Linked 2.5ms Look-Ahead + C1 tanh curve) ----
+            // ---- 4. Soft-Knee Limiter (Sliding Peak-Hold 2.5ms Look-Ahead + C1 tanh guard) ----
             boolean runLim = skMix > 1e-4;
             if (runLim || bypassDrainCount < lookAheadFrames) {
                 if (runLim) {
@@ -226,18 +249,40 @@ final class EnhancementChainStage implements DspStage {
                     bypassDrainCount++;
                 }
 
-                // Measure stereo-linked peak on incoming (pre-delay) audio
                 double inPeak = 0.0;
                 for (int c = 0; c < channels; c++) {
                     double a = Math.abs(interleaved[base + c]);
                     if (a > inPeak) inPeak = a;
                 }
 
+                long minValidPos = frameCounter - lookAheadFrames + 1L;
+                while (dqSize > 0 && dqPos[dqHead] < minValidPos) {
+                    dqHead++;
+                    if (dqHead >= lookAheadFrames) dqHead = 0;
+                    dqSize--;
+                }
+                while (dqSize > 0) {
+                    int backIdx = dqHead + dqSize - 1;
+                    if (backIdx >= lookAheadFrames) backIdx -= lookAheadFrames;
+                    if (dqVal[backIdx] <= inPeak) {
+                        dqSize--;
+                    } else {
+                        break;
+                    }
+                }
+                int insertIdx = dqHead + dqSize;
+                if (insertIdx >= lookAheadFrames) insertIdx -= lookAheadFrames;
+                dqPos[insertIdx] = frameCounter;
+                dqVal[insertIdx] = inPeak;
+                dqSize++;
+                frameCounter++;
+
+                double windowPeak = dqVal[dqHead];
                 double desiredGain = 1.0;
-                if (runLim && inPeak > knee) {
-                    double over = inPeak - knee;
+                if (runLim && windowPeak > knee) {
+                    double over = windowPeak - knee;
                     double targetPeak = knee + span * Math.tanh(over / span);
-                    desiredGain = targetPeak / inPeak;
+                    desiredGain = targetPeak / windowPeak;
                 }
                 double coef = desiredGain < limGain ? limAttackCoef : limReleaseCoef;
                 limGain += (desiredGain - limGain) * coef;
@@ -249,11 +294,10 @@ final class EnhancementChainStage implements DspStage {
                     delayBuf[dBase + c] = interleaved[base + c];
                     double y = delayed * appliedGain;
 
-                    // Final C1-continuous tanh soft knee guard (slope = 1.0 at |y| == knee)
                     if (runLim) {
                         double abs = Math.abs(y);
-                        if (abs > knee) {
-                            double soft = knee + span * Math.tanh((abs - knee) / span);
+                        if (abs > safetyKnee) {
+                            double soft = safetyKnee + safetySpan * Math.tanh((abs - safetyKnee) / safetySpan);
                             y = Math.copySign(soft, y);
                         }
                     }
@@ -278,7 +322,6 @@ final class EnhancementChainStage implements DspStage {
         boolean master = now.enhancementEnabled;
         double intensity = master ? now.enhancementIntensity : 0.0;
 
-        // Calibrate subtle headroom (-2.5 dB max) when enhancement boosts are active
         boolean anyBoost = master && (now.exciterEnabled || now.transientShaperEnabled || now.midSideEnabled);
         double targetHeadroom = anyBoost ? Math.pow(10.0, (-2.5 * intensity) / 20.0) : 1.0;
         headroomRamp.glideTo(targetHeadroom, frames);

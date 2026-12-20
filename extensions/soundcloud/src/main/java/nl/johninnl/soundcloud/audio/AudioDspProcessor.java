@@ -52,8 +52,10 @@ public final class AudioDspProcessor {
 
     private int entryRampFrames = 110;
     private int entryRampPos = 0;
+    private volatile boolean pendingNewTrack;
 
     private volatile int deckMode = DECK_NORMAL;
+    private volatile long deckFadeMs;
     private volatile long deckFadeTotalSamples;
     private long deckFadeProgressSamples;
     private boolean deckFadeStartedOnAudio;
@@ -100,7 +102,8 @@ public final class AudioDspProcessor {
             for (Iterator<AudioDspProcessor> it = ACTIVE_INSTANCES.iterator(); it.hasNext(); ) {
                 AudioDspProcessor p = it.next();
                 if (p.deckMode != DECK_FADE_OUT) {
-                    p.onNewTrackInternal();
+                    // Defer stage reset to the audio thread to avoid racing queueInput()
+                    p.pendingNewTrack = true;
                 }
             }
         }
@@ -139,14 +142,16 @@ public final class AudioDspProcessor {
     }
 
     public void configureFadeIn(long fadeMs) {
-        deckFadeTotalSamples = Math.max(1L, (fadeMs * Math.max(8000, outSampleRate)) / 1000L);
+        deckFadeMs = Math.max(1L, fadeMs);
+        deckFadeTotalSamples = Math.max(1L, (deckFadeMs * Math.max(8000, outSampleRate)) / 1000L);
         deckFadeProgressSamples = 0L;
         deckFadeStartedOnAudio = false;
         deckMode = DECK_FADE_IN;
     }
 
     public void configureFadeOut(long fadeMs) {
-        deckFadeTotalSamples = Math.max(1L, (fadeMs * Math.max(8000, outSampleRate)) / 1000L);
+        deckFadeMs = Math.max(1L, fadeMs);
+        deckFadeTotalSamples = Math.max(1L, (deckFadeMs * Math.max(8000, outSampleRate)) / 1000L);
         deckFadeProgressSamples = 0L;
         deckFadeStartedOnAudio = true;
         deckMode = DECK_FADE_OUT;
@@ -158,6 +163,7 @@ public final class AudioDspProcessor {
     }
 
     private void onNewTrackInternal() {
+        pendingNewTrack = false;
         silenceGate.reset();
         entryRampPos = 0;
         for (DspStage s : stages) {
@@ -188,8 +194,9 @@ public final class AudioDspProcessor {
             this.outSampleRate = sr;
         }
 
-        this.entryRampFrames = Math.max(32, (int) Math.round(0.0025 * this.outSampleRate));
+        this.entryRampFrames = Math.max(32, (int) Math.round(0.0025 * this.inSampleRate));
         this.entryRampPos = 0;
+        this.pendingNewTrack = false;
 
         silenceGate.configure(sr);
         for (DspStage s : stages) {
@@ -201,11 +208,8 @@ public final class AudioDspProcessor {
         inputEnded = false;
         pendingOutput = getEmptyDirectBuffer();
 
-        if (deckMode == DECK_FADE_IN && deckFadeProgressSamples == 0L) {
-            long prevSamples = deckFadeTotalSamples;
-            if (prevSamples > 0L) {
-                deckFadeTotalSamples = Math.max(1L, Math.round(prevSamples * (outSampleRate / 44100.0)));
-            }
+        if (deckMode == DECK_FADE_IN && deckFadeProgressSamples == 0L && deckFadeMs > 0L) {
+            deckFadeTotalSamples = Math.max(1L, (deckFadeMs * Math.max(8000, outSampleRate)) / 1000L);
         }
     }
 
@@ -233,6 +237,14 @@ public final class AudioDspProcessor {
         if (!configuredActive || input == null) return;
         int remaining = input.remaining();
         if (remaining <= 0) return;
+
+        if (pendingNewTrack) {
+            onNewTrackInternal();
+        }
+
+        if (input.order() != ByteOrder.nativeOrder()) {
+            input.order(ByteOrder.nativeOrder());
+        }
 
         boolean isFloat = encoding == PCM_FLOAT;
         int sampleBytes = isFloat ? 4 : 2;
@@ -320,6 +332,21 @@ public final class AudioDspProcessor {
             silenceGate.reset();
         }
 
+        // Apply 2.5 ms de-click cosine entry ramp BEFORE stages so biquad filters & look-ahead
+        // delay lines never receive a hard step discontinuity (nor eat the ramp on initial delay zeros).
+        if (entryRampPos < entryRampFrames && dMode == DECK_NORMAL) {
+            int n = Math.min(frames, entryRampFrames - entryRampPos);
+            for (int f = 0; f < n; f++) {
+                double g = 0.5 - 0.5 * Math.cos((Math.PI * (entryRampPos + f + 1)) / entryRampFrames);
+                int base = f * channels;
+                for (int c = 0; c < channels; c++) {
+                    workBuf[base + c] *= g;
+                    if (needDry) dryBuf[base + c] *= g;
+                }
+            }
+            entryRampPos += n;
+        }
+
         if (!abBypass || abWetMix.isGliding()) {
             for (DspStage stage : stages) {
                 stage.process(workBuf, frames, channels, params);
@@ -352,19 +379,6 @@ public final class AudioDspProcessor {
         if (finalFrames <= 0) {
             pendingOutput = getEmptyDirectBuffer();
             return;
-        }
-
-        // Smooth 2.5ms de-click ramp on track start or after seek flush
-        if (entryRampPos < entryRampFrames && dMode == DECK_NORMAL) {
-            int n = Math.min(finalFrames, entryRampFrames - entryRampPos);
-            for (int f = 0; f < n; f++) {
-                double g = 0.5 - 0.5 * Math.cos((Math.PI * (entryRampPos + f + 1)) / entryRampFrames);
-                int base = f * channels;
-                for (int c = 0; c < channels; c++) {
-                    finalBuf[base + c] *= g;
-                }
-            }
-            entryRampPos += n;
         }
 
         if (dMode != DECK_NORMAL) {
@@ -454,8 +468,15 @@ public final class AudioDspProcessor {
         inputEnded = false;
         entryRampPos = 0;
         silenceGate.reset();
-        for (DspStage s : stages) {
-            s.onSeekFlush();
+        if (pendingNewTrack) {
+            pendingNewTrack = false;
+            for (DspStage s : stages) {
+                s.onNewTrack();
+            }
+        } else {
+            for (DspStage s : stages) {
+                s.onSeekFlush();
+            }
         }
         resampler.reset();
     }
@@ -464,6 +485,7 @@ public final class AudioDspProcessor {
         pendingOutput = getEmptyDirectBuffer();
         inputEnded = false;
         entryRampPos = 0;
+        pendingNewTrack = false;
         silenceGate.reset();
         for (DspStage s : stages) {
             s.reset();
