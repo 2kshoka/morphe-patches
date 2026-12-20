@@ -2,6 +2,7 @@ package nl.johninnl.soundcloud;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.Application;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.ColorStateList;
@@ -82,10 +83,17 @@ public final class LiquidGlassTabBar {
     private static final float DISPERSION = 1.15f;
 
     private static final long TAB_RESCAN_INTERVAL_MS = 220L;
-    private static final long MINI_DISCOVERY_INTERVAL_MS = 320L;
+    private static final long MINI_DISCOVERY_INTERVAL_MS = 120L;
     private static final long ANCESTOR_RESCAN_INTERVAL_MS = 400L;
     private static final long BACKDROP_IDLE_REFRESH_MS = 200L;
     private static final long RESUME_GAP_THRESHOLD_MS = 350L;
+    /** Window must stay unfocused at least this long before regaining focus counts as a real resume. */
+    private static final long FOCUS_HARD_RESET_MS = 800L;
+    private static final long HARD_RESET_COOLDOWN_MS = 1500L;
+    /** Disabled like button only dims after it stays disabled this long (it flickers during requests). */
+    private static final long DISABLED_DIM_DELAY_MS = 450L;
+    private static final float PLAY_GLYPH_SCALE = 1.3f;
+    private static final float HEART_SCALE = 0.9f;
 
     private static final int KIND_UNKNOWN = 0;
     private static final int KIND_HOME = 1;
@@ -671,6 +679,7 @@ public final class LiquidGlassTabBar {
         private final Path playPath = new Path();
 
         private float lastCx = -1f, lastCy = -1f, lastRingR = -1f, lastDiscR = -1f;
+        private float lastGlyphD = -1f;
         private boolean lastDark = true;
 
         MiniPlayPauseDrawable(View host, float density, MiniPlayState initial, boolean dark) {
@@ -748,12 +757,14 @@ public final class LiquidGlassTabBar {
             }
         }
 
-        private void ensureShaders(float cx, float cy, float ringR, float discR) {
+        private void ensureShaders(float cx, float cy, float ringR, float discR, float glyphD) {
             if (Math.abs(cx - lastCx) < 0.25f && Math.abs(cy - lastCy) < 0.25f
                     && Math.abs(ringR - lastRingR) < 0.25f && Math.abs(discR - lastDiscR) < 0.25f
+                    && Math.abs(glyphD - lastGlyphD) < 0.01f
                     && lastDark == dark) {
                 return;
             }
+            lastGlyphD = glyphD;
             lastCx = cx;
             lastCy = cy;
             lastRingR = ringR;
@@ -785,7 +796,7 @@ public final class LiquidGlassTabBar {
                     new float[]{0f, 0.52f, 1f},
                     Shader.TileMode.CLAMP));
 
-            float gh = 7.2f * density;
+            float gh = 7.2f * glyphD;
             glyphFillPaint.setShader(new LinearGradient(
                     0f, -gh, 0f, gh,
                     dark ? new int[]{0xFFFFFFFF, 0xFFE6EBF2}
@@ -822,7 +833,9 @@ public final class LiquidGlassTabBar {
             float ringR = Math.min(maxR - 1.0f * density, 20.0f * density);
             float discR = Math.max(6f * density, ringR - 3.0f * density);
 
-            ensureShaders(cx, cy, ringR, discR);
+            // Glyph is drawn larger than the stock size but never wider than the disc allows.
+            float d = Math.max(density, Math.min(density * PLAY_GLYPH_SCALE, discR / 12.5f));
+            ensureShaders(cx, cy, ringR, discR, d);
 
             int save = canvas.save();
             if (!isEnabled) {
@@ -840,7 +853,6 @@ public final class LiquidGlassTabBar {
             canvas.drawCircle(cx, cy, discR, discFillPaint);
             canvas.drawCircle(cx, cy, discR, discRimPaint);
 
-            float d = density;
             float t = morphT;
             canvas.save();
             canvas.translate(cx, cy);
@@ -923,6 +935,7 @@ public final class LiquidGlassTabBar {
         private int cachedW = -1, cachedH = -1;
         private boolean cachedLiked = false, cachedDark = true;
         private boolean shaderDirty = true;
+        private long disabledSinceMs = 0L;
 
         MiniHeartDrawable(View host, float density, boolean liked, boolean enabled, boolean dark) {
             this.host = host;
@@ -930,6 +943,7 @@ public final class LiquidGlassTabBar {
             this.liked = liked;
             this.enabled = enabled;
             this.dark = dark;
+            this.disabledSinceMs = enabled ? 0L : SystemClock.uptimeMillis();
 
             glowPaint.setStyle(Paint.Style.STROKE);
             glowPaint.setStrokeWidth(3.4f * density);
@@ -943,7 +957,9 @@ public final class LiquidGlassTabBar {
         }
 
         void syncState(boolean liked, boolean enabled, boolean dark) {
-            if (this.liked != liked) {
+            // A disabled button reports its greyed-out text colour, so the colour based
+            // "liked" reading is unreliable until it is enabled again: keep the last known state.
+            if (enabled && this.liked != liked) {
                 this.liked = liked;
                 this.shaderDirty = true;
                 this.popStartMs = SystemClock.uptimeMillis();
@@ -952,6 +968,7 @@ public final class LiquidGlassTabBar {
             }
             if (this.enabled != enabled) {
                 this.enabled = enabled;
+                this.disabledSinceMs = enabled ? 0L : SystemClock.uptimeMillis();
                 host.postInvalidateOnAnimation();
             }
             if (this.dark != dark) {
@@ -967,7 +984,7 @@ public final class LiquidGlassTabBar {
             shaderDirty = true;
             float cx = w * 0.5f;
             float cy = h * 0.5f + 0.5f * density;
-            float k = Math.min(Math.min(w, h) / 21f, density * 1.18f);
+            float k = Math.min(Math.min(w, h) / 21f, density * 1.18f) * HEART_SCALE;
 
             heartPath.reset();
             heartPath.moveTo(cx, cy + 7.4f * k);
@@ -1032,7 +1049,12 @@ public final class LiquidGlassTabBar {
 
             int save = canvas.save();
             if (!enabled) {
-                canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, 115);
+                // Short disabled blips (like request in flight, page swap) must not dim the heart.
+                if (SystemClock.uptimeMillis() - disabledSinceMs >= DISABLED_DIM_DELAY_MS) {
+                    canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, 170);
+                } else {
+                    host.postInvalidateOnAnimation();
+                }
             }
             canvas.translate(b.left, b.top);
             if (Math.abs(popScale - 1f) > 0.002f) {
@@ -1251,6 +1273,15 @@ public final class LiquidGlassTabBar {
 
         private boolean attached = false;
         private boolean capturing = false;
+        private long lastHardResetMs = 0L;
+        private long focusLostAtMs = 0L;
+        private boolean activityWasStopped = false;
+        private Application lifecycleApp;
+        private Activity lifecycleActivity;
+        private final int[] miniPosX = new int[8];
+        private final int[] miniPosY = new int[8];
+        private final int[] miniPosA = new int[8];
+        private final int[] tmpLocMini = new int[2];
         private boolean frameScheduled = false;
         private boolean failureLogged = false;
         private boolean followSkipArmed = false;
@@ -1374,8 +1405,30 @@ public final class LiquidGlassTabBar {
             }
         }
 
+        /**
+         * Cheap, non-destructive refresh: keeps every RenderNode alive and only forces the glass to be
+         * captured and re-recorded again. Safe to run at any time (idle gaps, focus blips).
+         */
+        private void softRefresh() {
+            if (!attached) return;
+            barValid = false;
+            barBackdropDirty = true;
+            miniBackdropDirty = true;
+            tabsDirty = true;
+            for (int i = 0; i < miniPagesList.size(); i++) {
+                MiniPlayerGlassDrawable md = miniDrawables.get(miniPagesList.get(i));
+                if (md != null) {
+                    md.valid = false;
+                    md.captured = false;
+                }
+            }
+        }
+
+        /** Full reset. Only for a real return to the app (activity restarted, window refocused after a while). */
         private void recoverAfterResume() {
             if (!attached) return;
+            lastHardResetMs = SystemClock.uptimeMillis();
+            lastMiniDiscoveryMs = 0L;
             barValid = false;
             barBackdropDirty = true;
             miniBackdropDirty = true;
@@ -1389,6 +1442,7 @@ public final class LiquidGlassTabBar {
                 MiniPlayerGlassDrawable md = miniDrawables.get(miniPagesList.get(i));
                 if (md != null) {
                     md.valid = false;
+                    md.captured = false;
                     md.glassNode = null;
                     md.backdropNode = null;
                 }
@@ -1400,6 +1454,71 @@ public final class LiquidGlassTabBar {
             ensureBarDecorationsAttached(true);
             syncTabState(true);
             bar.invalidate();
+        }
+
+        private final Application.ActivityLifecycleCallbacks lifecycleCallbacks =
+                new Application.ActivityLifecycleCallbacks() {
+                    @Override
+                    public void onActivityCreated(Activity a, android.os.Bundle b) {
+                    }
+
+                    @Override
+                    public void onActivityStarted(Activity a) {
+                    }
+
+                    @Override
+                    public void onActivityResumed(Activity a) {
+                        if (a != lifecycleActivity || !activityWasStopped) return;
+                        activityWasStopped = false;
+                        bar.post(() -> {
+                            if (attached) recoverAfterResume();
+                        });
+                    }
+
+                    @Override
+                    public void onActivityPaused(Activity a) {
+                    }
+
+                    @Override
+                    public void onActivityStopped(Activity a) {
+                        if (a == lifecycleActivity) activityWasStopped = true;
+                    }
+
+                    @Override
+                    public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {
+                    }
+
+                    @Override
+                    public void onActivityDestroyed(Activity a) {
+                    }
+                };
+
+        private void registerLifecycle() {
+            if (lifecycleApp != null) return;
+            try {
+                Activity act = findActivity(bar.getContext());
+                if (act == null) return;
+                Application app = act.getApplication();
+                if (app == null) return;
+                lifecycleActivity = act;
+                activityWasStopped = false;
+                app.registerActivityLifecycleCallbacks(lifecycleCallbacks);
+                lifecycleApp = app;
+            } catch (Throwable t) {
+                logOnce(t);
+            }
+        }
+
+        private void unregisterLifecycle() {
+            Application app = lifecycleApp;
+            lifecycleApp = null;
+            lifecycleActivity = null;
+            activityWasStopped = false;
+            if (app == null) return;
+            try {
+                app.unregisterActivityLifecycleCallbacks(lifecycleCallbacks);
+            } catch (Throwable ignored) {
+            }
         }
 
         void install() {
@@ -1488,6 +1607,7 @@ public final class LiquidGlassTabBar {
             }
             restoreAllMiniStyles();
             unhookWindowTouch();
+            unregisterLifecycle();
         }
 
         @Override
@@ -1502,6 +1622,7 @@ public final class LiquidGlassTabBar {
             wasBarShown = bar.isShown();
             try {
                 hookWindowTouch();
+                registerLifecycle();
                 ensureBarDecorationsAttached(true);
                 registeredObserver = bar.getViewTreeObserver();
                 registeredObserver.addOnPreDrawListener(this);
@@ -1534,14 +1655,25 @@ public final class LiquidGlassTabBar {
                 frameScheduled = false;
             }
             unhookWindowTouch();
+            unregisterLifecycle();
             setLensOverflow(false);
             barValid = false;
         }
 
         @Override
         public void onWindowFocusChanged(boolean hasFocus) {
-            if (hasFocus && attached) {
+            long now = SystemClock.uptimeMillis();
+            if (!hasFocus) {
+                focusLostAtMs = now;
+                return;
+            }
+            if (!attached) return;
+            long lostFor = focusLostAtMs == 0L ? 0L : now - focusLostAtMs;
+            focusLostAtMs = 0L;
+            if (lostFor >= FOCUS_HARD_RESET_MS && now - lastHardResetMs > HARD_RESET_COOLDOWN_MS) {
                 recoverAfterResume();
+            } else {
+                softRefresh();
             }
         }
 
@@ -1556,6 +1688,7 @@ public final class LiquidGlassTabBar {
             barBackdropDirty = true;
             miniBackdropDirty = true;
             tabsDirty = true;
+            lastMiniDiscoveryMs = 0L;
         }
 
         @Override
@@ -2897,11 +3030,13 @@ public final class LiquidGlassTabBar {
             try {
                 long now = SystemClock.uptimeMillis();
                 boolean shown = bar.isShown();
+                // An idle screen produces no frames at all, so a long gap says nothing about the app having
+                // been in the background. Only refresh the glass softly here; real resumes are handled by
+                // the activity lifecycle and window focus callbacks.
                 if ((shown && !wasBarShown) || (lastPreDrawMs != 0L && (now - lastPreDrawMs) > RESUME_GAP_THRESHOLD_MS)) {
-                    recoverAfterResume();
-                } else {
-                    ensureBarDecorationsAttached(false);
+                    softRefresh();
                 }
+                ensureBarDecorationsAttached(false);
                 wasBarShown = shown;
                 lastPreDrawMs = now;
 
@@ -2950,7 +3085,9 @@ public final class LiquidGlassTabBar {
                 }
 
                 if (isMiniPlayerCollapsedAndVisible()) {
-                    if (miniBackdropDirty || (now - lastMiniCaptureMs) >= BACKDROP_IDLE_REFRESH_MS) {
+                    boolean miniMoved = miniPagesMoved();
+                    if (miniBackdropDirty || miniMoved || miniBackdropMissing()
+                            || (now - lastMiniCaptureMs) >= BACKDROP_IDLE_REFRESH_MS) {
                         captureMiniPages();
                         miniBackdropDirty = false;
                         lastMiniCaptureMs = now;
@@ -2961,6 +3098,53 @@ public final class LiquidGlassTabBar {
                 logOnce(t);
             }
             return true;
+        }
+
+        /** True when any mini page changed position or alpha since the last call (pager swipe, fade). */
+        private boolean miniPagesMoved() {
+            int n = miniPagesList.size();
+            if (n > miniPosX.length) return true;
+            boolean moved = false;
+            for (int i = 0; i < n; i++) {
+                View p = miniPagesList.get(i);
+                int x = Integer.MIN_VALUE;
+                int y = Integer.MIN_VALUE;
+                int a = -1;
+                if (p != null && p.isAttachedToWindow()) {
+                    p.getLocationInWindow(tmpLocMini);
+                    x = tmpLocMini[0];
+                    y = tmpLocMini[1];
+                    a = Math.round(p.getAlpha() * 100f);
+                }
+                if (x != miniPosX[i] || y != miniPosY[i] || a != miniPosA[i]) {
+                    miniPosX[i] = x;
+                    miniPosY[i] = y;
+                    miniPosA[i] = a;
+                    moved = true;
+                }
+            }
+            return moved;
+        }
+
+        /** True when a visible mini page has glass but never got a backdrop capture yet. */
+        private boolean miniBackdropMissing() {
+            View root = bar.getRootView();
+            int rootW = root != null ? root.getWidth() : 0;
+            int rootH = root != null ? root.getHeight() : 0;
+            for (int i = 0; i < miniPagesList.size(); i++) {
+                View p = miniPagesList.get(i);
+                MiniPlayerGlassDrawable d = miniDrawables.get(p);
+                if (d == null || d.captured || p == null) continue;
+                if (!p.isAttachedToWindow() || !p.isShown() || p.getAlpha() <= 0.05f || p.getWidth() <= 0) continue;
+                // Same visibility rules as captureMiniPages, otherwise off-screen pager neighbours
+                // would never count as captured and force a capture on every frame.
+                if (!p.getGlobalVisibleRect(tmpVisRect)) continue;
+                p.getLocationInWindow(tmpLocMini);
+                if (rootW > 0 && (tmpLocMini[0] + p.getWidth() <= 0 || tmpLocMini[0] >= rootW)) continue;
+                if (rootH > 0 && tmpLocMini[1] >= rootH) continue;
+                return true;
+            }
+            return false;
         }
 
         private void ensureRecorded(RenderNode node, int w, int h) {
@@ -3014,6 +3198,9 @@ public final class LiquidGlassTabBar {
                 View child = vg.getChildAt(i);
                 if (child == bar || child == miniPlayerSheet || child == miniPlayerPill
                         || child.getVisibility() != View.VISIBLE || miniDrawables.containsKey(child)) continue;
+                // Pages of the mini player pager are foreground: drawing a neighbouring page that has no glass
+                // yet would bake its opaque background into the backdrop.
+                if (vg == miniPager && miniPageRoot != null && isPageLike(child, miniPageRoot)) continue;
                 float alpha = child.getAlpha();
                 if (alpha <= 0f) continue;
                 if (isScrim(child, rootW, rootH)) continue;
@@ -3105,6 +3292,7 @@ public final class LiquidGlassTabBar {
                 if (tmpLoc[0] + w <= 0 || tmpLoc[0] >= rootW || tmpLoc[1] >= rootH) continue;
                 if (d.backdropNode == null) d.backdropNode = new RenderNode("sc_mini_backdrop");
                 captureBackdrop(d.backdropNode, tmpLoc[0], tmpLoc[1], w, h, root, rootW, rootH);
+                d.captured = true;
             }
         }
 
@@ -3295,6 +3483,7 @@ public final class LiquidGlassTabBar {
             private final float[] key = new float[16];
             private final float[] keyLast = new float[16];
             private boolean valid = false;
+            private boolean captured = false;
             private RenderNode glassNode;
             private RenderNode backdropNode;
 
