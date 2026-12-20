@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-20T17:49:31",
-  "description": "## [1.12.0-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.7...v1.12.0-dev.8) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* liquid glass interface ([29912b9](https://github.com/2kshoka/morphe-patches/commit/29912b9ea9ba714b0e7bcc74718231eb707a2745))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.8/patches-1.12.0-dev.8.mpp",
+  "created_at": "2026-12-20T18:17:46",
+  "description": "## [1.12.0-dev.9](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.8...v1.12.0-dev.9) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* liqud glass ([ee48dec](https://github.com/2kshoka/morphe-patches/commit/ee48deca65f773b9788e3e1869bcf5aa798381b4))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.9/patches-1.12.0-dev.9.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.8",
+  "version": "1.12.0-dev.9",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

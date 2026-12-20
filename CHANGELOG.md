@@ -1,3 +1,9 @@
+## [1.12.0-dev.9](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.8...v1.12.0-dev.9) (2026-12-20)
+
+### 🐛 Bug Fixes
+
+* liqud glass ([ee48dec](https://github.com/2kshoka/morphe-patches/commit/ee48deca65f773b9788e3e1869bcf5aa798381b4))
+
 ## [1.12.0-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.7...v1.12.0-dev.8) (2026-12-20)
 
 ### 🐛 Bug Fixes
