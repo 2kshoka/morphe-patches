@@ -3,11 +3,7 @@ package nl.johninnl.soundcloud.audio;
 import java.util.Arrays;
 
 /**
- * Fixed-order Audio Enhancement DSP chain:
- *   1. Harmonic Exciter (2x-oversampled HF nonlinear harmonics, zero aliasing)
- *   2. Transient Shaper (headroom-safe envelope attack shaping with startup warmup)
- *   3. Mid/Side Processing (controlled stereo widening + <130 Hz mono bass anchor)
- *   4. Soft-Knee Limiter (stereo-linked 2.5ms look-ahead peak-hold + C1-continuous tanh soft knee)
+ * Fixed-order Audio Enhancement DSP chain with sliding look-ahead peak hold & transient warmup.
  */
 final class EnhancementChainStage implements DspStage {
 
@@ -20,14 +16,12 @@ final class EnhancementChainStage implements DspStage {
     private int channels = 2;
     private int glideFrames = 882;
 
-    // 1. 2x-oversampled Harmonic Exciter
     private final BiquadFilter exciterHpf = new BiquadFilter();
     private final BiquadFilter exciterPostHpf = new BiquadFilter();
     private final BiquadFilter exciterLpf = new BiquadFilter();
     private double[] exciterPrev = new double[0];
     private final SmoothRamp exciterMix = new SmoothRamp(0.0);
 
-    // 2. Transient Shaper
     private double fastAttackCoef, fastReleaseCoef;
     private double slowAttackCoef, slowReleaseCoef;
     private double gainSmoothCoef;
@@ -36,7 +30,6 @@ final class EnhancementChainStage implements DspStage {
     private int transWarmupPos = 0;
     private final SmoothRamp transientAmount = new SmoothRamp(0.0);
 
-    // 3. Mid/Side Linkwitz-Riley 4th-order crossover @ 130 Hz
     private final BiquadFilter msLp1 = new BiquadFilter();
     private final BiquadFilter msLp2 = new BiquadFilter();
     private final BiquadFilter msHp1 = new BiquadFilter();
@@ -44,7 +37,6 @@ final class EnhancementChainStage implements DspStage {
     private final SmoothRamp msSideBoost = new SmoothRamp(1.0);
     private final SmoothRamp msActiveMix = new SmoothRamp(0.0);
 
-    // 4. Stereo-linked 2.5ms Look-Ahead + C1 tanh Soft-Knee Limiter
     private int lookAheadFrames = 110;
     private double[] delayBuf = new double[0];
     private int delayPos;
@@ -58,7 +50,6 @@ final class EnhancementChainStage implements DspStage {
     private double limGain = 1.0;
     private int bypassDrainCount;
     private final SmoothRamp limEnableMix = new SmoothRamp(0.0);
-
     private final SmoothRamp headroomRamp = new SmoothRamp(1.0);
 
     private AudioSettingsSnapshot applied;
@@ -105,34 +96,13 @@ final class EnhancementChainStage implements DspStage {
 
     @Override
     public void reset() {
-        clearStateOnly();
-        bypassDrainCount = lookAheadFrames;
-        exciterMix.snap(0.0);
-        transientAmount.snap(0.0);
-        msSideBoost.snap(1.0);
-        msActiveMix.snap(0.0);
-        limEnableMix.snap(0.0);
-        headroomRamp.snap(1.0);
-        applied = null;
-    }
-
-    @Override
-    public void onSeekFlush() {
-        clearStateOnly();
-    }
-
-    @Override
-    public void onNewTrack() {
-        clearStateOnly();
-    }
-
-    private void clearStateOnly() {
         Arrays.fill(exciterPrev, 0.0);
         Arrays.fill(delayBuf, 0.0);
         delayPos = 0;
         dqHead = 0;
         dqSize = 0;
         frameCounter = 0L;
+        bypassDrainCount = lookAheadFrames;
         exciterHpf.clear();
         exciterPostHpf.clear();
         exciterLpf.clear();
@@ -145,6 +115,18 @@ final class EnhancementChainStage implements DspStage {
         transGain = 1.0;
         transWarmupPos = 0;
         limGain = 1.0;
+        exciterMix.snap(0.0);
+        transientAmount.snap(0.0);
+        msSideBoost.snap(1.0);
+        msActiveMix.snap(0.0);
+        limEnableMix.snap(0.0);
+        headroomRamp.snap(1.0);
+        applied = null;
+    }
+
+    @Override
+    public void onNewTrack() {
+        // Do not wipe delayBuf/filters from Main Thread onPlay(); configure()/flush() handles resets on audio thread.
     }
 
     @Override
@@ -176,7 +158,6 @@ final class EnhancementChainStage implements DspStage {
                 }
             }
 
-            // ---- 1. Harmonic Exciter ----
             if (exMix > 1e-4) {
                 for (int c = 0; c < channels; c++) {
                     double x = interleaved[base + c];
@@ -193,7 +174,6 @@ final class EnhancementChainStage implements DspStage {
                 }
             }
 
-            // ---- 2. Transient Shaper ----
             if (trAmt > 1e-4) {
                 double det = 0.0;
                 for (int c = 0; c < channels; c++) {
@@ -219,7 +199,6 @@ final class EnhancementChainStage implements DspStage {
                 transGain += (1.0 - transGain) * gainSmoothCoef;
             }
 
-            // ---- 3. Mid/Side Processing (<130 Hz Mono Bass Anchor) ----
             if (msMix > 1e-4 && channels >= 2) {
                 double inL = interleaved[base];
                 double inR = interleaved[base + 1];
@@ -240,7 +219,6 @@ final class EnhancementChainStage implements DspStage {
                 interleaved[base + 1] = inR + msMix * (outR - inR);
             }
 
-            // ---- 4. Soft-Knee Limiter (Sliding Peak-Hold 2.5ms Look-Ahead + C1 tanh guard) ----
             boolean runLim = skMix > 1e-4;
             if (runLim || bypassDrainCount < lookAheadFrames) {
                 if (runLim) {

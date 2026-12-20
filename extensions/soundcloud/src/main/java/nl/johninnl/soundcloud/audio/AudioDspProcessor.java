@@ -50,10 +50,6 @@ public final class AudioDspProcessor {
     private final SmoothRamp abWetMix = new SmoothRamp(1.0);
     private boolean lastAbBypass;
 
-    private int entryRampFrames = 110;
-    private int entryRampPos = 0;
-    private volatile boolean pendingNewTrack;
-
     private volatile int deckMode = DECK_NORMAL;
     private volatile long deckFadeMs;
     private volatile long deckFadeTotalSamples;
@@ -102,8 +98,7 @@ public final class AudioDspProcessor {
             for (Iterator<AudioDspProcessor> it = ACTIVE_INSTANCES.iterator(); it.hasNext(); ) {
                 AudioDspProcessor p = it.next();
                 if (p.deckMode != DECK_FADE_OUT) {
-                    // Defer stage reset to the audio thread to avoid racing queueInput()
-                    p.pendingNewTrack = true;
+                    p.onNewTrackInternal();
                 }
             }
         }
@@ -163,9 +158,7 @@ public final class AudioDspProcessor {
     }
 
     private void onNewTrackInternal() {
-        pendingNewTrack = false;
         silenceGate.reset();
-        entryRampPos = 0;
         for (DspStage s : stages) {
             s.onNewTrack();
         }
@@ -193,10 +186,6 @@ public final class AudioDspProcessor {
         } else {
             this.outSampleRate = sr;
         }
-
-        this.entryRampFrames = Math.max(32, (int) Math.round(0.0025 * this.inSampleRate));
-        this.entryRampPos = 0;
-        this.pendingNewTrack = false;
 
         silenceGate.configure(sr);
         for (DspStage s : stages) {
@@ -238,10 +227,6 @@ public final class AudioDspProcessor {
         int remaining = input.remaining();
         if (remaining <= 0) return;
 
-        if (pendingNewTrack) {
-            onNewTrackInternal();
-        }
-
         if (input.order() != ByteOrder.nativeOrder()) {
             input.order(ByteOrder.nativeOrder());
         }
@@ -273,7 +258,6 @@ public final class AudioDspProcessor {
                 && !FftSpectrumTap.isVisualizerVisible();
 
         if (fastBypass) {
-            entryRampPos = entryRampFrames;
             ensureOutCapacity(remaining);
             outBuffer.clear();
             int oldLimit = input.limit();
@@ -330,21 +314,6 @@ public final class AudioDspProcessor {
             }
         } else {
             silenceGate.reset();
-        }
-
-        // Apply 2.5 ms de-click cosine entry ramp BEFORE stages so biquad filters & look-ahead
-        // delay lines never receive a hard step discontinuity (nor eat the ramp on initial delay zeros).
-        if (entryRampPos < entryRampFrames && dMode == DECK_NORMAL) {
-            int n = Math.min(frames, entryRampFrames - entryRampPos);
-            for (int f = 0; f < n; f++) {
-                double g = 0.5 - 0.5 * Math.cos((Math.PI * (entryRampPos + f + 1)) / entryRampFrames);
-                int base = f * channels;
-                for (int c = 0; c < channels; c++) {
-                    workBuf[base + c] *= g;
-                    if (needDry) dryBuf[base + c] *= g;
-                }
-            }
-            entryRampPos += n;
         }
 
         if (!abBypass || abWetMix.isGliding()) {
@@ -466,31 +435,15 @@ public final class AudioDspProcessor {
     public void flush() {
         pendingOutput = getEmptyDirectBuffer();
         inputEnded = false;
-        entryRampPos = 0;
-        silenceGate.reset();
-        if (pendingNewTrack) {
-            pendingNewTrack = false;
-            for (DspStage s : stages) {
-                s.onNewTrack();
-            }
-        } else {
-            for (DspStage s : stages) {
-                s.onSeekFlush();
-            }
-        }
-        resampler.reset();
-    }
-
-    public void reset() {
-        pendingOutput = getEmptyDirectBuffer();
-        inputEnded = false;
-        entryRampPos = 0;
-        pendingNewTrack = false;
         silenceGate.reset();
         for (DspStage s : stages) {
             s.reset();
         }
         resampler.reset();
+    }
+
+    public void reset() {
+        flush();
         configuredActive = false;
         synchronized (REG_LOCK) {
             ACTIVE_INSTANCES.remove(this);

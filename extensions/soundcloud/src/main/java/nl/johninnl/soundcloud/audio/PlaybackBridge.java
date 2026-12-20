@@ -342,18 +342,22 @@ public final class PlaybackBridge {
             boolean prevWasDefault = Math.abs(lastAppliedSpeed - 1.0f) < 0.0005f
                     && Math.abs(lastAppliedPitch - 1.0f) < 0.0005f;
 
-            // Never touch ExoPlayer playback parameters when already at default 1.0x/1.0x
-            // to avoid redundant AudioSink drains and MediaSession state delays.
-            if (isDefault && (!sameExo || prevWasDefault)) {
+            if (!force) {
+                if (isDefault && (!sameExo || prevWasDefault)) {
+                    lastSpeedExoRef = new WeakReference<>(exo);
+                    lastAppliedSpeed = speed;
+                    lastAppliedPitch = pitch;
+                    return;
+                }
+                if (sameExo
+                        && Math.abs(speed - lastAppliedSpeed) < 0.0005f
+                        && Math.abs(pitch - lastAppliedPitch) < 0.0005f) {
+                    return;
+                }
+            } else if (isDefault && prevWasDefault) {
                 lastSpeedExoRef = new WeakReference<>(exo);
                 lastAppliedSpeed = speed;
                 lastAppliedPitch = pitch;
-                return;
-            }
-
-            if (!force && sameExo
-                    && Math.abs(speed - lastAppliedSpeed) < 0.0005f
-                    && Math.abs(pitch - lastAppliedPitch) < 0.0005f) {
                 return;
             }
 

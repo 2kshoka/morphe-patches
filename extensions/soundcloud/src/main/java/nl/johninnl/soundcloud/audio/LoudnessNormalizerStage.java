@@ -3,7 +3,7 @@ package nl.johninnl.soundcloud.audio;
 import java.util.Arrays;
 
 /**
- * ITU-R BS.1770-4 K-weighted loudness normalizer with clean seek handling.
+ * ITU-R BS.1770-4 K-weighted loudness normalizer matching stable timing & clean seek reset.
  */
 final class LoudnessNormalizerStage implements DspStage {
 
@@ -14,17 +14,17 @@ final class LoudnessNormalizerStage implements DspStage {
     private static final double QUIET_INTRO_LUFS = -38.0;
     private static final double REL_GATE_LU = -10.0;
 
-    private static final int SUB_BLOCK_MS = 50;
-    private static final int RING_BLOCKS = 40; // 2.0s short-term window
+    private static final int SUB_BLOCK_MS = 100;
+    private static final int RING_BLOCKS = 30;
 
-    private static final double UP_SLEW_DB_PER_SEC = 1.2;
-    private static final double DOWN_SLEW_DB_PER_SEC = 10.0;
-    private static final double FAST_DOWN_SLEW_DB_PER_SEC = 20.0;
-    private static final double BYPASS_SLEW_DB_PER_SEC = 24.0;
+    private static final double UP_SLEW_DB_PER_SEC = 2.2;
+    private static final double DOWN_SLEW_DB_PER_SEC = 18.0;
+    private static final double FAST_DOWN_SLEW_DB_PER_SEC = 32.0;
+    private static final double BYPASS_SLEW_DB_PER_SEC = 36.0;
 
     private int sampleRate = 44100;
     private int channels = 2;
-    private int blockFrames = 2205;
+    private int blockFrames = 4410;
 
     private double s1b0 = 1, s1b1, s1b2, s1a1, s1a2;
     private double s2b0 = 1, s2b1, s2b2, s2a1, s2a2;
@@ -51,7 +51,7 @@ final class LoudnessNormalizerStage implements DspStage {
     public void configure(int sampleRate, int channels) {
         this.sampleRate = Math.max(8000, sampleRate);
         this.channels = Math.max(1, channels);
-        this.blockFrames = Math.max(80, (this.sampleRate * SUB_BLOCK_MS) / 1000);
+        this.blockFrames = Math.max(160, (this.sampleRate * SUB_BLOCK_MS) / 1000);
         this.controlStride = Math.max(16, this.sampleRate / 1378);
 
         if (s1z1.length != this.channels) {
@@ -77,20 +77,6 @@ final class LoudnessNormalizerStage implements DspStage {
         gatedActiveMs = 0L;
         currentGainDb = 0.0;
         currentLinear = 1.0;
-        linearStep = 0.0;
-        controlCountdown = 0;
-    }
-
-    @Override
-    public void onSeekFlush() {
-        // Keep integratedLufs and currentGainDb across seeks to avoid sudden jumps,
-        // but clear ringBlocks so pre-seek audio doesn't pollute post-seek short-term LUFS.
-        clearFilters();
-        Arrays.fill(ringBlocks, 0.0);
-        ringIdx = 0;
-        ringCount = 0;
-        blockAcc = 0.0;
-        blockSamples = 0;
         linearStep = 0.0;
         controlCountdown = 0;
     }
@@ -152,7 +138,7 @@ final class LoudnessNormalizerStage implements DspStage {
         ringIdx = (ringIdx + 1) % RING_BLOCKS;
         if (ringCount < RING_BLOCKS) ringCount++;
 
-        int mWin = Math.min(8, ringCount); // 400ms momentary window
+        int mWin = Math.min(4, ringCount);
         double mSum = 0.0;
         for (int i = 0; i < mWin; i++) {
             int idx = (ringIdx - 1 - i + RING_BLOCKS) % RING_BLOCKS;
@@ -166,7 +152,7 @@ final class LoudnessNormalizerStage implements DspStage {
                     integratedLufs = momentaryLufs;
                     hasIntegrated = true;
                 } else if (momentaryLufs >= integratedLufs + REL_GATE_LU) {
-                    double alpha = gatedActiveMs < 1500L ? 0.045 : 0.015;
+                    double alpha = gatedActiveMs < 2000L ? 0.14 : 0.025;
                     integratedLufs += (momentaryLufs - integratedLufs) * alpha;
                 }
                 gatedActiveMs += SUB_BLOCK_MS;
@@ -180,7 +166,7 @@ final class LoudnessNormalizerStage implements DspStage {
             stepGainDb(0.0, BYPASS_SLEW_DB_PER_SEC * dt, BYPASS_SLEW_DB_PER_SEC * dt);
             return;
         }
-        if (!hasIntegrated || ringCount < 2) {
+        if (!hasIntegrated) {
             linearStep = 0.0;
             return;
         }
@@ -189,28 +175,24 @@ final class LoudnessNormalizerStage implements DspStage {
         for (int i = 0; i < ringCount; i++) {
             stSum += ringBlocks[i];
         }
-        double shortTermPower = stSum / ringCount;
+        double shortTermPower = ringCount > 0 ? stSum / ringCount : 0.0;
         double shortTermLufs = shortTermPower > 1e-12 ? (-0.691 + 10.0 * Math.log10(shortTermPower)) : -70.0;
 
-        int mWin = Math.min(8, ringCount);
+        int mWin = Math.min(4, ringCount);
         double mSum = 0.0;
         for (int i = 0; i < mWin; i++) {
             int idx = (ringIdx - 1 - i + RING_BLOCKS) % RING_BLOCKS;
             mSum += ringBlocks[idx];
         }
-        double momPower = mSum / mWin;
+        double momPower = mWin > 0 ? mSum / mWin : 0.0;
         double momLufs = momPower > 1e-12 ? (-0.691 + 10.0 * Math.log10(momPower)) : -70.0;
 
         double effectiveRef = Math.max(integratedLufs, Math.max(shortTermLufs, momLufs - 2.0));
         double desiredDb = targetLufs - effectiveRef;
 
-        double maxUpAllowed;
-        if (integratedLufs < QUIET_INTRO_LUFS) {
-            maxUpAllowed = INTRO_MAX_BOOST_DB;
-        } else {
-            double ramp = Math.max(0.0, Math.min(1.0, (gatedActiveMs - 500.0) / 2000.0));
-            maxUpAllowed = INTRO_MAX_BOOST_DB + ramp * (MAX_GAIN_DB - INTRO_MAX_BOOST_DB);
-        }
+        double maxUpAllowed = (gatedActiveMs < 1000L || integratedLufs < QUIET_INTRO_LUFS)
+                ? INTRO_MAX_BOOST_DB
+                : MAX_GAIN_DB;
         desiredDb = Math.max(MIN_GAIN_DB, Math.min(maxUpAllowed, desiredDb));
 
         double downStep = (momLufs + currentGainDb > targetLufs + 3.0)

@@ -50,7 +50,6 @@ final class CompressorAndLimiterStage implements DspStage {
         dqPos = new long[lookAheadFrames];
         dqVal = new double[lookAheadFrames];
 
-        // 0.45ms attack settles >99.6% inside the 2.5ms look-ahead window before peak exits delayBuf
         limAttackCoef = 1.0 - Math.exp(-1.0 / (0.00045 * this.sampleRate));
         limReleaseCoef = 1.0 - Math.exp(-1.0 / (0.095 * this.sampleRate));
 
@@ -75,19 +74,8 @@ final class CompressorAndLimiterStage implements DspStage {
     }
 
     @Override
-    public void onSeekFlush() {
-        Arrays.fill(delayBuf, 0.0);
-        delayPos = 0;
-        dqHead = 0;
-        dqSize = 0;
-        frameCounter = 0L;
-        compEnvDb = -96.0;
-        limGain = 1.0;
-    }
-
-    @Override
     public void onNewTrack() {
-        onSeekFlush();
+        // Do not wipe delayBuf from Main Thread onPlay(); configure()/flush() handles resets safely on audio thread.
     }
 
     @Override
@@ -112,7 +100,6 @@ final class CompressorAndLimiterStage implements DspStage {
 
             int base = f * channels;
 
-            // ---- 1. Stereo-linked Soft-Knee Compressor ----
             if (cMix > 1e-4) {
                 double peak = 0.0;
                 for (int c = 0; c < channels; c++) {
@@ -151,7 +138,6 @@ final class CompressorAndLimiterStage implements DspStage {
                 }
             }
 
-            // ---- 2. True Sliding-Window 2.5ms Look-Ahead Master Limiter ----
             boolean runLim = lMix > 1e-4;
             if (runLim || bypassDrainCount < lookAheadFrames) {
                 if (runLim) {
@@ -166,7 +152,6 @@ final class CompressorAndLimiterStage implements DspStage {
                     if (a > inPeak) inPeak = a;
                 }
 
-                // O(1) amortized monotonic sliding-window peak across entire lookAheadFrames buffer
                 long minValidPos = frameCounter - lookAheadFrames + 1L;
                 while (dqSize > 0 && dqPos[dqHead] < minValidPos) {
                     dqHead++;
@@ -199,7 +184,6 @@ final class CompressorAndLimiterStage implements DspStage {
                 limGain += (desiredGain - limGain) * lCoef;
 
                 int dBase = delayPos * channels;
-                // Keep audio 100% linear below 0.985 * ceiling; only cap micro-overshoots
                 double knee = Math.max(0.10, activeCeil * 0.985);
                 double span = Math.max(0.004, activeCeil - knee);
 
