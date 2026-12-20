@@ -1,6 +1,6 @@
 <div align="center">
 
-# SoundCloud Russian 
+# SoundCloud Russian
 
 Russian localization, studio DSP audio panel, synced lyrics overlay, 60 FPS waveform, Glass widget, Liquid Glass tab bar with FFT visualizer, Android Auto Home, ad/tracking removal, AMOLED theme, offline downloads, sleep timer and client-side Go caching for SoundCloud (`com.soundcloud.android`).
 
