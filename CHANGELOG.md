@@ -1,3 +1,9 @@
+## [1.12.0-dev.14](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.13...v1.12.0-dev.14) (2026-12-21)
+
+### 🐛 Bug Fixes
+
+* add ab loop and export track ([4b0d2ec](https://github.com/2kshoka/morphe-patches/commit/4b0d2ec0b5f4ea80bd3767d9dc0a313f5be80a19))
+
 ## [1.12.0-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.12...v1.12.0-dev.13) (2026-12-21)
 
 ### 🐛 Bug Fixes
