@@ -985,19 +985,20 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
     val contentMetaType = "Landroidx/media3/datasource/cache/DefaultContentMetadata;"
 
     val baseDef = mutableClassDefBy(baseType)
-    val preloaderField = baseDef.fields.single { it.type == preloaderIfaceType }
-    val baseStreamingCacheField = baseDef.fields.single { it.type == streamingCacheType }
-    val selectStreamMethod = baseDef.methods.single {
+    val preloaderField = baseDef.fields.singleOrNull { it.type == preloaderIfaceType }
+        ?: throw PatchException("BaseExoPlayer preloader field not unique/found")
+    val baseStreamingCacheField = baseDef.fields.singleOrNull { it.type == streamingCacheType }
+        ?: throw PatchException("BaseExoPlayer streamingCache field not unique/found")
+    val selectStreamMethod = baseDef.methods.singleOrNull {
         AccessFlags.ABSTRACT.isSet(it.accessFlags) &&
             it.returnType == streamType &&
             it.parameterTypes.map(CharSequence::toString) == listOf(playbackItemType)
-    }
+    } ?: throw PatchException("BaseExoPlayer.selectStream(PlaybackItem) not unique/found")
 
-    // Resolve Stream.getUrl()String, StreamKt.isDrm(Stream)Z, FileStream path & encrypted fields from BaseExoPlayer.n
-    val prepareMethod = baseDef.methods.single {
+    val prepareMethod = baseDef.methods.singleOrNull {
         it.implementation != null && it.returnType == "V" &&
             it.parameterTypes.map(CharSequence::toString) == listOf("Landroidx/media3/exoplayer/ExoPlayer;", playbackItemType)
-    }
+    } ?: throw PatchException("BaseExoPlayer.prepare(ExoPlayer, PlaybackItem) not unique/found")
     val prepInsns = prepareMethod.implementation!!.instructions.toList()
 
     val isDrmRef = prepInsns.firstNotNullOfOrNull { insn ->
@@ -1016,34 +1017,45 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
     } ?: throw PatchException("Stream.getUrl()String not found in BaseExoPlayer")
 
     val fileStreamDef = mutableClassDefBy(fileStreamType)
-    val fileEncryptedField = prepInsns.firstNotNullOfOrNull { insn ->
+    val fileEncryptedFieldName = prepInsns.firstNotNullOfOrNull { insn ->
         val fr = (insn as? ReferenceInstruction)?.reference as? FieldReference
-        if (insn.opcode == Opcode.IGET_BOOLEAN && fr != null && fr.definingClass == fileStreamType && fr.type == "Z") fr else null
-    } ?: fileStreamDef.fields.firstOrNull { it.type == "Z" }?.let { null }
-    val fileEncryptedFieldName = fileEncryptedField?.name
-        ?: fileStreamDef.fields.first { it.type == "Z" }.name
+        if (insn.opcode == Opcode.IGET_BOOLEAN && fr != null && fr.definingClass == fileStreamType && fr.type == "Z") fr.name else null
+    } ?: fileStreamDef.fields.firstOrNull { it.type == "Z" }?.name
+        ?: throw PatchException("Stream\$FileStream encrypted boolean field not found")
 
     val filePathField = prepInsns.firstNotNullOfOrNull { insn ->
         val fr = (insn as? ReferenceInstruction)?.reference as? FieldReference
         if (insn.opcode == Opcode.IGET_OBJECT && fr != null && fr.definingClass == fileStreamType && fr.type == STRING) fr else null
-    } ?: throw PatchException("Stream\$FileStream path field not found")
+    } ?: fileStreamDef.fields.firstOrNull { it.type == STRING }
+        ?: throw PatchException("Stream\$FileStream path field not found")
 
     val defPreloaderDef = mutableClassDefBy(defaultPreloaderType)
-    val dsProviderField = defPreloaderDef.fields.single { it.type == dsProviderType }
+    val dsProviderField = defPreloaderDef.fields.firstOrNull { it.type == dsProviderType }
+        ?: throw PatchException("DefaultExoPlayerPreloader DataSourceFactoryProvider field not found")
 
     val dsProviderDef = mutableClassDefBy(dsProviderType)
-    val dspOfflineCacheField = dsProviderDef.fields.single { it.type == offlineCacheType }
-    val dspCreateFactoryMethod = dsProviderDef.methods.single {
+    val dspOfflineCacheField = dsProviderDef.fields.firstOrNull { it.type == offlineCacheType }
+        ?: throw PatchException("DataSourceFactoryProvider ExoHlsOfflineCache field not found")
+    val dspCreateFactoryMethod = dsProviderDef.methods.firstOrNull {
         it.implementation != null &&
             it.returnType == cacheDsFactoryType &&
             it.parameterTypes.map(CharSequence::toString) == listOf(mediaItemType)
-    }
-    val dspCreateOfflineFactoryMethod = dsProviderDef.methods.single {
+    } ?: throw PatchException("DataSourceFactoryProvider.createFactory(MediaItem) not found")
+    val dspCreateInsns = dspCreateFactoryMethod.implementation!!.instructions.toList()
+
+    // Resolve offline factory method directly from DataSourceFactoryProvider.a(MediaItem)
+    val dspCreateOfflineFactoryRef = dspCreateInsns.firstNotNullOfOrNull { insn ->
+        val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
+        if (mr != null && mr.definingClass == dsProviderType &&
+            mr.returnType == cacheDsFactoryType && mr.parameterTypes.isEmpty()
+        ) mr else null
+    } ?: dsProviderDef.methods.firstOrNull {
         it.implementation != null &&
             it.returnType == cacheDsFactoryType &&
             it.parameterTypes.isEmpty()
-    }
-    val stripQueryUriRef = dspCreateFactoryMethod.implementation!!.instructions.firstNotNullOfOrNull { insn ->
+    } ?: throw PatchException("DataSourceFactoryProvider.createOfflineFactory() not found")
+
+    val stripQueryUriRef = dspCreateInsns.firstNotNullOfOrNull { insn ->
         val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
         if (insn.opcode == Opcode.INVOKE_STATIC && mr != null &&
             mr.returnType == "Landroid/net/Uri;" &&
@@ -1052,29 +1064,43 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
     } ?: throw PatchException("UriExtKt.stripQuery(Uri)Uri not found in DataSourceFactoryProvider")
 
     val streamingCacheDef = mutableClassDefBy(streamingCacheType)
-    val getStreamingSimpleCacheMethod = streamingCacheDef.methods.single {
+    val getStreamingSimpleCacheMethod = streamingCacheDef.methods.firstOrNull {
         it.returnType == simpleCacheType && it.parameterTypes.isEmpty()
-    }
+    } ?: throw PatchException("ExoStreamingCache.getSimpleCache() not found")
 
     val offlineCacheDef = mutableClassDefBy(offlineCacheType)
-    val getOfflineSimpleCacheMethod = offlineCacheDef.methods.single {
+    val getOfflineSimpleCacheMethod = offlineCacheDef.methods.firstOrNull {
         it.returnType == simpleCacheType && it.parameterTypes.isEmpty()
-    }
+    } ?: throw PatchException("ExoHlsOfflineCache.getSimpleCache() not found")
 
-    val cacheDsFactoryDef = mutableClassDefBy(cacheDsFactoryType)
-    val buildCacheDsMethod = cacheDsFactoryDef.methods.single {
-        it.returnType == cacheDsType && it.parameterTypes.isEmpty()
-    }
-
-    // Resolve SimpleCache.getContentMetadata(String), DefaultContentMetadata.getContentLength()J,
-    // and SimpleCache.getCachedBytes(JJString)J directly from HlsCacheExtsKt.g()
     val hlsExtsDef = mutableClassDefBy(hlsCacheExtsType)
-    val cacheInfoMethod = hlsExtsDef.methods.single {
-        AccessFlags.STATIC.isSet(it.accessFlags) &&
-            it.parameterTypes.map(CharSequence::toString) == listOf(simpleCacheType, STRING) &&
-            it.implementation != null
-    }
+
+    // CacheDataSource$Factory has both createDataSource() and createDataSourceForDownloading().
+    // Resolve the exact createDataSource() call used by HlsCacheExtsKt instead of calling .single().
+    val buildCacheDsRef: MethodReference = hlsExtsDef.methods.firstNotNullOfOrNull { m ->
+        m.implementation?.instructions?.firstNotNullOfOrNull { insn ->
+            val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
+            if (mr != null && mr.definingClass == cacheDsFactoryType &&
+                mr.returnType == cacheDsType && mr.parameterTypes.isEmpty()
+            ) mr else null
+        }
+    } ?: mutableClassDefBy(cacheDsFactoryType).methods.firstOrNull {
+        it.returnType == cacheDsType && it.parameterTypes.isEmpty() && !AccessFlags.STATIC.isSet(it.accessFlags)
+    } ?: throw PatchException("CacheDataSource\$Factory.createDataSource() not found")
+
+    // Match the exact cache-info helper in HlsCacheExtsKt that calls SimpleCache.getCachedBytes(JJString)J.
+    val cacheInfoMethod = hlsExtsDef.methods.firstOrNull { m ->
+        AccessFlags.STATIC.isSet(m.accessFlags) &&
+            m.parameterTypes.map(CharSequence::toString) == listOf(simpleCacheType, STRING) &&
+            m.implementation?.instructions?.any { insn ->
+                val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
+                mr != null && mr.definingClass == simpleCacheType &&
+                    mr.returnType == "J" &&
+                    mr.parameterTypes.map(CharSequence::toString) == listOf("J", "J", STRING)
+            } == true
+    } ?: throw PatchException("HlsCacheExtsKt cache info helper (SimpleCache, String) not found")
     val ciInsns = cacheInfoMethod.implementation!!.instructions.toList()
+
     val getContentMetaRef = ciInsns.firstNotNullOfOrNull { insn ->
         val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
         if (mr != null && mr.definingClass == simpleCacheType &&
@@ -1098,10 +1124,19 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
         ) mr else null
     } ?: throw PatchException("SimpleCache.getCachedBytes(JJString)J not found")
 
-    val mediaItemDef = mutableClassDefBy(mediaItemType)
-    val localCfgField = mediaItemDef.fields.single { it.type == localCfgType }
+    // Resolve MediaItem.localConfiguration directly from DataSourceFactoryProvider.a(MediaItem)
+    // to avoid colliding with deprecated playbackProperties if kept by R8.
+    val localCfgField = dspCreateInsns.firstNotNullOfOrNull { insn ->
+        val fr = (insn as? ReferenceInstruction)?.reference as? FieldReference
+        if (insn.opcode == Opcode.IGET_OBJECT && fr != null &&
+            fr.definingClass == mediaItemType && fr.type == localCfgType
+        ) fr else null
+    } ?: mutableClassDefBy(mediaItemType).fields.firstOrNull { it.type == localCfgType }
+        ?: throw PatchException("MediaItem.localConfiguration field not found")
+
     val localCfgDef = mutableClassDefBy(localCfgType)
-    val drmCfgField = localCfgDef.fields.single { it.type == drmCfgType }
+    val drmCfgField = localCfgDef.fields.firstOrNull { it.type == drmCfgType }
+        ?: throw PatchException("MediaItem\$LocalConfiguration.drmConfiguration field not found")
 
     bridgeCls.replaceMethodWith(
         name = "isMediaItemDrm",
@@ -1145,7 +1180,6 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             return-object v0
 
             :has_stream
-            # slot 2: DRM flag
             invoke-static {v1}, ${isDrmRef.definingClass}->${isDrmRef.name}($streamType)Z
             move-result v2
             if-eqz v2, :not_drm
@@ -1157,7 +1191,6 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             const/4 v3, 0x2
             aput-object v2, v0, v3
 
-            # check FileStream
             instance-of v2, v1, $fileStreamType
             if-eqz v2, :check_web
             check-cast v1, $fileStreamType
@@ -1220,7 +1253,6 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
         """.trimIndent(),
     )
 
-    // Returns Object[4]: [streamingSimpleCache, offlineSimpleCache, cacheDataSourceFactoryForMediaItem, offlineCacheDataSourceFactory]
     bridgeCls.replaceMethodWith(
         name = "getStreamCaches",
         params = listOf(OBJECT, OBJECT),
@@ -1262,7 +1294,7 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             const/4 v3, 0x2
             aput-object v2, v0, v3
             :skip_fac
-            invoke-virtual {v1}, $dsProviderType->${dspCreateOfflineFactoryMethod.name}()$cacheDsFactoryType
+            invoke-virtual {v1}, $dsProviderType->${dspCreateOfflineFactoryRef.name}()$cacheDsFactoryType
             move-result-object v2
             const/4 v3, 0x3
             aput-object v2, v0, v3
@@ -1297,7 +1329,6 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
         """.trimIndent(),
     )
 
-    // Note: use invoke-virtual/range for 6 words (this, long, long, String) safely.
     bridgeCls.replaceMethodWith(
         name = "cacheQuerySpan",
         params = listOf(OBJECT, STRING, "J", "J"),
@@ -1336,7 +1367,7 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             return-object v0
             :valid
             check-cast p0, $cacheDsFactoryType
-            invoke-virtual {p0}, $cacheDsFactoryType->${buildCacheDsMethod.name}()$cacheDsType
+            invoke-virtual {p0}, ${buildCacheDsRef.definingClass}->${buildCacheDsRef.name}()$cacheDsType
             move-result-object v0
             invoke-static {p1}, Landroid/net/Uri;->parse($STRING)Landroid/net/Uri;
             move-result-object v2
