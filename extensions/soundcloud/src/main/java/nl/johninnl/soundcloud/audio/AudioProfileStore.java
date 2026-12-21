@@ -17,6 +17,7 @@ import nl.johninnl.soundcloud.PatchStrings;
 
 /**
  * Persistent storage for global, per-track audio profiles, EQ presets, and live DSP snapshot.
+ * A-B Loop settings are strictly per-track and are never persisted into the global profile.
  */
 public final class AudioProfileStore {
 
@@ -135,6 +136,7 @@ public final class AudioProfileStore {
     private static volatile boolean abBypass;
     private static String currentTrackUrn;
     private static String currentTrackLabel;
+    private static String currentTrackTitle;
 
     private AudioProfileStore() {
     }
@@ -190,7 +192,8 @@ public final class AudioProfileStore {
         String globalRaw = prefs.getString(KEY_GLOBAL_PROFILE, null);
         if (globalRaw != null && !globalRaw.isEmpty()) {
             try {
-                globalProfile = AudioSettingsSnapshot.fromJson(new JSONObject(globalRaw));
+                // Never load A-B Loop into the global profile.
+                globalProfile = AudioSettingsSnapshot.fromJson(new JSONObject(globalRaw), false);
             } catch (Throwable ignored) {
                 globalProfile = AudioSettingsSnapshot.defaults();
             }
@@ -208,7 +211,7 @@ public final class AudioProfileStore {
                     String k = keys.next();
                     JSONObject item = mapObj.optJSONObject(k);
                     if (item != null) {
-                        trackProfiles.put(k, AudioSettingsSnapshot.fromJson(item));
+                        trackProfiles.put(k, AudioSettingsSnapshot.fromJson(item, true));
                     }
                 }
             } catch (Throwable ignored) {
@@ -296,7 +299,7 @@ public final class AudioProfileStore {
 
     public static void setAbBypass(boolean bypass) {
         abBypass = bypass;
-        PlaybackBridge.onActiveSettingsChanged(activeSettings, true, false);
+        PlaybackBridge.onActiveSettingsChanged(activeSettings, true);
     }
 
     public static boolean toggleAbBypass() {
@@ -305,13 +308,13 @@ public final class AudioProfileStore {
         return next;
     }
 
-    public static void updateLiveSettings(AudioSettingsSnapshot next, boolean sampleRateChanged, boolean speedOrPitchChanged) {
+    public static void updateLiveSettings(AudioSettingsSnapshot next, boolean speedOrPitchChanged) {
         if (next == null) return;
         synchronized (LOCK) {
             ensureLoadedLocked();
             activeSettings = next;
         }
-        PlaybackBridge.onActiveSettingsChanged(next, speedOrPitchChanged, sampleRateChanged);
+        PlaybackBridge.onActiveSettingsChanged(next, speedOrPitchChanged);
     }
 
     public static AudioSettingsSnapshot onTrackChanged(String trackUrn) {
@@ -323,23 +326,30 @@ public final class AudioProfileStore {
             if (trackUrn != null && trackProfiles.containsKey(trackUrn)) {
                 resolved = trackProfiles.get(trackUrn);
             } else {
-                resolved = globalProfile;
+                // Global profile never contains A-B loop, so switching to a track without a saved
+                // per-track profile automatically resets A-B loop points and state.
+                resolved = globalProfile.withoutAbLoop();
             }
             if (resolved == null) resolved = AudioSettingsSnapshot.defaults();
             activeSettings = resolved;
         }
-        boolean srChanged = prev.targetSampleRate != resolved.targetSampleRate;
         boolean spChanged = Math.abs(prev.speed - resolved.speed) >= 0.0005f
                 || Math.abs(prev.pitch - resolved.pitch) >= 0.0005f
                 || Math.abs(resolved.speed - 1.0f) >= 0.0005f
                 || Math.abs(resolved.pitch - 1.0f) >= 0.0005f;
-        PlaybackBridge.onTrackSettingsChanged(resolved, spChanged, srChanged);
+        PlaybackBridge.onTrackSettingsChanged(resolved, spChanged);
         return resolved;
     }
 
     public static void setCurrentTrackLabel(String label) {
         synchronized (LOCK) {
             currentTrackLabel = label;
+        }
+    }
+
+    public static void setCurrentTrackTitle(String title) {
+        synchronized (LOCK) {
+            currentTrackTitle = title;
         }
     }
 
@@ -352,6 +362,12 @@ public final class AudioProfileStore {
     public static String getCurrentTrackLabel() {
         synchronized (LOCK) {
             return currentTrackLabel;
+        }
+    }
+
+    public static String getCurrentTrackTitle() {
+        synchronized (LOCK) {
+            return currentTrackTitle;
         }
     }
 
@@ -382,7 +398,6 @@ public final class AudioProfileStore {
     }
 
     public static boolean clearCurrentTrackProfile() {
-        AudioSettingsSnapshot prev = activeSettings;
         AudioSettingsSnapshot next;
         synchronized (LOCK) {
             ensureLoadedLocked();
@@ -391,25 +406,25 @@ public final class AudioProfileStore {
             }
             trackProfiles.remove(currentTrackUrn);
             saveTrackProfilesLocked();
-            next = globalProfile;
+            next = globalProfile.withoutAbLoop();
             activeSettings = next;
         }
-        PlaybackBridge.onActiveSettingsChanged(next, true, prev.targetSampleRate != next.targetSampleRate);
+        PlaybackBridge.onActiveSettingsChanged(next, true);
         return true;
     }
 
     public static void saveCurrentAsGlobal() {
         synchronized (LOCK) {
             ensureLoadedLocked();
-            globalProfile = activeSettings;
+            // Explicitly strip A-B Loop before persisting global profile.
+            globalProfile = activeSettings.withoutAbLoop();
             if (prefs != null) {
-                prefs.edit().putString(KEY_GLOBAL_PROFILE, globalProfile.toJson().toString()).apply();
+                prefs.edit().putString(KEY_GLOBAL_PROFILE, globalProfile.toJson(false).toString()).apply();
             }
         }
     }
 
     public static AudioSettingsSnapshot resetAllToDefaults() {
-        AudioSettingsSnapshot prev = activeSettings;
         AudioSettingsSnapshot def = AudioSettingsSnapshot.defaults();
         synchronized (LOCK) {
             ensureLoadedLocked();
@@ -421,10 +436,10 @@ public final class AudioProfileStore {
                 saveTrackProfilesLocked();
             }
             if (prefs != null) {
-                prefs.edit().putString(KEY_GLOBAL_PROFILE, def.toJson().toString()).apply();
+                prefs.edit().putString(KEY_GLOBAL_PROFILE, def.toJson(false).toString()).apply();
             }
         }
-        PlaybackBridge.onActiveSettingsChanged(def, true, prev.targetSampleRate != def.targetSampleRate);
+        PlaybackBridge.onActiveSettingsChanged(def, true);
         return def;
     }
 
@@ -513,7 +528,7 @@ public final class AudioProfileStore {
         b.limiterCeilingDb = preset.limiterCeilingDb;
         b.selectedPresetId = preset.id;
         AudioSettingsSnapshot next = b.build();
-        updateLiveSettings(next, false, false);
+        updateLiveSettings(next, false);
         return next;
     }
 
@@ -533,7 +548,7 @@ public final class AudioProfileStore {
         JSONObject obj = new JSONObject();
         try {
             for (Map.Entry<String, AudioSettingsSnapshot> e : trackProfiles.entrySet()) {
-                obj.put(e.getKey(), e.getValue().toJson());
+                obj.put(e.getKey(), e.getValue().toJson(true));
             }
         } catch (Throwable ignored) {
         }

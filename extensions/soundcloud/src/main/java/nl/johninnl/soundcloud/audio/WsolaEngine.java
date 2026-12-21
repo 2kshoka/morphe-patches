@@ -17,6 +17,8 @@ public final class WsolaEngine {
 
     private volatile float speed = 1.0f;
     private volatile float pitch = 1.0f;
+    private float curSpeed = 1.0f;
+    private float curPitch = 1.0f;
     private volatile boolean activeInSession;
 
     private int overlapFrames;
@@ -24,6 +26,7 @@ public final class WsolaEngine {
     private int stepOut;
     private int seekRange;
     private int halfSeek;
+    private int coarseStep = 4;
     private float[] hann;
     private float[] prevTail;
     private boolean tailPrimed;
@@ -56,6 +59,7 @@ public final class WsolaEngine {
         this.stepOut = seqFrames - overlapFrames;
         this.seekRange = Math.max(32, (this.sampleRate * 14) / 1000);
         this.halfSeek = seekRange / 2;
+        this.coarseStep = Math.max(4, this.sampleRate / 12000);
 
         this.hann = new float[overlapFrames];
         for (int i = 0; i < overlapFrames; i++) {
@@ -87,6 +91,9 @@ public final class WsolaEngine {
     }
 
     public void flush() {
+        // Snap immediately so playback never drifts from 1.0x on start/seek.
+        curSpeed = speed;
+        curPitch = pitch;
         activeInSession = hasNonUnityParams();
         inFrames = 0;
         resInFrames = 0;
@@ -106,8 +113,56 @@ public final class WsolaEngine {
     public void reset() {
         speed = 1.0f;
         pitch = 1.0f;
+        curSpeed = 1.0f;
+        curPitch = 1.0f;
         activeInSession = false;
         flush();
+    }
+
+    /** Standalone offline float processing for AudioExportEngine. Returns output frames written to {@code dst}. */
+    int processOfflineDouble(double[] srcInterleaved, int srcFrames, double[] dstOut) {
+        if (srcFrames <= 0) return 0;
+        ensureInCapacity(srcFrames);
+        int start = inFrames * channels;
+        int totalSamples = srcFrames * channels;
+        for (int i = 0; i < totalSamples; i++) {
+            inBuf[start + i] = (float) srcInterleaved[i];
+        }
+        inFrames += srcFrames;
+        curSpeed = speed;
+        curPitch = pitch;
+        processPipeline();
+        int n = outFrames;
+        int nSamples = n * channels;
+        if (n > 0 && dstOut.length >= nSamples) {
+            for (int i = 0; i < nSamples; i++) {
+                dstOut[i] = outBuf[i];
+            }
+            outFrames = 0;
+        }
+        return n;
+    }
+
+    int drainOfflineDouble(double[] dstOut) {
+        queueEndOfStream();
+        int n = Math.min(outFrames, dstOut.length / channels);
+        int nSamples = n * channels;
+        for (int i = 0; i < nSamples; i++) {
+            dstOut[i] = outBuf[i];
+        }
+        if (n < outFrames) {
+            int rem = (outFrames - n) * channels;
+            System.arraycopy(outBuf, nSamples, outBuf, 0, rem);
+            outFrames -= n;
+        } else {
+            outFrames = 0;
+        }
+        return n;
+    }
+
+    int estimateMaxOfflineOutFrames(int srcFrames) {
+        double tempo = Math.max(0.25, (double) speed);
+        return outFrames + (int) Math.ceil((inFrames + srcFrames) / tempo) + seqFrames * 2 + 128;
     }
 
     public void queueInput(ByteBuffer input) {
@@ -133,6 +188,8 @@ public final class WsolaEngine {
             }
         }
         inFrames += frames;
+        curSpeed = speed;
+        curPitch = pitch;
         processPipeline();
     }
 
@@ -141,7 +198,7 @@ public final class WsolaEngine {
         inputEnded = true;
         if (!eosFlushed) {
             eosFlushed = true;
-            float p = pitch;
+            float p = curPitch;
             if (tailPrimed) {
                 if (Math.abs(p - 1.0f) < 0.005f) {
                     appendOut(prevTail, 0, overlapFrames);
@@ -209,8 +266,8 @@ public final class WsolaEngine {
     }
 
     private void processPipeline() {
-        float s = speed;
-        float p = pitch;
+        final float s = curSpeed;
+        final float p = curPitch;
         if (Math.abs(s - p) < 0.005f) {
             if (tailPrimed) {
                 appendResIn(prevTail, 0, overlapFrames);
@@ -224,10 +281,10 @@ public final class WsolaEngine {
             return;
         }
 
-        double tempo = (double) s / (double) p;
-        boolean directToOut = Math.abs(p - 1.0f) < 0.005f;
-        double nominalSkip = (double) stepOut * tempo;
-        int minReq = Math.max(seekRange + seqFrames, (int) Math.ceil(nominalSkip) + 2);
+        final double tempo = (double) s / (double) p;
+        final boolean directToOut = Math.abs(p - 1.0f) < 0.005f;
+        final double nominalSkip = (double) stepOut * tempo;
+        final int minReq = Math.max(seekRange + seqFrames, (int) Math.ceil(nominalSkip) + 2);
 
         while (inFrames >= minReq) {
             if (!tailPrimed) {
@@ -268,10 +325,11 @@ public final class WsolaEngine {
     private int findBestOverlapOffset() {
         int ch = channels;
         int ov = overlapFrames;
+        int step = coarseStep;
 
         int bestOff = halfSeek;
         double bestScore = -Double.MAX_VALUE;
-        for (int off = 0; off <= seekRange; off += 4) {
+        for (int off = 0; off <= seekRange; off += step) {
             double cross = 0.0;
             double energy = 1e-9;
             for (int f = 0; f < ov; f += 2) {
@@ -291,8 +349,8 @@ public final class WsolaEngine {
             }
         }
 
-        int start = Math.max(0, bestOff - 4);
-        int end = Math.min(seekRange, bestOff + 4);
+        int start = Math.max(0, bestOff - step);
+        int end = Math.min(seekRange, bestOff + step);
         bestScore = -Double.MAX_VALUE;
         for (int off = start; off <= end; off++) {
             double cross = 0.0;

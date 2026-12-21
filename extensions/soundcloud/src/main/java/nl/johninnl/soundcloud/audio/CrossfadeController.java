@@ -241,6 +241,9 @@ public final class CrossfadeController {
     }
 
     private static void checkAt(long posMs, long durMs) {
+        if (AbLoopController.shouldSuppressTrackCrossfade(posMs, durMs)) {
+            return;
+        }
         int sec = AudioProfileStore.getActiveSettings().crossfadeSeconds;
         if (sec <= 0) return;
 

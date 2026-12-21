@@ -3,7 +3,8 @@ package nl.johninnl.soundcloud.audio;
 import java.util.Arrays;
 
 /**
- * ITU-R BS.1770-4 K-weighted loudness normalizer matching stable timing & clean seek reset.
+ * ITU-R BS.1770-4 K-weighted loudness normalizer matching stable timing, clean seek flush,
+ * and seamless state transfer across A-B Loop dual-ExoPlayer swaps.
  */
 final class LoudnessNormalizerStage implements DspStage {
 
@@ -37,12 +38,12 @@ final class LoudnessNormalizerStage implements DspStage {
 
     private double blockAcc;
     private int blockSamples;
-    private double integratedLufs;
-    private boolean hasIntegrated;
-    private long gatedActiveMs;
+    private volatile double integratedLufs;
+    private volatile boolean hasIntegrated;
+    private volatile long gatedActiveMs;
 
-    private double currentGainDb;
-    private double currentLinear = 1.0;
+    private volatile double currentGainDb;
+    private volatile double currentLinear = 1.0;
     private double linearStep;
     private int controlStride = 32;
     private int controlCountdown;
@@ -82,8 +83,29 @@ final class LoudnessNormalizerStage implements DspStage {
     }
 
     @Override
+    public void onSeekFlush() {
+        // Preserve measured integratedLufs and currentGainDb across seeks and loop boundaries.
+        clearFilters();
+        blockAcc = 0.0;
+        blockSamples = 0;
+        linearStep = 0.0;
+        controlCountdown = 0;
+    }
+
+    @Override
     public void onNewTrack() {
         reset();
+    }
+
+    void copyStateFrom(LoudnessNormalizerStage src) {
+        if (src == null || src == this) return;
+        this.integratedLufs = src.integratedLufs;
+        this.hasIntegrated = src.hasIntegrated;
+        this.gatedActiveMs = src.gatedActiveMs;
+        this.currentGainDb = src.currentGainDb;
+        this.currentLinear = src.currentLinear;
+        this.linearStep = 0.0;
+        this.controlCountdown = 0;
     }
 
     @Override

@@ -7,14 +7,16 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.View;
 
+import java.io.InputStream;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 
 /**
- * Bridge between SoundCloud's hooked bytecode and our pure-Java DSP / Crossfade / UI engine.
+ * Bridge between SoundCloud's hooked bytecode and our pure-Java DSP / Crossfade / A-B Loop / Export engine.
  */
 @SuppressWarnings("unused")
 public final class PlaybackBridge {
@@ -27,6 +29,7 @@ public final class PlaybackBridge {
     private static boolean trackerRegistered;
 
     private static volatile WeakReference<Object> activeBaseExo = new WeakReference<>(null);
+    private static volatile WeakReference<Object> activePlaybackItem = new WeakReference<>(null);
     private static volatile WeakReference<Object> queueManagerRef = new WeakReference<>(null);
     private static String lastTrackUrn;
 
@@ -89,6 +92,14 @@ public final class PlaybackBridge {
         return currentActivity.get();
     }
 
+    public static Object getActiveBaseExo() {
+        return activeBaseExo.get();
+    }
+
+    public static Object getActivePlaybackItem() {
+        return activePlaybackItem.get();
+    }
+
     public static void openAudioPanel() {
         final Activity act = currentActivity.get();
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
@@ -122,6 +133,7 @@ public final class PlaybackBridge {
     public static void onPlay(Object baseExoPlayer, Object playbackItem) {
         if (baseExoPlayer == null) return;
         activeBaseExo = new WeakReference<>(baseExoPlayer);
+        activePlaybackItem = new WeakReference<>(playbackItem);
         String urn = extractItemUrn(playbackItem);
         boolean isNewTrack = (urn != null && !urn.equals(lastTrackUrn));
         if (urn != null) {
@@ -131,6 +143,7 @@ public final class PlaybackBridge {
                 AudioProfileStore.onTrackChanged(urn);
             }
         }
+        AbLoopController.onPlay(baseExoPlayer, playbackItem);
         CrossfadeController.onPlay(baseExoPlayer, playbackItem);
     }
 
@@ -147,18 +160,21 @@ public final class PlaybackBridge {
 
     public static void onSeek(Object baseExoPlayer, long posMs) {
         if (baseExoPlayer != null) {
+            AbLoopController.onSeek(baseExoPlayer, posMs);
             CrossfadeController.onSeek(baseExoPlayer);
         }
     }
 
     public static void onPause(Object baseExoPlayer) {
         if (baseExoPlayer != null) {
+            AbLoopController.onPause(baseExoPlayer);
             CrossfadeController.onPause(baseExoPlayer);
         }
     }
 
     public static void onResume(Object baseExoPlayer) {
         if (baseExoPlayer != null) {
+            AbLoopController.onResume(baseExoPlayer);
             CrossfadeController.onResume(baseExoPlayer);
             applySpeedAndPitchToBase(baseExoPlayer, false);
         }
@@ -166,12 +182,14 @@ public final class PlaybackBridge {
 
     public static void onStop(Object baseExoPlayer) {
         if (baseExoPlayer != null) {
+            AbLoopController.onStop(baseExoPlayer);
             CrossfadeController.onStop(baseExoPlayer);
         }
     }
 
     public static void onDestroy(Object baseExoPlayer) {
         if (baseExoPlayer != null) {
+            AbLoopController.onDestroy(baseExoPlayer);
             CrossfadeController.onDestroy(baseExoPlayer);
         }
     }
@@ -179,6 +197,7 @@ public final class PlaybackBridge {
     public static void onPlayerStateChanged(Object listener, boolean playWhenReady, int state) {
         Object base = getBaseFromListener(listener);
         if (base != null) {
+            AbLoopController.onStateChanged(base, playWhenReady, state);
             CrossfadeController.onStateChanged(base, playWhenReady, state);
             if (playWhenReady && state == 3) {
                 applySpeedAndPitchToBase(base, false);
@@ -187,11 +206,39 @@ public final class PlaybackBridge {
     }
 
     public static Object getExoPlayerOverride(Object baseExoPlayer) {
+        Object ab = AbLoopController.getExoPlayerOverride(baseExoPlayer);
+        if (ab != null) return ab;
         return CrossfadeController.getExoPlayerOverride(baseExoPlayer);
     }
 
     public static void onProgress(long posMs, long durMs) {
+        AbLoopController.onProgress(posMs, durMs);
         CrossfadeController.onProgress(posMs, durMs);
+    }
+
+    public static void onBindPlayerPage(View pageView, Object playerTrackState) {
+        if (pageView == null) return;
+        try {
+            Object item = extractTrackItem(playerTrackState);
+            boolean isCurrent = extractIsCurrentTrack(playerTrackState);
+            long dur = item != null ? extractTrackDuration(item) : 0L;
+            if (isCurrent && item != null) {
+                String title = extractTrackTitle(item);
+                if (title != null && !title.trim().isEmpty()) {
+                    AudioProfileStore.setCurrentTrackTitle(title.trim());
+                }
+            }
+            AbLoopWaveformOverlay.attachToPage(pageView, isCurrent, dur);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void onPageSelected(View pageView) {
+        AbLoopWaveformOverlay.onPageSelected(pageView);
+    }
+
+    public static void onPageDeselected(View pageView) {
+        AbLoopWaveformOverlay.onPageDeselected(pageView);
     }
 
     public static void setQueueManager(Object qm) {
@@ -222,6 +269,7 @@ public final class PlaybackBridge {
             String title = b.getString("android.media.metadata.TITLE");
             String artist = b.getString("android.media.metadata.ARTIST");
             if (title != null && !title.trim().isEmpty()) {
+                AudioProfileStore.setCurrentTrackTitle(title.trim());
                 String label = (artist != null && !artist.trim().isEmpty())
                         ? (artist.trim() + " — " + title.trim())
                         : title.trim();
@@ -261,43 +309,38 @@ public final class PlaybackBridge {
         }
     }
 
-    static void onTrackSettingsChanged(
-            AudioSettingsSnapshot settings,
-            boolean speedOrPitchChanged,
-            boolean sampleRateChanged
-    ) {
+    static void onTrackSettingsChanged(AudioSettingsSnapshot settings, boolean speedOrPitchChanged) {
         if (speedOrPitchChanged) {
             scheduleSpeedAndPitchUpdate(true);
         }
-        MAIN.post(CrossfadeController::onSettingsChanged);
+        MAIN.post(() -> {
+            AbLoopController.onSettingsChanged(settings);
+            CrossfadeController.onSettingsChanged();
+        });
     }
 
-    public static void onActiveSettingsChanged(
-            AudioSettingsSnapshot settings,
-            boolean speedOrPitchChanged,
-            boolean sampleRateChanged
-    ) {
+    public static void onActiveSettingsChanged(AudioSettingsSnapshot settings, boolean speedOrPitchChanged) {
         if (speedOrPitchChanged) {
             scheduleSpeedAndPitchUpdate(AudioProfileStore.isAbBypass());
-        }
-        if (sampleRateChanged) {
-            MAIN.post(() -> {
-                Object base = activeBaseExo.get();
-                if (base == null) return;
-                Object exo = getExoPlayerFromBase(base);
-                if (exo == null) return;
-                long pos = getExoPosition(exo);
-                if (pos > 0L) {
-                    reprepareCurrentExo(exo, pos);
-                    applySpeedAndPitchToBase(base, true);
-                }
-            });
         }
         MAIN.post(CrossfadeController::onSettingsChanged);
     }
 
     static void commitSpeedAndPitch() {
         scheduleSpeedAndPitchUpdate(true);
+    }
+
+    static void applySpeedAndPitchToExoNow(Object exo) {
+        if (exo == null) return;
+        try {
+            AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
+            float speed = AudioProfileStore.isAbBypass() ? 1.0f : s.speed;
+            float pitch = AudioProfileStore.isAbBypass() ? 1.0f : s.pitch;
+            if (Math.abs(speed - 1.0f) >= 0.0005f || Math.abs(pitch - 1.0f) >= 0.0005f) {
+                setExoPlaybackParams(exo, speed, pitch);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void scheduleSpeedAndPitchUpdate(boolean immediate) {
@@ -404,8 +447,36 @@ public final class PlaybackBridge {
         return baseExoPlayer == null ? null : new Object();
     }
 
+    public static Object createDetachedExoPlayer(Object baseExoPlayer) {
+        return baseExoPlayer == null ? null : new Object();
+    }
+
+    public static void attachBaseListener(Object baseExoPlayer, Object exoPlayer) {
+        if (baseExoPlayer == exoPlayer) System.identityHashCode(baseExoPlayer);
+    }
+
     public static void detachBaseListener(Object baseExoPlayer, Object exoPlayer) {
         if (baseExoPlayer == exoPlayer) System.identityHashCode(baseExoPlayer);
+    }
+
+    public static Object getCurrentMediaItem(Object exoPlayer) {
+        return exoPlayer == null ? null : new Object();
+    }
+
+    public static boolean prepareExoAt(Object exoPlayer, Object mediaItem, long posMs, boolean playWhenReady) {
+        return exoPlayer != null && mediaItem != null && posMs >= 0L && playWhenReady;
+    }
+
+    public static void seekExo(Object exoPlayer, long posMs) {
+        if (exoPlayer != null && posMs >= 0L) System.identityHashCode(exoPlayer);
+    }
+
+    public static void setExoPlayWhenReady(Object exoPlayer, boolean playWhenReady) {
+        if (exoPlayer != null && playWhenReady) System.identityHashCode(exoPlayer);
+    }
+
+    public static int getExoPlaybackState(Object exoPlayer) {
+        return exoPlayer == null ? 0 : System.identityHashCode(exoPlayer);
     }
 
     public static void setExoPlaybackParams(Object exoPlayer, float speed, float pitch) {
@@ -426,10 +497,6 @@ public final class PlaybackBridge {
 
     public static long getExoDuration(Object exoPlayer) {
         return exoPlayer == null ? 0L : System.identityHashCode(exoPlayer);
-    }
-
-    public static boolean reprepareCurrentExo(Object exoPlayer, long posMs) {
-        return exoPlayer != null && posMs >= 0L;
     }
 
     public static void emitPlaybackEnded(Object baseExoPlayer) {
@@ -454,6 +521,54 @@ public final class PlaybackBridge {
 
     public static boolean isAdItem(Object playbackItem) {
         return playbackItem != null && playbackItem.hashCode() == -2;
+    }
+
+    public static boolean isMediaItemDrm(Object mediaItem) {
+        return mediaItem != null && mediaItem.hashCode() == -4;
+    }
+
+    public static String[] getStreamDescriptor(Object baseExoPlayer, Object playbackItem) {
+        return baseExoPlayer == null && playbackItem == null ? null : new String[4];
+    }
+
+    public static String stripCacheKey(String uriStr) {
+        return uriStr == null ? null : uriStr.trim();
+    }
+
+    public static Object[] getStreamCaches(Object baseExoPlayer, Object mediaItem) {
+        return baseExoPlayer == null && mediaItem == null ? null : new Object[4];
+    }
+
+    public static long cacheContentLength(Object simpleCache, String key) {
+        return simpleCache == null && key == null ? -1L : System.identityHashCode(key);
+    }
+
+    public static long cacheQuerySpan(Object simpleCache, String key, long offset, long length) {
+        return simpleCache == null || key == null ? 0L : (offset ^ length);
+    }
+
+    public static InputStream openStreamInput(Object cacheDsFactory, String uriStr, long offset, long length) {
+        return cacheDsFactory == null && uriStr == null && offset == length ? null : null;
+    }
+
+    public static Object extractTrackItem(Object playerTrackState) {
+        return playerTrackState == null ? null : new Object();
+    }
+
+    public static boolean extractIsCurrentTrack(Object playerTrackState) {
+        return System.nanoTime() == 0L && playerTrackState != null;
+    }
+
+    public static long extractTrackDuration(Object trackItem) {
+        return trackItem == null ? -1L : 0L;
+    }
+
+    public static String extractTrackUrn(Object trackItem) {
+        return trackItem == null ? null : "";
+    }
+
+    public static String extractTrackTitle(Object trackItem) {
+        return trackItem == null ? null : "";
     }
 
     public static Object getPlayQueue(Object queueManager) {
