@@ -1325,10 +1325,7 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             :skip_sc
             iget-object v1, p0, $baseType->${preloaderField.name}:$preloaderIfaceType
             instance-of v2, v1, $defaultPreloaderType
-            if-eqz v2, invoke-virtual {v1}, $dsProviderType->${dspDirectFactoryMethod.name}()${dspDirectFactoryMethod.returnType}
-            move-result-object v2
-            const/4 v3, 0x4
-            aput-object v2, v0, v3 :done
+            if-eqz v2, :done
             check-cast v1, $defaultPreloaderType
             iget-object v1, v1, $defaultPreloaderType->${dsProviderField.name}:$dsProviderType
             if-eqz v1, :done
@@ -1350,6 +1347,10 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             invoke-virtual {v1}, $dsProviderType->${dspCreateOfflineFactoryRef.name}()$cacheDsFactoryType
             move-result-object v2
             const/4 v3, 0x3
+            aput-object v2, v0, v3
+            invoke-virtual {v1}, $dsProviderType->${dspDirectFactoryMethod.name}()${dspDirectFactoryMethod.returnType}
+            move-result-object v2
+            const/4 v3, 0x4
             aput-object v2, v0, v3
             :done
             return-object v0
