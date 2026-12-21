@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-21T19:08:22",
-  "description": "## [1.12.0-dev.15](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.14...v1.12.0-dev.15) (2026-12-21)\n\n### 🐛 Bug Fixes\n\n* morphe error ([195c12e](https://github.com/2kshoka/morphe-patches/commit/195c12edc7d62e6c5ae52e55ab024bb50a5112c1))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.15/patches-1.12.0-dev.15.mpp",
+  "created_at": "2026-12-21T20:23:37",
+  "description": "## [1.12.0-dev.16](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.15...v1.12.0-dev.16) (2026-12-21)\n\n### 🐛 Bug Fixes\n\n* ab loop ([d1d35d6](https://github.com/2kshoka/morphe-patches/commit/d1d35d60cffaa1be65c92781f18691b7b1dc1e42))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.16/patches-1.12.0-dev.16.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.15",
+  "version": "1.12.0-dev.16",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
