@@ -844,6 +844,31 @@ private fun BytecodePatchContext.rewriteExoAndPlaybackStubs(bridgeCls: MutableCl
         """.trimIndent(),
     )
 
+    val progressHandlerType = "${SC_ROOT}utilities/android/ExoPlayerProgressHandler;"
+    val progressHandlerField = baseDef.fields.firstOrNull { it.type == progressHandlerType }
+    val phDef = mutableClassDefByOrNull(progressHandlerType)
+    val phRunningField = phDef?.fields?.firstOrNull { it.type == "Z" }
+    val phCtorParamType = phDef?.methods?.firstOrNull { it.name == "<init>" && it.parameterTypes.size == 1 }
+        ?.parameterTypes?.firstOrNull()?.toString()
+    val phCallbackField = phDef?.fields?.firstOrNull { it.type == "Lkotlin/jvm/functions/Function0;" }
+        ?: phCtorParamType?.let { pt -> phDef.fields.firstOrNull { it.type == pt } }
+
+    val kickProgressSmali = if (progressHandlerField != null && phRunningField != null && phCallbackField != null) {
+        """
+            iget-object v0, p0, $baseType->${progressHandlerField.name}:$progressHandlerType
+            if-eqz v0, :skip_ph
+            const/4 v1, 0x0
+            invoke-virtual {v0, v1}, Landroid/os/Handler;->removeCallbacksAndMessages(Ljava/lang/Object;)V
+            iput-boolean v1, v0, $progressHandlerType->${phRunningField.name}:Z
+            iget-object v1, v0, $progressHandlerType->${phCallbackField.name}:${phCallbackField.type}
+            instance-of v2, v1, Lkotlin/jvm/functions/Function0;
+            if-eqz v2, :skip_ph
+            check-cast v1, Lkotlin/jvm/functions/Function0;
+            invoke-interface {v1}, Lkotlin/jvm/functions/Function0;->invoke()Ljava/lang/Object;
+            :skip_ph
+        """.trimIndent()
+    } else ""
+
     bridgeCls.replaceMethodWith(
         name = "emitPlayerReady",
         params = listOf(OBJECT),
@@ -853,6 +878,7 @@ private fun BytecodePatchContext.rewriteExoAndPlaybackStubs(bridgeCls: MutableCl
             check-cast p0, $baseType
             iget-object v0, p0, $baseType->${itemField.name}:$playbackItemType
             if-eqz v0, :skip_emit
+            $kickProgressSmali
             iget-object v0, p0, $baseType->${listenerField.name}:$eventListenerClsType
             const/4 v1, 0x1
             const/4 v2, 0x3
@@ -998,6 +1024,8 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
     val dsType = "Landroidx/media3/datasource/DataSource;"
     val dataSpecType = "Landroidx/media3/datasource/DataSpec;"
     val dataSpecIsType = "Landroidx/media3/datasource/DataSourceInputStream;"
+    val dsFactoryType = "Landroidx/media3/datasource/DataSource\$Factory;"
+    val okHttpDsFactoryType = "${SC_ROOT}exoplayer/datasource/OkHttpDataSourceFactory;"
     val hlsCacheExtsType = "${SC_ROOT}exoplayer/HlsCacheExtsKt;"
     val contentMetaType = "Landroidx/media3/datasource/cache/DefaultContentMetadata;"
 
@@ -1071,6 +1099,17 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             it.parameterTypes.isEmpty()
     } ?: throw PatchException("DataSourceFactoryProvider.createOfflineFactory() not found")
 
+    val dspDirectFactoryMethod = dsProviderDef.methods.firstOrNull {
+        it.returnType == okHttpDsFactoryType && it.parameterTypes.isEmpty()
+    } ?: dsProviderDef.methods.firstOrNull {
+        it.returnType == dsFactoryType && it.parameterTypes.isEmpty()
+    } ?: throw PatchException("DataSourceFactoryProvider.okHttpDataSourceFactory() not found")
+
+    val dsFactoryDef = mutableClassDefBy(dsFactoryType)
+    val createDsMethod = dsFactoryDef.methods.firstOrNull {
+        it.returnType == dsType && it.parameterTypes.isEmpty() && !AccessFlags.STATIC.isSet(it.accessFlags)
+    } ?: throw PatchException("DataSource\$Factory.createDataSource() not found")
+      
     val stripQueryUriRef = dspCreateInsns.firstNotNullOfOrNull { insn ->
         val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
         if (insn.opcode == Opcode.INVOKE_STATIC && mr != null &&
@@ -1270,7 +1309,7 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
         ret = "[$OBJECT",
         registerCount = 6,
         smali = """
-            const/4 v0, 0x4
+            const/4 v0, 0x5
             new-array v0, v0, [$OBJECT
             instance-of v1, p0, $baseType
             if-nez v1, :valid_base
@@ -1286,7 +1325,10 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             :skip_sc
             iget-object v1, p0, $baseType->${preloaderField.name}:$preloaderIfaceType
             instance-of v2, v1, $defaultPreloaderType
-            if-eqz v2, :done
+            if-eqz v2, invoke-virtual {v1}, $dsProviderType->${dspDirectFactoryMethod.name}()${dspDirectFactoryMethod.returnType}
+            move-result-object v2
+            const/4 v3, 0x4
+            aput-object v2, v0, v3 :done
             check-cast v1, $defaultPreloaderType
             iget-object v1, v1, $defaultPreloaderType->${dsProviderField.name}:$dsProviderType
             if-eqz v1, :done
@@ -1390,6 +1432,102 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
             invoke-direct {v2, v0, v1}, $dataSpecIsType-><init>($dsType$dataSpecType)V
             return-object v2
         """.trimIndent(),
+    )
+
+      bridgeCls.replaceMethodWith(
+        name = "openDirectStreamInput",
+        params = listOf(OBJECT, STRING, "J", "J"),
+        ret = "Ljava/io/InputStream;",
+        registerCount = 14,
+        smali = """
+            instance-of v0, p0, $dsFactoryType
+            if-eqz v0, :ret_null
+            if-nez p1, :valid
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+            :valid
+            check-cast p0, $dsFactoryType
+            invoke-interface {p0}, $dsFactoryType->${createDsMethod.name}()$dsType
+            move-result-object v0
+            invoke-static {p1}, Landroid/net/Uri;->parse($STRING)Landroid/net/Uri;
+            move-result-object v2
+            new-instance v1, $dataSpecType
+            move-wide v3, p2
+            move-wide v5, p4
+            invoke-direct/range { v1 .. v6 }, $dataSpecType-><init>(Landroid/net/Uri;JJ)V
+            new-instance v2, $dataSpecIsType
+            invoke-direct {v2, v0, v1}, $dataSpecIsType-><init>($dsType$dataSpecType)V
+            return-object v2
+        """.trimIndent(),
+    )
+
+    // When active stream is an encrypted offline FileStream, inspect the alternate slot in PlaybackItem.getStreams()
+    // for a non-offline WebStream URL (DRM flag is still preserved and strictly enforced).
+    val streamsType = "${SC_ROOT}playback/core/stream/Streams;"
+    val getStreamsMethod = mutableClassDefBy(playbackItemType).methods.firstOrNull {
+        it.returnType == streamsType && it.parameterTypes.isEmpty()
+    }
+    val streamFields = mutableClassDefByOrNull(streamsType)?.fields
+        ?.filter { it.type == streamType }.orEmpty()
+
+    val fallbackBody = if (getStreamsMethod != null && streamFields.isNotEmpty()) {
+        val sb = StringBuilder()
+        sb.appendLine("instance-of v0, p0, $playbackItemType")
+        sb.appendLine("if-eqz v0, :ret_null")
+        sb.appendLine("check-cast p0, $playbackItemType")
+        sb.appendLine("invoke-virtual {p0}, $playbackItemType->${getStreamsMethod.name}()$streamsType")
+        sb.appendLine("move-result-object v0")
+        sb.appendLine("if-eqz v0, :ret_null")
+        streamFields.forEachIndexed { idx, field ->
+            sb.appendLine("iget-object v1, v0, $streamsType->${field.name}:$streamType")
+            sb.appendLine("instance-of v2, v1, $webStreamType")
+            sb.appendLine("if-eqz v2, :next_$idx")
+            sb.appendLine("invoke-virtual {v1}, $streamType->${streamUrlRef.name}()$STRING")
+            sb.appendLine("move-result-object v2")
+            sb.appendLine("if-eqz v2, :next_$idx")
+            sb.appendLine("const/4 v3, 0x4")
+            sb.appendLine("new-array v3, v3, [$STRING")
+            sb.appendLine("const/4 v4, 0x0")
+            sb.appendLine("aput-object v2, v3, v4")
+            sb.appendLine("invoke-static {v1}, ${isDrmRef.definingClass}->${isDrmRef.name}($streamType)Z")
+            sb.appendLine("move-result v4")
+            sb.appendLine("if-eqz v4, :not_drm_$idx")
+            sb.appendLine("const-string v1, \"1\"")
+            sb.appendLine("goto :put_drm_$idx")
+            sb.appendLine(":not_drm_$idx")
+            sb.appendLine("const-string v1, \"0\"")
+            sb.appendLine(":put_drm_$idx")
+            sb.appendLine("const/4 v4, 0x2")
+            sb.appendLine("aput-object v1, v3, v4")
+            sb.appendLine("const-string v1, \"web\"")
+            sb.appendLine("const/4 v4, 0x1")
+            sb.appendLine("aput-object v1, v3, v4")
+            sb.appendLine("invoke-static {v2}, Landroid/net/Uri;->parse($STRING)Landroid/net/Uri;")
+            sb.appendLine("move-result-object v1")
+            sb.appendLine("invoke-static {v1}, ${stripQueryUriRef.definingClass}->${stripQueryUriRef.name}(Landroid/net/Uri;)Landroid/net/Uri;")
+            sb.appendLine("move-result-object v1")
+            sb.appendLine("invoke-virtual {v1}, Landroid/net/Uri;->toString()$STRING")
+            sb.appendLine("move-result-object v1")
+            sb.appendLine("const/4 v4, 0x3")
+            sb.appendLine("aput-object v1, v3, v4")
+            sb.appendLine("return-object v3")
+            sb.appendLine(":next_$idx")
+        }
+        sb.appendLine(":ret_null")
+        sb.appendLine("const/4 v0, 0x0")
+        sb.appendLine("return-object v0")
+        sb.toString()
+    } else {
+        "const/4 v0, 0x0\nreturn-object v0"
+    }
+
+    bridgeCls.replaceMethodWith(
+        name = "getWebStreamFallback",
+        params = listOf(OBJECT),
+        ret = "[$STRING",
+        registerCount = 6,
+        smali = fallbackBody,
     )
 }
 
