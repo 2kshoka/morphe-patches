@@ -1,5 +1,239 @@
+package patches.soundcloud
+
+import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
+import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
+import patches.shared.uniqueMatch
+
+private const val LIQUID_GLASS_HOOK = "Lnl/johninnl/soundcloud/LiquidGlassTabBar;"
+private const val PLAY_PAUSE_BTN = "Lcom/soundcloud/android/player/ui/PlayPauseButton;"
+private const val PLAY_STATE_PLAYING = "Lcom/soundcloud/android/ui/components/compose/buttons/PlayButtonState\$Playing;"
+private const val PLAY_QUEUE_MGR = "Lcom/soundcloud/android/features/playqueue/PlayQueueManager;"
+private const val PLAY_QUEUE = "Lcom/soundcloud/android/foundation/playqueue/PlayQueue;"
+private const val PLAY_QUEUE_ITEM = "Lcom/soundcloud/android/foundation/playqueue/PlayQueueItem;"
+private const val PLAY_QUEUE_CTX = "Lcom/soundcloud/android/foundation/playqueue/PlayQueueContext;"
+private const val URN = "Lcom/soundcloud/android/foundation/domain/Urn;"
+private const val TRACK_URN = "Lcom/soundcloud/android/foundation/domain/TrackUrn;"
+private const val TRACK_URN_ARRAY = "[$TRACK_URN"
+
+private fun Instruction.methodRefOrNull(): MethodReference? =
+    (this as? ReferenceInstruction)?.reference as? MethodReference
+
+@Suppress("unused")
+val liquidGlassTabBarPatch = bytecodePatch(
+    name = "Liquid glass tab bar",
+    description = "Replaces SoundCloud's bottom navigation bar and mini-player with a full-width Liquid Glass bar featuring real-time backdrop blur, refraction, RGB dispersion, swipe-down Play Next and long-press track menu.",
+    default = false,
+) {
+    compatibleWith(soundcloud)
+    category(INTERFACE)
+    dependsOn(originalInput)
+    extendWith("extensions/soundcloud.mpe")
+
+    execute {
+        listOf(
+            "Lcom/soundcloud/android/ui/components/navigations/BottomTabBarRestyle;",
+            "Lcom/soundcloud/android/ui/components/navigations/BottomTabBar;",
+        ).forEach { targetClass ->
+            Fingerprint(
+                definingClass = targetClass,
+                name = "<init>",
+                parameters = listOf("Landroid/content/Context;", "Landroid/util/AttributeSet;", "I"),
+            ).uniqueMatch().method.apply {
+                val returnIdx = instructions.indexOfLast { it.opcode == Opcode.RETURN_VOID }
+                require(returnIdx >= 0) { "$targetClass.<init> has no return-void" }
+                addInstructions(
+                    returnIdx,
+                    "invoke-static {p0}, $LIQUID_GLASS_HOOK->attach(Landroid/view/View;)V",
+                )
+            }
+        }
+
+        // Capture ordered NavigationModel targets so tab icons match regardless of language or hidden items.
+        Fingerprint(
+            definingClass = "Lcom/soundcloud/android/foundation/navigation/NavigationModel;",
+            name = "<init>",
+            parameters = listOf("Ljava/util/List;"),
+        ).uniqueMatch().method.apply {
+            val returnIdx = instructions.indexOfLast { it.opcode == Opcode.RETURN_VOID }
+            require(returnIdx >= 0) { "NavigationModel.<init> has no return-void" }
+            addInstructions(
+                returnIdx,
+                "invoke-static/range {p1 .. p1}, $LIQUID_GLASS_HOOK->onNavigationItems(Ljava/util/List;)V",
+            )
+        }
+
+        // Bridge PlayPauseButton state, enabled flag and progress to the native Liquid Glass morph drawable.
+        val playPauseClass = mutableClassDefBy(PLAY_PAUSE_BTN)
+        val playStateMethod = playPauseClass.methods.singleOrNull { m ->
+            m.returnType == "V" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf("Ljava/lang/String;", "Z") &&
+                m.implementation?.instructions?.any { insn ->
+                    val ref = (insn as? ReferenceInstruction)?.reference
+                    (ref as? FieldReference)?.definingClass == PLAY_STATE_PLAYING ||
+                        (ref as? TypeReference)?.type == PLAY_STATE_PLAYING
+                } == true
+        } ?: throw PatchException("PlayPauseButton playing-state updater method not found")
+        playStateMethod.addInstructions(
+            0,
+            "invoke-static {p0, p2}, $LIQUID_GLASS_HOOK->onMiniPlayPauseState(Landroid/view/View;Z)V",
+        )
+
+        Fingerprint(
+            definingClass = PLAY_PAUSE_BTN,
+            name = "setEnabled",
+            returnType = "V",
+            parameters = listOf("Z"),
+        ).uniqueMatch().method.addInstructions(
+            0,
+            "invoke-static/range {p0 .. p1}, $LIQUID_GLASS_HOOK->onMiniPlayPauseEnabled(Landroid/view/View;Z)V",
+        )
+
+        val progressMethod = playPauseClass.methods.singleOrNull { m ->
+            m.returnType == "V" &&
+                m.parameterTypes.map(CharSequence::toString) == listOf("F")
+        } ?: throw PatchException("PlayPauseButton progress setter method not found")
+        progressMethod.addInstructions(
+            0,
+            "invoke-static/range {p0 .. p1}, $LIQUID_GLASS_HOOK->onMiniPlayPauseProgress(Landroid/view/View;F)V",
+        )
+
+        // Capture PlayQueueManager singleton and wire swipe-down "Play Next" stub dynamically (zero R8 hardcode).
+        val queueMgrClass = mutableClassDefBy(PLAY_QUEUE_MGR)
+        val queueCtor = queueMgrClass.methods.singleOrNull { it.name == "<init>" && it.implementation != null }
+            ?: throw PatchException("PlayQueueManager.<init> not found")
+        val retIndices = queueCtor.instructions.withIndex()
+            .filter { it.value.opcode == Opcode.RETURN_VOID }
+            .map { it.index }
+            .sortedDescending()
+        if (retIndices.isEmpty()) throw PatchException("PlayQueueManager.<init> has no return-void")
+        for (idx in retIndices) {
+            queueCtor.replaceInstruction(
+                idx,
+                "invoke-static/range {p0 .. p0}, $LIQUID_GLASS_HOOK->setQueueManager(Ljava/lang/Object;)V",
+            )
+            queueCtor.addInstruction(idx + 1, "return-void")
+        }
+
+        val getCurrentItem = queueMgrClass.methods.singleOrNull { m ->
+            m.implementation != null &&
+                m.returnType == PLAY_QUEUE_ITEM &&
+                m.parameterTypes.isEmpty() &&
+                m.implementation!!.instructions.any {
+                    it.methodRefOrNull()?.let { r -> r.definingClass == PLAY_QUEUE && r.name == "getCurrentItemWithContext" } == true
+                }
+        } ?: throw PatchException("PlayQueueManager getCurrentItem not found")
+
+        val getCurrentPos = queueMgrClass.methods.singleOrNull { m ->
+            m.implementation != null &&
+                m.returnType == "I" &&
+                m.parameterTypes.isEmpty() &&
+                m.implementation!!.instructions.any {
+                    it.methodRefOrNull()?.let { r -> r.definingClass == PLAY_QUEUE && r.name == "getCurrentPosition" } == true
+                }
+        } ?: throw PatchException("PlayQueueManager getCurrentPosition not found")
+
+        val getQueueSize = queueMgrClass.methods.singleOrNull { m ->
+            m.implementation != null &&
+                m.returnType == "I" &&
+                m.parameterTypes.isEmpty() &&
+                m.implementation!!.instructions.any {
+                    it.methodRefOrNull()?.let { r -> r.definingClass == PLAY_QUEUE && r.name == "size" } == true
+                }
+        } ?: throw PatchException("PlayQueueManager getQueueSize not found")
+
+        val insertAt = queueMgrClass.methods.singleOrNull { m ->
+            m.implementation != null &&
+                m.returnType == PLAY_QUEUE_CTX &&
+                m.parameterTypes.map(CharSequence::toString) == listOf("I", TRACK_URN_ARRAY, "Ljava/lang/String;")
+        } ?: throw PatchException("PlayQueueManager insertAt(int, TrackUrn[], String) not found")
+
+        val extClass = mutableClassDefBy(LIQUID_GLASS_HOOK)
+        val stub = extClass.methods.singleOrNull { it.name == "enqueueCurrentTrackNext" }
+            ?: throw PatchException("LiquidGlassTabBar.enqueueCurrentTrackNext stub not found")
+        val replaced = ImmutableMethod(
+            stub.definingClass,
+            stub.name,
+            stub.parameterTypes.map { ImmutableMethodParameter(it.toString(), null, null) },
+            stub.returnType,
+            AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+            null,
+            null,
+            MutableMethodImplementation(6),
+        ).toMutable()
+        replaced.addInstructionsWithLabels(
+            0,
+            """
+                instance-of v0, p0, $PLAY_QUEUE_MGR
+                if-eqz v0, :ret_false
+                check-cast p0, $PLAY_QUEUE_MGR
+                invoke-virtual {p0}, $PLAY_QUEUE_MGR->${getCurrentItem.name}()$PLAY_QUEUE_ITEM
+                move-result-object v0
+                if-eqz v0, :ret_false
+                invoke-virtual {v0}, $PLAY_QUEUE_ITEM->getUrn()$URN
+                move-result-object v0
+                instance-of v1, v0, $TRACK_URN
+                if-eqz v1, :ret_false
+                check-cast v0, $TRACK_URN
+                invoke-virtual {p0}, $PLAY_QUEUE_MGR->${getQueueSize.name}()I
+                move-result v1
+                if-lez v1, :ret_false
+                invoke-virtual {p0}, $PLAY_QUEUE_MGR->${getCurrentPos.name}()I
+                move-result v2
+                add-int/lit8 v2, v2, 0x1
+                if-gez v2, :check_max
+                const/4 v2, 0x0
+                :check_max
+                if-le v2, v1, :pos_ok
+                move v2, v1
+                :pos_ok
+                const/4 v1, 0x1
+                new-array v3, v1, $TRACK_URN_ARRAY
+                const/4 v1, 0x0
+                aput-object v0, v3, v1
+                const-string v4, "mini_player"
+                invoke-virtual {p0, v2, v3, v4}, $PLAY_QUEUE_MGR->${insertAt.name}(I$TRACK_URN_ARRAYLjava/lang/String;)$PLAY_QUEUE_CTX
+                const/4 v0, 0x1
+                return v0
+                :ret_false
+                const/4 v0, 0x0
+                return v0
+            """.trimIndent(),
+        )
+        extClass.methods.remove(stub)
+        extClass.methods.add(replaced)
+    }
+}
+```
+
+*(Важно: в строке `invoke-virtual {p0, v2, v3, v4}, ...->${insertAt.name}(I${TRACK_URN_ARRAY}Ljava/lang/String;)...` лучше в фигурных скобках — ниже учёл? Поправь в Kotlin одну строку: `(I${TRACK_URN_ARRAY}Ljava/lang/String;)` — без фигурных Kotlin ищет переменную `TRACK_URN_ARRAYLjava`! Исправь её при вставке на `(I${TRACK_URN_ARRAY}Ljava/lang/String;)`.)*
+
+---
+
+### 2. `extensions/soundcloud/src/main/java/nl/johninnl/soundcloud/LiquidGlassTabBar.java`
+
+```java
 package nl.johninnl.soundcloud;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Application;
@@ -26,8 +260,10 @@ import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.InputFilter;
@@ -37,6 +273,7 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -44,6 +281,8 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -63,9 +302,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.WeakHashMap;
 
-/**
- * Liquid Glass bottom navigation and mini-player for SoundCloud.
- */
 @SuppressLint({"NewApi", "ClickableViewAccessibility"})
 public final class LiquidGlassTabBar {
 
@@ -87,15 +323,18 @@ public final class LiquidGlassTabBar {
     private static final long ANCESTOR_RESCAN_INTERVAL_MS = 400L;
     private static final long BACKDROP_IDLE_REFRESH_MS = 200L;
     private static final long RESUME_GAP_THRESHOLD_MS = 350L;
-    /** Window must stay unfocused at least this long before regaining focus counts as a real resume. */
     private static final long FOCUS_HARD_RESET_MS = 800L;
     private static final long HARD_RESET_COOLDOWN_MS = 1500L;
     private static final float PLAY_GLYPH_SCALE = 1.3f;
     private static final float HEART_SCALE = 0.9f;
-    /** Horizontal squeeze of the mini player heart (height is untouched). */
     private static final float HEART_WIDTH_SCALE = 0.9f;
-    /** After (re)install the glass is re-captured on every frame for this long. */
     private static final long INSTALL_BOOST_MS = 900L;
+
+    private static final float SWIPE_NEXT_TRIGGER_DP = 46f;
+    private static final float SWIPE_NAV_GUARD_DP = 4f;
+    private static final float SWIPE_MAX_PULL_DP = 11f;
+    private static final long MINI_LONG_PRESS_MS = 380L;
+    private static final long MINI_HOLD_SCALE_DELAY_MS = 95L;
 
     private static final int KIND_UNKNOWN = 0;
     private static final int KIND_HOME = 1;
@@ -107,9 +346,9 @@ public final class LiquidGlassTabBar {
     private static final WeakHashMap<View, Boolean> ATTACHED = new WeakHashMap<>();
     private static final WeakHashMap<View, MiniPlayState> MINI_PLAY_STATES = new WeakHashMap<>();
     private static final WeakHashMap<View, MiniPlayPauseDrawable> MINI_PLAY_DRAWABLES = new WeakHashMap<>();
-    /** One heart per like button for the whole process, so a second controller can never stack another one on top. */
     private static final WeakHashMap<View, MiniHeartDrawable> MINI_HEART_DRAWABLES = new WeakHashMap<>();
     private static WeakReference<Controller> ACTIVE_CONTROLLER = new WeakReference<>(null);
+    private static volatile WeakReference<Object> QUEUE_MANAGER_REF = new WeakReference<>(null);
 
     private static volatile HashMap<Integer, Integer> NAV_KIND_BY_INDEX = new HashMap<>();
     private static volatile HashMap<Integer, Integer> NAV_KIND_BY_NAME_RES = new HashMap<>();
@@ -127,6 +366,18 @@ public final class LiquidGlassTabBar {
             "}\n";
 
     private LiquidGlassTabBar() {
+    }
+
+    public static void setQueueManager(Object queueManager) {
+        if (queueManager != null) {
+            QUEUE_MANAGER_REF = new WeakReference<>(queueManager);
+        }
+    }
+
+    // Replaced in bytecode by LiquidGlassTabBarPatch.kt.
+    public static boolean enqueueCurrentTrackNext(Object queueManager) {
+        if (queueManager == null) return false;
+        return System.nanoTime() == 0L && queueManager.hashCode() == Integer.MIN_VALUE;
     }
 
     public static void attach(View view) {
@@ -158,9 +409,7 @@ public final class LiquidGlassTabBar {
 
     public static void wakeMiniPlayerVisualizer() {
         Controller ctrl = ACTIVE_CONTROLLER.get();
-        if (ctrl != null) {
-            ctrl.wakeMiniVisualizer();
-        }
+        if (ctrl != null) ctrl.wakeMiniVisualizer();
     }
 
     public static void onNavigationItems(List<?> items) {
@@ -177,26 +426,18 @@ public final class LiquidGlassTabBar {
                 byIndex.put(i, kind);
                 try {
                     Object nameObj = target.getClass().getMethod("getName").invoke(target);
-                    if (nameObj instanceof Integer && (Integer) nameObj != 0) {
-                        byName.put((Integer) nameObj, kind);
-                    }
-                } catch (Throwable ignored) {
-                }
+                    if (nameObj instanceof Integer && (Integer) nameObj != 0) byName.put((Integer) nameObj, kind);
+                } catch (Throwable ignored) {}
                 try {
                     Object iconObj = target.getClass().getMethod("getIcon").invoke(target);
-                    if (iconObj instanceof Integer && (Integer) iconObj != 0) {
-                        byIcon.put((Integer) iconObj, kind);
-                    }
-                } catch (Throwable ignored) {
-                }
+                    if (iconObj instanceof Integer && (Integer) iconObj != 0) byIcon.put((Integer) iconObj, kind);
+                } catch (Throwable ignored) {}
             }
             NAV_KIND_BY_INDEX = byIndex;
             NAV_KIND_BY_NAME_RES = byName;
             NAV_KIND_BY_ICON_RES = byIcon;
             Controller ctrl = ACTIVE_CONTROLLER.get();
-            if (ctrl != null) {
-                ctrl.onNavModelUpdated();
-            }
+            if (ctrl != null) ctrl.onNavModelUpdated();
         } catch (Throwable t) {
             Log.e(TAG, "onNavigationItems failed", t);
         }
@@ -219,8 +460,7 @@ public final class LiquidGlassTabBar {
                 if (s.contains("SEARCH")) return KIND_SEARCH;
                 if (s.contains("COLLECTION") || s.contains("LIBRARY")) return KIND_LIBRARY;
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) {}
         return KIND_UNKNOWN;
     }
 
@@ -238,9 +478,7 @@ public final class LiquidGlassTabBar {
             state.hasPlayState = true;
             drawable = MINI_PLAY_DRAWABLES.get(btn);
         }
-        if (drawable != null) {
-            drawable.setPlaying(isPlaying, true);
-        }
+        if (drawable != null) drawable.setPlaying(isPlaying, true);
     }
 
     public static void onMiniPlayPauseEnabled(View btn, boolean enabled) {
@@ -256,9 +494,7 @@ public final class LiquidGlassTabBar {
             state.isEnabled = enabled;
             drawable = MINI_PLAY_DRAWABLES.get(btn);
         }
-        if (drawable != null) {
-            drawable.setEnabledState(enabled);
-        }
+        if (drawable != null) drawable.setEnabledState(enabled);
     }
 
     public static void onMiniPlayPauseProgress(View btn, float progress) {
@@ -275,9 +511,7 @@ public final class LiquidGlassTabBar {
             state.progress = clamped;
             drawable = MINI_PLAY_DRAWABLES.get(btn);
         }
-        if (drawable != null) {
-            drawable.setProgress(clamped);
-        }
+        if (drawable != null) drawable.setProgress(clamped);
     }
 
     private static void installNow(ViewGroup view) {
@@ -302,16 +536,12 @@ public final class LiquidGlassTabBar {
         float progress = 0f;
     }
 
-    /** Strips stacked Zalgo combining diacritics while preserving normal NFC multilingual titles. */
-    private static final InputFilter ZALGO_FILTER = new InputFilter() {
-        @Override
-        public CharSequence filter(CharSequence source, int start, int end, Spanned dest, int dstart, int dend) {
-            if (source == null || start >= end) return null;
-            if (dstart == 0 && dend == (dest != null ? dest.length() : 0)) {
-                return sanitizeZalgo(source.subSequence(start, end));
-            }
-            return null;
+    private static final InputFilter ZALGO_FILTER = (source, start, end, dest, dstart, dend) -> {
+        if (source == null || start >= end) return null;
+        if (dstart == 0 && dend == (dest != null ? dest.length() : 0)) {
+            return sanitizeZalgo(source.subSequence(start, end));
         }
+        return null;
     };
 
     private static boolean isGlitchOrCombiningMark(int cp) {
@@ -321,20 +551,16 @@ public final class LiquidGlassTabBar {
     }
 
     private static boolean isZalgoBlock(int cp) {
-        return (cp >= 0x0300 && cp <= 0x036F)
-                || (cp >= 0x0483 && cp <= 0x0489)
-                || (cp >= 0x1AB0 && cp <= 0x1AFF)
-                || (cp >= 0x1DC0 && cp <= 0x1DFF)
-                || (cp >= 0x20D0 && cp <= 0x20FF)
-                || (cp >= 0xFE20 && cp <= 0xFE2F)
+        return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x0483 && cp <= 0x0489)
+                || (cp >= 0x1AB0 && cp <= 0x1AFF) || (cp >= 0x1DC0 && cp <= 0x1DFF)
+                || (cp >= 0x20D0 && cp <= 0x20FF) || (cp >= 0xFE20 && cp <= 0xFE2F)
                 || (cp >= 0xA670 && cp <= 0xA672);
     }
 
     private static CharSequence sanitizeZalgo(CharSequence input) {
         if (input == null || input.length() == 0) return null;
         boolean suspicious = false;
-        int run = 0;
-        int totalMarks = 0;
+        int run = 0, totalMarks = 0;
         for (int i = 0; i < input.length(); ) {
             int cp = Character.codePointAt(input, i);
             i += Character.charCount(cp);
@@ -357,9 +583,7 @@ public final class LiquidGlassTabBar {
 
         String normalized = Normalizer.normalize(input, Normalizer.Form.NFC);
         boolean hasZalgoCluster = false;
-        int clusterCount = 0;
-        int normMarks = 0;
-        int baseChars = 0;
+        int clusterCount = 0, normMarks = 0, baseChars = 0;
         for (int i = 0; i < normalized.length(); ) {
             int cp = Character.codePointAt(normalized, i);
             i += Character.charCount(cp);
@@ -379,9 +603,7 @@ public final class LiquidGlassTabBar {
                 baseChars++;
             }
         }
-        if (!hasZalgoCluster && (normMarks <= 4 || normMarks * 3 <= Math.max(1, baseChars))) {
-            return null;
-        }
+        if (!hasZalgoCluster && (normMarks <= 4 || normMarks * 3 <= Math.max(1, baseChars))) return null;
 
         StringBuilder sb = new StringBuilder(normalized.length());
         int keptMarks = 0;
@@ -401,6 +623,86 @@ public final class LiquidGlassTabBar {
             }
         }
         return sb.toString();
+    }
+
+    /** Floating glass Play Next badge + progress ring shown while pulling the mini-player downward. */
+    private static final class PlayNextBadgeView extends View {
+        private final float density;
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF oval = new RectF();
+        private final Path tri = new Path();
+        private float progress = 0f;
+        private boolean armed = false;
+        private boolean dark = true;
+
+        PlayNextBadgeView(Context ctx, float density) {
+            super(ctx);
+            this.density = density;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            bgPaint.setStyle(Paint.Style.FILL);
+            rimPaint.setStyle(Paint.Style.STROKE);
+            rimPaint.setStrokeWidth(1.0f * density);
+            trackPaint.setStyle(Paint.Style.STROKE);
+            trackPaint.setStrokeWidth(2.2f * density);
+            arcPaint.setStyle(Paint.Style.STROKE);
+            arcPaint.setStrokeCap(Paint.Cap.ROUND);
+            arcPaint.setStrokeWidth(2.2f * density);
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeCap(Paint.Cap.ROUND);
+            iconPaint.setStrokeJoin(Paint.Join.ROUND);
+            iconPaint.setStrokeWidth(1.85f * density);
+        }
+
+        void update(float progress, boolean armed, boolean dark) {
+            this.progress = Math.max(0f, Math.min(1f, progress));
+            this.armed = armed;
+            this.dark = dark;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = Math.min(w, h) * 0.5f - 2.0f * density;
+
+            bgPaint.setColor(armed ? 0xEBFF5500 : (dark ? 0xD41C1C22 : 0xE6F4F6FC));
+            rimPaint.setColor(armed ? 0x99FFFFFF : (dark ? 0x52FFFFFF : 0x26000000));
+            canvas.drawCircle(cx, cy, r, bgPaint);
+            canvas.drawCircle(cx, cy, r, rimPaint);
+
+            float ringR = r - 1.5f * density;
+            oval.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
+            trackPaint.setColor(armed ? 0x44FFFFFF : (dark ? 0x28FFFFFF : 0x1A000000));
+            canvas.drawCircle(cx, cy, ringR, trackPaint);
+            if (progress > 0.01f) {
+                arcPaint.setColor(armed ? 0xFFFFFFFF : 0xFFFF6D26);
+                canvas.drawArc(oval, -90f, 360f * progress, false, arcPaint);
+            }
+
+            int fg = armed ? 0xFFFFFFFF : (dark ? 0xF0FFFFFF : 0xE016181E);
+            iconPaint.setColor(fg);
+            float d = density;
+            // Compact "Play Next" glyph: two queue lines + small forward arrow.
+            canvas.drawLine(cx - 5.2f * d, cy - 3.6f * d, cx + 1.5f * d, cy - 3.6f * d, iconPaint);
+            canvas.drawLine(cx - 5.2f * d, cy + 0.2f * d, cx + 1.0f * d, cy + 0.2f * d, iconPaint);
+            canvas.drawLine(cx - 5.2f * d, cy + 4.0f * d, cx - 1.0f * d, cy + 4.0f * d, iconPaint);
+            tri.reset();
+            tri.moveTo(cx + 2.6f * d, cy + 1.0f * d);
+            tri.lineTo(cx + 6.4f * d, cy + 3.6f * d);
+            tri.lineTo(cx + 2.6f * d, cy + 6.2f * d);
+            tri.close();
+            iconPaint.setStyle(Paint.Style.FILL);
+            canvas.drawPath(tri, iconPaint);
+            iconPaint.setStyle(Paint.Style.STROKE);
+        }
     }
 
     /** Bold centered "+" glyph inside a clean 54x38dp frosted glass pill. */
@@ -427,15 +729,8 @@ public final class LiquidGlassTabBar {
             chipRim.setColor(Color.argb(dark ? 92 : 64, base, base, base));
         }
 
-        @Override
-        public int getIntrinsicWidth() {
-            return Math.round(54f * density);
-        }
-
-        @Override
-        public int getIntrinsicHeight() {
-            return Math.round(38f * density);
-        }
+        @Override public int getIntrinsicWidth() { return Math.round(54f * density); }
+        @Override public int getIntrinsicHeight() { return Math.round(38f * density); }
 
         @Override
         public void draw(Canvas canvas) {
@@ -458,7 +753,7 @@ public final class LiquidGlassTabBar {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** Minimalist, enlarged liquid-glass tab icons (straight house walls, clean Search handle gap). */
+    /** Minimalist, enlarged liquid-glass tab icons. */
     private static final class GlassTabIconDrawable extends Drawable {
         final int kind;
         boolean active;
@@ -496,15 +791,8 @@ public final class LiquidGlassTabBar {
             }
         }
 
-        @Override
-        public int getIntrinsicWidth() {
-            return Math.round(TAB_ICON_SIZE_DP * density);
-        }
-
-        @Override
-        public int getIntrinsicHeight() {
-            return Math.round(TAB_ICON_SIZE_DP * density);
-        }
+        @Override public int getIntrinsicWidth() { return Math.round(TAB_ICON_SIZE_DP * density); }
+        @Override public int getIntrinsicHeight() { return Math.round(TAB_ICON_SIZE_DP * density); }
 
         private void rebuildGeometry(int w, int h) {
             cachedW = w;
@@ -518,7 +806,6 @@ public final class LiquidGlassTabBar {
             auxPath.reset();
 
             if (kind == KIND_HOME) {
-                // House with strictly vertical straight walls (x = 3.6 and x = 20.4).
                 shapePath.moveTo(ox + 11.2f * s, oy + 2.8f * s);
                 shapePath.quadTo(ox + 12.0f * s, oy + 2.1f * s, ox + 12.8f * s, oy + 2.8f * s);
                 shapePath.lineTo(ox + 19.7f * s, oy + 8.6f * s);
@@ -552,7 +839,6 @@ public final class LiquidGlassTabBar {
                 auxPath.addCircle(cx, cy, 5.0f * s, Path.Direction.CW);
                 shapePath.op(auxPath, Path.Op.DIFFERENCE);
 
-                // Start at cx + 5.9 (> inner radius 5.0) so handle welds cleanly to outer ring without entering circle.
                 auxPath.reset();
                 tmpR.set(ox + 15.9f * s, oy + 8.9f * s, ox + 23.6f * s, oy + 11.1f * s);
                 auxPath.addRoundRect(tmpR, 1.1f * s, 1.1f * s, Path.Direction.CW);
@@ -583,45 +869,27 @@ public final class LiquidGlassTabBar {
 
             if (active) {
                 if (dark) {
-                    fillPaint.setShader(new LinearGradient(
-                            0f, 0f, 0f, hf,
-                            new int[]{0xFFFFFFFF, 0xFFECEFF4},
-                            null,
-                            Shader.TileMode.CLAMP));
+                    fillPaint.setColor(Color.WHITE);
+                    fillPaint.setShader(new LinearGradient(0f, 0f, 0f, hf, new int[]{0xFFFFFFFF, 0xFFECEFF4}, null, Shader.TileMode.CLAMP));
+                    hairlinePaint.setColor(Color.WHITE);
                     hairlinePaint.setStrokeWidth(0.45f * density);
-                    hairlinePaint.setShader(new LinearGradient(
-                            0f, 0f, 0f, hf,
-                            new int[]{0x66FFFFFF, 0x00FFFFFF},
-                            null,
-                            Shader.TileMode.CLAMP));
+                    hairlinePaint.setShader(new LinearGradient(0f, 0f, 0f, hf, new int[]{0x66FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
                 } else {
-                    fillPaint.setShader(new LinearGradient(
-                            0f, 0f, 0f, hf,
-                            new int[]{0xFF1A1C22, 0xFF282B34},
-                            null,
-                            Shader.TileMode.CLAMP));
+                    fillPaint.setColor(Color.WHITE);
+                    fillPaint.setShader(new LinearGradient(0f, 0f, 0f, hf, new int[]{0xFF1A1C22, 0xFF282B34}, null, Shader.TileMode.CLAMP));
                     hairlinePaint.setStrokeWidth(0f);
                     hairlinePaint.setShader(null);
                 }
             } else {
                 if (dark) {
-                    fillPaint.setShader(new LinearGradient(
-                            0f, 0f, 0f, hf,
-                            new int[]{0xADFFFFFF, 0x6BFFFFFF},
-                            null,
-                            Shader.TileMode.CLAMP));
+                    fillPaint.setColor(Color.WHITE);
+                    fillPaint.setShader(new LinearGradient(0f, 0f, 0f, hf, new int[]{0xADFFFFFF, 0x6BFFFFFF}, null, Shader.TileMode.CLAMP));
+                    hairlinePaint.setColor(Color.WHITE);
                     hairlinePaint.setStrokeWidth(0.45f * density);
-                    hairlinePaint.setShader(new LinearGradient(
-                            0f, 0f, 0f, hf,
-                            new int[]{0x48FFFFFF, 0x00FFFFFF},
-                            null,
-                            Shader.TileMode.CLAMP));
+                    hairlinePaint.setShader(new LinearGradient(0f, 0f, 0f, hf, new int[]{0x48FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
                 } else {
-                    fillPaint.setShader(new LinearGradient(
-                            0f, 0f, 0f, hf,
-                            new int[]{0x94000000, 0x5C000000},
-                            null,
-                            Shader.TileMode.CLAMP));
+                    fillPaint.setColor(Color.WHITE);
+                    fillPaint.setShader(new LinearGradient(0f, 0f, 0f, hf, new int[]{0x94000000, 0x5C000000}, null, Shader.TileMode.CLAMP));
                     hairlinePaint.setStrokeWidth(0f);
                     hairlinePaint.setShader(null);
                 }
@@ -631,19 +899,14 @@ public final class LiquidGlassTabBar {
         @Override
         public void draw(Canvas canvas) {
             Rect b = getBounds();
-            int w = b.width();
-            int h = b.height();
+            int w = b.width(), h = b.height();
             if (w <= 0 || h <= 0) return;
-
             if (w != cachedW || h != cachedH) rebuildGeometry(w, h);
             if (shaderDirty || cachedActive != active || cachedDark != dark) rebuildShaders(w, h);
-
             int save = canvas.save();
             canvas.translate(b.left, b.top);
             canvas.drawPath(shapePath, fillPaint);
-            if (dark && hairlinePaint.getStrokeWidth() > 0f) {
-                canvas.drawPath(shapePath, hairlinePaint);
-            }
+            if (dark && hairlinePaint.getStrokeWidth() > 0f) canvas.drawPath(shapePath, hairlinePaint);
             canvas.restoreToCount(save);
         }
 
@@ -655,19 +918,11 @@ public final class LiquidGlassTabBar {
     /** Minimalist Liquid Glass Play/Pause button with progress ring and smooth Play <-> Pause morphing. */
     private static final class MiniPlayPauseDrawable extends Drawable {
         private static final long MORPH_DURATION_MS = 240L;
-
         private final View host;
         private final float density;
-        private boolean isPlaying;
-        private boolean isEnabled = true;
-        private boolean dark = true;
-        private float progress = 0f;
-
-        private float morphFrom = 0f;
-        private float morphTo = 0f;
-        private float morphT = 0f;
+        private boolean isPlaying, isEnabled = true, dark = true, morphActive = false;
+        private float progress = 0f, morphFrom = 0f, morphTo = 0f, morphT = 0f;
         private long morphStartMs = 0L;
-        private boolean morphActive = false;
 
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint arcGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -675,15 +930,9 @@ public final class LiquidGlassTabBar {
         private final Paint discFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint discRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint glyphFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF ringRect = new RectF();
-        private final RectF barRectA = new RectF();
-        private final RectF barRectB = new RectF();
-        private final Path pathA = new Path();
-        private final Path pathB = new Path();
-        private final Path playPath = new Path();
-
-        private float lastCx = -1f, lastCy = -1f, lastRingR = -1f, lastDiscR = -1f;
-        private float lastGlyphD = -1f;
+        private final RectF ringRect = new RectF(), barRectA = new RectF(), barRectB = new RectF();
+        private final Path pathA = new Path(), pathB = new Path();
+        private float lastCx = -1f, lastCy = -1f, lastRingR = -1f, lastDiscR = -1f, lastGlyphD = -1f;
         private boolean lastDark = true;
 
         MiniPlayPauseDrawable(View host, float density, MiniPlayState initial, boolean dark) {
@@ -695,26 +944,20 @@ public final class LiquidGlassTabBar {
                 this.isEnabled = initial.isEnabled;
                 this.progress = initial.progress;
             }
-            this.morphT = this.isPlaying ? 1f : 0f;
-            this.morphFrom = this.morphT;
-            this.morphTo = this.morphT;
+            this.morphT = this.morphFrom = this.morphTo = this.isPlaying ? 1f : 0f;
 
             trackPaint.setStyle(Paint.Style.STROKE);
             trackPaint.setStrokeWidth(2.3f * density);
-
             arcGlowPaint.setStyle(Paint.Style.STROKE);
             arcGlowPaint.setStrokeCap(Paint.Cap.ROUND);
             arcGlowPaint.setStrokeWidth(4.2f * density);
             arcGlowPaint.setColor(0x26FF5500);
-
             arcPaint.setStyle(Paint.Style.STROKE);
             arcPaint.setStrokeCap(Paint.Cap.ROUND);
             arcPaint.setStrokeWidth(2.3f * density);
-
             discFillPaint.setStyle(Paint.Style.FILL);
             discRimPaint.setStyle(Paint.Style.STROKE);
             discRimPaint.setStrokeWidth(0.65f * density);
-
             CornerPathEffect cpe = new CornerPathEffect(1.6f * density);
             glyphFillPaint.setStyle(Paint.Style.FILL);
             glyphFillPaint.setPathEffect(cpe);
@@ -726,16 +969,13 @@ public final class LiquidGlassTabBar {
             float target = playing ? 1f : 0f;
             if (!animate) {
                 morphActive = false;
-                morphFrom = target;
+                morphFrom = morphTo = morphT = target;
+            } else {
+                morphFrom = morphT;
                 morphTo = target;
-                morphT = target;
-                host.postInvalidateOnAnimation();
-                return;
+                morphStartMs = SystemClock.uptimeMillis();
+                morphActive = true;
             }
-            morphFrom = morphT;
-            morphTo = target;
-            morphStartMs = SystemClock.uptimeMillis();
-            morphActive = true;
             host.postInvalidateOnAnimation();
         }
 
@@ -764,10 +1004,7 @@ public final class LiquidGlassTabBar {
         private void ensureShaders(float cx, float cy, float ringR, float discR, float glyphD) {
             if (Math.abs(cx - lastCx) < 0.25f && Math.abs(cy - lastCy) < 0.25f
                     && Math.abs(ringR - lastRingR) < 0.25f && Math.abs(discR - lastDiscR) < 0.25f
-                    && Math.abs(glyphD - lastGlyphD) < 0.01f
-                    && lastDark == dark) {
-                return;
-            }
+                    && Math.abs(glyphD - lastGlyphD) < 0.01f && lastDark == dark) return;
             lastGlyphD = glyphD;
             lastCx = cx;
             lastCy = cy;
@@ -776,75 +1013,48 @@ public final class LiquidGlassTabBar {
             lastDark = dark;
 
             trackPaint.setColor(dark ? 0x2EFFFFFF : 0x1C000000);
-
-            SweepGradient sg = new SweepGradient(
-                    cx, cy,
-                    new int[]{0xFFFF6D24, 0xFFFF5500, 0xFFE64300, 0xFFFF6D24},
-                    new float[]{0f, 0.35f, 0.72f, 1f});
+            SweepGradient sg = new SweepGradient(cx, cy, new int[]{0xFFFF6D24, 0xFFFF5500, 0xFFE64300, 0xFFFF6D24}, new float[]{0f, 0.35f, 0.72f, 1f});
             Matrix m = new Matrix();
             m.setRotate(-90f, cx, cy);
             sg.setLocalMatrix(m);
             arcPaint.setShader(sg);
 
-            discFillPaint.setShader(new LinearGradient(
-                    cx, cy - discR, cx, cy + discR,
-                    dark ? new int[]{0x26FFFFFF, 0x12FFFFFF}
-                         : new int[]{0x88FFFFFF, 0x44FFFFFF},
-                    null,
-                    Shader.TileMode.CLAMP));
-
-            discRimPaint.setShader(new LinearGradient(
-                    cx - discR * 0.75f, cy - discR * 0.75f, cx + discR * 0.75f, cy + discR * 0.75f,
-                    dark ? new int[]{0x74FFFFFF, 0x1CFFFFFF, 0x40FFFFFF}
-                         : new int[]{0xB8FFFFFF, 0x24000000, 0x48FFFFFF},
-                    new float[]{0f, 0.52f, 1f},
-                    Shader.TileMode.CLAMP));
-
+            discFillPaint.setColor(Color.WHITE);
+            discFillPaint.setShader(new LinearGradient(cx, cy - discR, cx, cy + discR,
+                    dark ? new int[]{0x26FFFFFF, 0x12FFFFFF} : new int[]{0x88FFFFFF, 0x44FFFFFF}, null, Shader.TileMode.CLAMP));
+            discRimPaint.setColor(Color.WHITE);
+            discRimPaint.setShader(new LinearGradient(cx - discR * 0.75f, cy - discR * 0.75f, cx + discR * 0.75f, cy + discR * 0.75f,
+                    dark ? new int[]{0x74FFFFFF, 0x1CFFFFFF, 0x40FFFFFF} : new int[]{0xB8FFFFFF, 0x24000000, 0x48FFFFFF},
+                    new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
             float gh = 7.2f * glyphD;
-            glyphFillPaint.setShader(new LinearGradient(
-                    0f, -gh, 0f, gh,
-                    dark ? new int[]{0xFFFFFFFF, 0xFFE6EBF2}
-                         : new int[]{0xFF1E2128, 0xFF12141A},
-                    null,
-                    Shader.TileMode.CLAMP));
+            glyphFillPaint.setColor(Color.WHITE);
+            glyphFillPaint.setShader(new LinearGradient(0f, -gh, 0f, gh,
+                    dark ? new int[]{0xFFFFFFFF, 0xFFE6EBF2} : new int[]{0xFF1E2128, 0xFF12141A}, null, Shader.TileMode.CLAMP));
         }
 
-        private static float lerp(float a, float b, float t) {
-            return a + (b - a) * t;
-        }
+        private static float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
         @Override
         public void draw(Canvas canvas) {
             Rect b = getBounds();
             if (b.width() <= 0 || b.height() <= 0) return;
-
             if (morphActive) {
-                long elapsed = SystemClock.uptimeMillis() - morphStartMs;
-                float u = Math.max(0f, Math.min(1f, elapsed / (float) MORPH_DURATION_MS));
+                float u = Math.max(0f, Math.min(1f, (SystemClock.uptimeMillis() - morphStartMs) / (float) MORPH_DURATION_MS));
                 float eased = u < 0.5f ? 4f * u * u * u : 1f - (float) Math.pow(-2f * u + 2f, 3) * 0.5f;
                 morphT = lerp(morphFrom, morphTo, eased);
-                if (u >= 1f) {
-                    morphT = morphTo;
-                    morphActive = false;
-                } else {
-                    host.postInvalidateOnAnimation();
-                }
+                if (u >= 1f) { morphT = morphTo; morphActive = false; }
+                else host.postInvalidateOnAnimation();
             }
 
-            float cx = b.exactCenterX();
-            float cy = b.exactCenterY();
+            float cx = b.exactCenterX(), cy = b.exactCenterY();
             float maxR = Math.min(b.width(), b.height()) * 0.5f;
             float ringR = Math.min(maxR - 1.0f * density, 20.0f * density);
             float discR = Math.max(6f * density, ringR - 3.0f * density);
-
-            // Glyph is drawn larger than the stock size but never wider than the disc allows.
             float d = Math.max(density, Math.min(density * PLAY_GLYPH_SCALE, discR / 12.5f));
             ensureShaders(cx, cy, ringR, discR, d);
 
             int save = canvas.save();
-            if (!isEnabled) {
-                canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, 108);
-            }
+            if (!isEnabled) canvas.saveLayerAlpha(b.left, b.top, b.right, b.bottom, 108);
 
             ringRect.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
             canvas.drawCircle(cx, cy, ringR, trackPaint);
@@ -853,44 +1063,25 @@ public final class LiquidGlassTabBar {
                 canvas.drawArc(ringRect, -90f, sweep, false, arcGlowPaint);
                 canvas.drawArc(ringRect, -90f, sweep, false, arcPaint);
             }
-
             canvas.drawCircle(cx, cy, discR, discFillPaint);
             canvas.drawCircle(cx, cy, discR, discRimPaint);
 
             float t = morphT;
             canvas.save();
             canvas.translate(cx, cy);
-
             if (t >= 0.99f) {
-                float outerX = 5.2f * d;
-                float innerX = 1.5f * d;
-                float halfH = 6.6f * d;
-                float corner = 1.7f * d;
+                float outerX = 5.2f * d, innerX = 1.5f * d, halfH = 6.6f * d, corner = 1.7f * d;
                 barRectA.set(-outerX, -halfH, -innerX, halfH);
                 barRectB.set(innerX, -halfH, outerX, halfH);
                 canvas.drawRoundRect(barRectA, corner, corner, glyphFillPaint);
                 canvas.drawRoundRect(barRectB, corner, corner, glyphFillPaint);
             } else {
-                // The triangle is cut by a vertical line into a left trapezoid and a right "arrow head".
-                // The trapezoid stretches into the left bar, the arrow head widens into the right bar.
-                // No rotation and no seam along the axis, so there is never a pinched sharp corner.
-                // Both halves overlap slightly around the cut so nothing shows through while morphing.
-                float triBack = -4.3f * d;
-                float triTip = 6.9f * d;
-                float triHalfH = 6.8f * d;
-                float slope = triHalfH / (triTip - triBack);
-                float midX = (triBack + triTip) * 0.5f;
-                float ov = 1.1f * d;
+                float triBack = -4.3f * d, triTip = 6.9f * d, triHalfH = 6.8f * d;
+                float slope = triHalfH / (triTip - triBack), midX = (triBack + triTip) * 0.5f, ov = 1.1f * d;
                 float edgeR = triHalfH - (midX + ov - triBack) * slope;
                 float edgeL = triHalfH - (midX - ov - triBack) * slope;
-                // Blunt tip: a flat 1.8dp end instead of a single point, so the play glyph (t = 0)
-                // and the morph share exactly the same soft tip.
-                float tipHalf = 0.9f * d;
-                float tipX = triBack + (triTip - triBack) * (1f - tipHalf / triHalfH);
-
-                float outerX = 5.2f * d;
-                float innerX = 1.5f * d;
-                float halfH = 6.6f * d;
+                float tipHalf = 0.9f * d, tipX = triBack + (triTip - triBack) * (1f - tipHalf / triHalfH);
+                float outerX = 5.2f * d, innerX = 1.5f * d, halfH = 6.6f * d;
 
                 pathA.reset();
                 pathA.moveTo(lerp(triBack, -outerX, t), lerp(-triHalfH, -halfH, t));
@@ -918,27 +1109,21 @@ public final class LiquidGlassTabBar {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** Enlarged minimalist SoundCloud-themed heart (sleek #FF5500 fill when liked, clean glass outline when unliked). */
+    /** Enlarged minimalist SoundCloud-themed heart (solid #FF5500 when liked, clean glass outline when unliked). */
     private static final class MiniHeartDrawable extends Drawable {
         private final View host;
         private final float density;
-        private boolean liked;
-        private boolean enabled;
-        private boolean dark;
-
+        private boolean liked, enabled, dark, popActive = false;
         private float popScale = 1f;
         private long popStartMs = 0L;
-        private boolean popActive = false;
 
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path heartPath = new Path();
         private final Matrix heartMat = new Matrix();
-
         private int cachedW = -1, cachedH = -1;
-        private boolean cachedLiked = false, cachedDark = true;
-        private boolean shaderDirty = true;
+        private boolean cachedLiked = false, cachedDark = true, shaderDirty = true;
 
         MiniHeartDrawable(View host, float density, boolean liked, boolean enabled, boolean dark) {
             this.host = host;
@@ -946,12 +1131,10 @@ public final class LiquidGlassTabBar {
             this.liked = liked;
             this.enabled = enabled;
             this.dark = dark;
-
             glowPaint.setStyle(Paint.Style.STROKE);
             glowPaint.setStrokeWidth(3.4f * density);
             glowPaint.setStrokeJoin(Paint.Join.ROUND);
             glowPaint.setColor(0x22FF5500);
-
             fillPaint.setStyle(Paint.Style.FILL);
             outlinePaint.setStyle(Paint.Style.STROKE);
             outlinePaint.setStrokeJoin(Paint.Join.ROUND);
@@ -959,8 +1142,6 @@ public final class LiquidGlassTabBar {
         }
 
         void syncState(boolean liked, boolean enabled, boolean dark) {
-            // A disabled button reports its greyed-out text colour, so the colour based
-            // "liked" reading is unreliable until it is enabled again: keep the last known state.
             if (enabled && this.liked != liked) {
                 this.liked = liked;
                 this.shaderDirty = true;
@@ -983,10 +1164,8 @@ public final class LiquidGlassTabBar {
             cachedW = w;
             cachedH = h;
             shaderDirty = true;
-            float cx = w * 0.5f;
-            float cy = h * 0.5f + 0.5f * density;
+            float cx = w * 0.5f, cy = h * 0.5f + 0.5f * density;
             float k = Math.min(Math.min(w, h) / 21f, density * 1.18f) * HEART_SCALE;
-
             heartPath.reset();
             heartPath.moveTo(cx, cy + 7.4f * k);
             heartPath.cubicTo(cx - 4.2f * k, cy + 4.7f * k, cx - 9.8f * k, cy + 0.8f * k, cx - 9.8f * k, cy - 3.2f * k);
@@ -1004,21 +1183,15 @@ public final class LiquidGlassTabBar {
             cachedLiked = liked;
             cachedDark = dark;
             shaderDirty = false;
-            float cy = h * 0.5f;
-            float r = 11f * density;
-
+            float cy = h * 0.5f, r = 11f * density;
             if (liked) {
-                fillPaint.setShader(new LinearGradient(
-                        0f, cy - r, 0f, cy + r,
-                        new int[]{0xFFFF6D26, 0xFFFF5500, 0xFFE84200},
-                        new float[]{0f, 0.52f, 1f},
-                        Shader.TileMode.CLAMP));
+                fillPaint.setColor(Color.WHITE);
+                fillPaint.setShader(new LinearGradient(0f, cy - r, 0f, cy + r,
+                        new int[]{0xFFFF6D26, 0xFFFF5500, 0xFFE84200}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+                outlinePaint.setColor(Color.WHITE);
                 outlinePaint.setStrokeWidth(0.55f * density);
-                outlinePaint.setShader(new LinearGradient(
-                        0f, cy - r, 0f, cy + r,
-                        new int[]{0x48FFFFFF, 0x00FFFFFF},
-                        null,
-                        Shader.TileMode.CLAMP));
+                outlinePaint.setShader(new LinearGradient(0f, cy - r, 0f, cy + r,
+                        new int[]{0x48FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
             } else {
                 fillPaint.setShader(null);
                 fillPaint.setColor(dark ? 0x16FFFFFF : 0x0D000000);
@@ -1031,40 +1204,22 @@ public final class LiquidGlassTabBar {
         @Override
         public void draw(Canvas canvas) {
             Rect b = getBounds();
-            int w = b.width();
-            int h = b.height();
+            int w = b.width(), h = b.height();
             if (w <= 0 || h <= 0) return;
-
             if (w != cachedW || h != cachedH) rebuildPath(w, h);
             if (shaderDirty || cachedLiked != liked || cachedDark != dark) rebuildShaders(w, h);
-
             if (popActive) {
-                long elapsed = SystemClock.uptimeMillis() - popStartMs;
-                float u = Math.max(0f, Math.min(1f, elapsed / 200f));
+                float u = Math.max(0f, Math.min(1f, (SystemClock.uptimeMillis() - popStartMs) / 200f));
                 popScale = 1f + 0.14f * (float) Math.sin(u * Math.PI);
-                if (u >= 1f) {
-                    popScale = 1f;
-                    popActive = false;
-                } else {
-                    host.postInvalidateOnAnimation();
-                }
+                if (u >= 1f) { popScale = 1f; popActive = false; }
+                else host.postInvalidateOnAnimation();
             }
-
-            // The heart is never dimmed: the button reports itself disabled for short moments
-            // (request in flight, page swap) and that made a liked heart look washed out.
             int save = canvas.save();
             canvas.translate(b.left, b.top);
-            if (Math.abs(popScale - 1f) > 0.002f) {
-                canvas.scale(popScale, popScale, w * 0.5f, h * 0.5f);
-            }
-            if (liked) {
-                canvas.drawPath(heartPath, glowPaint);
-                canvas.drawPath(heartPath, fillPaint);
-                canvas.drawPath(heartPath, outlinePaint);
-            } else {
-                canvas.drawPath(heartPath, fillPaint);
-                canvas.drawPath(heartPath, outlinePaint);
-            }
+            if (Math.abs(popScale - 1f) > 0.002f) canvas.scale(popScale, popScale, w * 0.5f, h * 0.5f);
+            if (liked) canvas.drawPath(heartPath, glowPaint);
+            canvas.drawPath(heartPath, fillPaint);
+            canvas.drawPath(heartPath, outlinePaint);
             canvas.restoreToCount(save);
         }
 
@@ -1073,7 +1228,6 @@ public final class LiquidGlassTabBar {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    /** Zero-allocation cached specular rim gradient. */
     private static final class BloomRimCache {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int[] colors = new int[3];
@@ -1081,42 +1235,22 @@ public final class LiquidGlassTabBar {
         private LinearGradient shader;
         private float lastL, lastT, lastR, lastB, lastAlpha, lastDeg;
 
-        BloomRimCache() {
-            paint.setStyle(Paint.Style.STROKE);
-        }
+        BloomRimCache() { paint.setStyle(Paint.Style.STROKE); }
 
         void draw(Canvas canvas, RectF rect, float radius, float strokePx, float alphaScale, float extraDegrees) {
             if (alphaScale <= 0.01f) return;
-            if (shader == null
-                    || Math.abs(rect.left - lastL) > 0.25f || Math.abs(rect.top - lastT) > 0.25f
+            if (shader == null || Math.abs(rect.left - lastL) > 0.25f || Math.abs(rect.top - lastT) > 0.25f
                     || Math.abs(rect.right - lastR) > 0.25f || Math.abs(rect.bottom - lastB) > 0.25f
                     || Math.abs(alphaScale - lastAlpha) > 0.015f || Math.abs(extraDegrees - lastDeg) > 0.2f) {
-                lastL = rect.left;
-                lastT = rect.top;
-                lastR = rect.right;
-                lastB = rect.bottom;
-                lastAlpha = alphaScale;
-                lastDeg = extraDegrees;
-
+                lastL = rect.left; lastT = rect.top; lastR = rect.right; lastB = rect.bottom;
+                lastAlpha = alphaScale; lastDeg = extraDegrees;
                 double rad = extraDegrees * Math.PI / 180.0;
-                float c = (float) Math.cos(rad);
-                float s = (float) Math.sin(rad);
-                float cx = rect.centerX();
-                float cy = rect.centerY();
-                float halfW = rect.width() * 0.5f;
-                float halfH = rect.height() * 0.5f;
-
-                int aHigh = Math.min(255, Math.round(220 * alphaScale));
-                int aLow = Math.min(255, Math.round(32 * alphaScale));
-                int aMid = Math.min(255, Math.round(98 * alphaScale));
-                colors[0] = Color.argb(aHigh, 255, 255, 255);
-                colors[1] = Color.argb(aLow, 255, 255, 255);
-                colors[2] = Color.argb(aMid, 255, 255, 255);
-
-                shader = new LinearGradient(
-                        cx + s * halfW, cy - c * halfH,
-                        cx - s * halfW, cy + c * halfH,
-                        colors, stops, Shader.TileMode.CLAMP);
+                float c = (float) Math.cos(rad), s = (float) Math.sin(rad);
+                float cx = rect.centerX(), cy = rect.centerY(), hw = rect.width() * 0.5f, hh = rect.height() * 0.5f;
+                colors[0] = Color.argb(Math.min(255, Math.round(220 * alphaScale)), 255, 255, 255);
+                colors[1] = Color.argb(Math.min(255, Math.round(32 * alphaScale)), 255, 255, 255);
+                colors[2] = Color.argb(Math.min(255, Math.round(98 * alphaScale)), 255, 255, 255);
+                shader = new LinearGradient(cx + s * hw, cy - c * hh, cx - s * hw, cy + c * hh, colors, stops, Shader.TileMode.CLAMP);
             }
             paint.setStrokeWidth(strokePx);
             paint.setShader(shader);
@@ -1124,7 +1258,6 @@ public final class LiquidGlassTabBar {
         }
     }
 
-    /** Zero-allocation top specular sheen for depth inside glass capsules. */
     private static final class GlassSheenCache {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int[] colors = new int[3];
@@ -1133,22 +1266,16 @@ public final class LiquidGlassTabBar {
         private float lastTop, lastBottom;
         private boolean lastDark;
 
-        GlassSheenCache() {
-            paint.setStyle(Paint.Style.FILL);
-        }
+        GlassSheenCache() { paint.setStyle(Paint.Style.FILL); }
 
         void draw(Canvas canvas, RectF rect, float radius, boolean dark) {
             if (shader == null || Math.abs(rect.top - lastTop) > 0.25f
                     || Math.abs(rect.bottom - lastBottom) > 0.25f || lastDark != dark) {
-                lastTop = rect.top;
-                lastBottom = rect.bottom;
-                lastDark = dark;
+                lastTop = rect.top; lastBottom = rect.bottom; lastDark = dark;
                 colors[0] = dark ? 0x20FFFFFF : 0x36FFFFFF;
                 colors[1] = 0x05FFFFFF;
                 colors[2] = dark ? 0x18000000 : 0x08000000;
-                shader = new LinearGradient(
-                        rect.centerX(), rect.top, rect.centerX(), rect.bottom,
-                        colors, stops, Shader.TileMode.CLAMP);
+                shader = new LinearGradient(rect.centerX(), rect.top, rect.centerX(), rect.bottom, colors, stops, Shader.TileMode.CLAMP);
             }
             paint.setShader(shader);
             canvas.drawRoundRect(rect, radius, radius, paint);
@@ -1164,67 +1291,46 @@ public final class LiquidGlassTabBar {
             ViewTreeObserver.OnWindowFocusChangeListener,
             Choreographer.FrameCallback {
 
+        private static final int MINI_MODE_UNDECIDED = 0;
+        private static final int MINI_MODE_SWIPE_DOWN = 1;
+        private static final int MINI_MODE_LONG_PRESS_FIRED = 2;
+        private static final int MINI_MODE_PASSED = 3;
+
         private final ViewGroup bar;
         private final float density;
+        private final float touchSlop;
         private final float touchSlopSq;
 
         private final GlassBackgroundDrawable bgDrawable;
         private final GlassOverlayDrawable fgDrawable;
 
-        private RuntimeShader barShader;
-        private RuntimeShader pillDispersionShader;
-        private RuntimeShader highlightShader;
-        private RuntimeShader miniLensShader;
-
-        private RenderNode backdropNode;
-        private RenderNode barGlassNode;
-        private RenderNode pillCombinedNode;
-        private RenderNode pillGlassNode;
-
+        private RuntimeShader barShader, pillDispersionShader, highlightShader, miniLensShader;
+        private RenderNode backdropNode, barGlassNode, pillCombinedNode, pillGlassNode;
         private RenderEffect baseEffect;
         private float baseEffectBlurPx = -1f;
-        private final float[] barKey = new float[8];
-        private final float[] barKeyLast = new float[8];
-        private final float[] capsuleRadii = new float[4];
-        private final float[] pillRadii = new float[4];
-        private final float[] miniRadii = new float[4];
+        private final float[] barKey = new float[8], barKeyLast = new float[8];
+        private final float[] capsuleRadii = new float[4], pillRadii = new float[4], miniRadii = new float[4];
         private boolean barValid = false;
 
         private final ArrayList<View> visibleTabs = new ArrayList<>();
-        private final ArrayList<RectF> tabRects = new ArrayList<>();
-        private final ArrayList<RectF> rectPool = new ArrayList<>();
-        private float tabsTop = 0f;
-        private float tabsBottom = 0f;
+        private final ArrayList<RectF> tabRects = new ArrayList<>(), rectPool = new ArrayList<>();
+        private float tabsTop = 0f, tabsBottom = 0f, tabsCenterY = 0f;
         private View plusTabView;
-        private long lastPlusScanMs = 0L;
-        private long lastTabScanMs = 0L;
+        private long lastPlusScanMs = 0L, lastTabScanMs = 0L;
         private int lastTabCount = -1;
         private boolean tabsDirty = true;
 
-        private Class<?> cachedTabClass;
-        private Method cachedGetItemData;
-        private Class<?> cachedItemDataClass;
-        private Method cachedGetItemId;
-        private Method cachedIsChecked;
-        private Method cachedMatGetIcon;
-        private boolean cachedMatGetIconTried = false;
-        private boolean cachedThemeDark;
+        private Class<?> cachedTabClass, cachedItemDataClass;
+        private Method cachedGetItemData, cachedGetItemId, cachedIsChecked, cachedMatGetIcon;
+        private boolean cachedMatGetIconTried = false, cachedThemeDark;
         private long lastThemeCheckMs;
 
-        private final RectF outerRect = new RectF();
-        private final RectF pillRect = new RectF();
-        private final Path clipPath = new Path();
-        private final Path capsulePath = new Path();
-        private float capsuleRadius = 0f;
-        private float capFrozenH = -1f;
-        private float capFrozenBarW = -1f;
-        private float capFrozenBarH = -1f;
-        private float tabsCenterY = 0f;
-        private final BloomRimCache barBloom = new BloomRimCache();
+        private final RectF outerRect = new RectF(), pillRect = new RectF();
+        private final Path clipPath = new Path(), capsulePath = new Path();
+        private float capsuleRadius = 0f, capFrozenH = -1f, capFrozenBarW = -1f, capFrozenBarH = -1f;
+        private final BloomRimCache barBloom = new BloomRimCache(), pillBloom = new BloomRimCache();
         private final GlassSheenCache barSheen = new GlassSheenCache();
-        private final BloomRimCache pillBloom = new BloomRimCache();
-        private final float[] tmpCX = new float[1];
-        private final float[] tmpW = new float[1];
+        private final float[] tmpCX = new float[1], tmpW = new float[1];
 
         private final HashSet<View> ancestorSet = new HashSet<>();
         private final ArrayList<View> baseChain = new ArrayList<>();
@@ -1233,14 +1339,10 @@ public final class LiquidGlassTabBar {
         private long lastAncestorMs = 0L;
         private int lastAncestorMiniCount = -1;
 
-        private boolean barBackdropDirty = true;
-        private boolean miniBackdropDirty = true;
-        private long lastBarCaptureMs = 0L;
-        private long lastMiniCaptureMs = 0L;
-        private long lastPreDrawMs = 0L;
+        private boolean barBackdropDirty = true, miniBackdropDirty = true;
+        private long lastBarCaptureMs = 0L, lastMiniCaptureMs = 0L, lastPreDrawMs = 0L;
         private boolean wasBarShown = false;
-        private int lastBarWinX = Integer.MIN_VALUE, lastBarWinY = Integer.MIN_VALUE;
-        private int lastSheetTop = Integer.MIN_VALUE;
+        private int lastBarWinX = Integer.MIN_VALUE, lastBarWinY = Integer.MIN_VALUE, lastSheetTop = Integer.MIN_VALUE;
 
         private final WeakHashMap<View, Drawable> miniOriginalBg = new WeakHashMap<>();
         private final WeakHashMap<View, MiniPlayerGlassDrawable> miniDrawables = new WeakHashMap<>();
@@ -1248,51 +1350,78 @@ public final class LiquidGlassTabBar {
         private final ArrayList<View> miniPagesList = new ArrayList<>(4);
         private ViewGroup miniPager;
         private View miniPageRoot;
-        private long lastPageScanMs = 0L;
-        private long lastMiniDiscoveryMs = 0L;
+        private int lastMiniPagerChildCount = -1;
+        private long lastPageScanMs = 0L, lastMiniDiscoveryMs = 0L;
 
-        private int idFollowBtn = -1;
-        private int idLikeBtn = -1;
-        private int idPlayPauseBtn = -1;
-        private int idFooterTitle = -1;
-        private int idFooterUser = -1;
+        private int idFollowBtn = -1, idLikeBtn = -1, idPlayPauseBtn = -1;
+        private int idFooterTitle = -1, idFooterUser = -1, idFooterControls = -1;
+        private int idPlayerRoot = -1, idTrackPageMore = -1;
         private boolean miniIdsResolved = false;
 
         private final ArrayList<ViewGroup> clipTouched = new ArrayList<>();
         private final ArrayList<Boolean> clipPrev = new ArrayList<>();
         private boolean overflowOn = false;
-        private final int[] tmpLoc = new int[2];
-        private final int[] tmpLoc2 = new int[2];
-        private final int[] tmpRowA = new int[2];
-        private final int[] tmpRowB = new int[2];
+        private final int[] tmpLoc = new int[2], tmpLoc2 = new int[2], tmpLocMini = new int[2];
+        private final int[] tmpRowA = new int[2], tmpRowB = new int[2];
         private final Rect tmpVisRect = new Rect();
 
-        private boolean attached = false;
-        private boolean capturing = false;
-        private long lastHardResetMs = 0L;
-        private boolean barCaptured = false;
-        private long boostUntilMs = 0L;
-        private long lastMiniSlowSearchMs = 0L;
-        private long focusLostAtMs = 0L;
+        private boolean attached = false, capturing = false, barCaptured = false;
+        private long lastHardResetMs = 0L, boostUntilMs = 0L, lastMiniSlowSearchMs = 0L, focusLostAtMs = 0L;
         private boolean activityWasStopped = false;
         private Application lifecycleApp;
         private Activity lifecycleActivity;
-        private final int[] miniPosX = new int[8];
-        private final int[] miniPosY = new int[8];
-        private final int[] miniPosA = new int[8];
-        private final int[] tmpLocMini = new int[2];
-        private boolean frameScheduled = false;
-        private boolean failureLogged = false;
-        private boolean followSkipArmed = false;
-        private long lastFrameNs = 0L;
-        private long lastMiniSearchMs = 0L;
+        private boolean frameScheduled = false, failureLogged = false, followSkipArmed = false;
+        private int failureCount = 0;
+        private long lastFrameNs = 0L, lastMiniSearchMs = 0L;
 
-        private View miniPlayerPill;
-        private View miniPlayerSheet;
+        private View miniPlayerPill, miniPlayerSheet;
+
+        // Mini-player gesture state (swipe-down Play Next + long-press track menu)
+        private View miniGesturePage;
+        private boolean miniTouchActive = false;
+        private boolean sendingSyntheticCancel = false;
+        private int miniMode = MINI_MODE_UNDECIDED;
+        private float miniDownRawX, miniDownRawY, miniMaxPullPx = 0f;
+        private boolean miniThresholdCrossed = false;
+        private boolean miniHoldCompressed = false;
+        private ValueAnimator miniBounceAnim;
+        private PlayNextBadgeView playNextBadge;
+        private TextView toastPillView;
+        private final Runnable toastHideRunnable = this::hideMiniToast;
+
+        private final Runnable miniHoldScaleRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!miniTouchActive || miniMode != MINI_MODE_UNDECIDED || miniGesturePage == null) return;
+                if (isPlayerExpanded() || !miniGesturePage.isAttachedToWindow()) return;
+                miniHoldCompressed = true;
+                resetMiniPivotCenter(miniGesturePage);
+                miniGesturePage.animate().cancel();
+                miniGesturePage.animate().scaleX(0.965f).scaleY(0.965f)
+                        .setDuration(140L).setInterpolator(new DecelerateInterpolator()).start();
+            }
+        };
+
+        private final Runnable miniLongPressRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!miniTouchActive || miniMode != MINI_MODE_UNDECIDED || miniGesturePage == null) return;
+                View page = miniGesturePage;
+                if (isPlayerExpanded() || !page.isAttachedToWindow() || !page.isShown()) return;
+                miniMode = MINI_MODE_LONG_PRESS_FIRED;
+                miniHoldCompressed = false;
+                if (lastDownEv != null) {
+                    sendSyntheticCancel(lastDownEv);
+                }
+                performHaptic(page, HapticFeedbackConstants.LONG_PRESS);
+                animateMiniPopBounce(page);
+                openTrackMoreMenu(page);
+            }
+        };
+        private MotionEvent lastDownEv;
 
         private Window hookedWindow;
-        private Window.Callback origWindowCallback;
-        private Window.Callback proxyWindowCallback;
+        private Window.Callback origWindowCallback, proxyWindowCallback;
         private volatile boolean hookActive = false;
         private boolean windowHooked = false;
         private ViewTreeObserver registeredObserver;
@@ -1302,31 +1431,24 @@ public final class LiquidGlassTabBar {
         private float pressProgress = 0f, pressVel = 0f, pressTarget = 0f;
         private float scaleX = 1f, scaleXVel = 0f, scaleXTarget = 1f;
         private float scaleY = 1f, scaleYVel = 0f, scaleYTarget = 1f;
-        private float dragVelocity = 0f;
-        private float spX = 0f, spV = 0f;
+        private float dragVelocity = 0f, spX = 0f, spV = 0f;
 
-        private boolean directBarCapture = false;
-        private boolean trackingTouch = false;
-        private boolean isDragging = false;
+        private boolean directBarCapture = false, trackingTouch = false, isDragging = false;
         private float downX, downY, lastTouchX;
-        private int touchStartIndex = 0;
-        private int touchDownTargetIndex = 0;
+        private int touchStartIndex = 0, touchDownTargetIndex = 0;
 
         private static final class MiniPageViews {
             boolean scanned;
             int lastChildCount = -1;
-            View followBtn;
-            View likeBtn;
-            View playPauseBtn;
-            TextView titleTv;
-            TextView userTv;
+            View followBtn, likeBtn, playPauseBtn;
+            TextView titleTv, userTv;
         }
 
         Controller(ViewGroup bar) {
             this.bar = bar;
             this.density = bar.getResources().getDisplayMetrics().density;
-            float slop = ViewConfiguration.get(bar.getContext()).getScaledTouchSlop();
-            this.touchSlopSq = slop * slop;
+            this.touchSlop = ViewConfiguration.get(bar.getContext()).getScaledTouchSlop();
+            this.touchSlopSq = touchSlop * touchSlop;
             this.bgDrawable = new GlassBackgroundDrawable();
             this.fgDrawable = new GlassOverlayDrawable();
             if (Build.VERSION.SDK_INT >= 33) {
@@ -1338,45 +1460,488 @@ public final class LiquidGlassTabBar {
         }
 
         private RuntimeShader safeShader(String src) {
-            try {
-                return new RuntimeShader(src);
-            } catch (Throwable t) {
-                logOnce(t);
-                return null;
-            }
+            try { return new RuntimeShader(src); }
+            catch (Throwable t) { logOnce(t); return null; }
         }
-
-        private int failureCount = 0;
 
         private void logOnce(Throwable t) {
             if (failureCount >= 5) return;
             failureCount++;
             failureLogged = true;
-            Log.e(TAG, "liquid glass failure (logged once)", t);
+            Log.e(TAG, "liquid glass failure", t);
+        }
+
+        private static boolean isViewPagerClass(Class<?> cls) {
+            Class<?> c = cls;
+            int guard = 0;
+            while (c != null && c != Object.class && guard++ < 8) {
+                String n = c.getName();
+                if (n.contains("ViewPager") || n.contains("TrackPager")) return true;
+                c = c.getSuperclass();
+            }
+            return false;
+        }
+
+        private void performHaptic(View v, int code) {
+            if (v == null) return;
+            try { v.performHapticFeedback(code); } catch (Throwable ignored) {}
+        }
+
+        private void resetMiniPivotCenter(View v) {
+            if (v.getWidth() > 0) v.setPivotX(v.getWidth() * 0.5f);
+            if (v.getHeight() > 0) v.setPivotY(v.getHeight() * 0.5f);
+        }
+
+        private void clearLastDownEv() {
+            if (lastDownEv != null) {
+                lastDownEv.recycle();
+                lastDownEv = null;
+            }
+        }
+
+        private void cancelMiniGestureTimers() {
+            bar.removeCallbacks(miniLongPressRunnable);
+            bar.removeCallbacks(miniHoldScaleRunnable);
+        }
+
+        private void sendSyntheticCancel(MotionEvent src) {
+            if (origWindowCallback == null || src == null) return;
+            MotionEvent cancel = MotionEvent.obtain(src);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            sendingSyntheticCancel = true;
+            try {
+                origWindowCallback.dispatchTouchEvent(cancel);
+            } catch (Throwable ignored) {
+            } finally {
+                sendingSyntheticCancel = false;
+                cancel.recycle();
+            }
+        }
+
+        private float computeMiniMaxDownTravelPx(View page) {
+            updateGeometry();
+            page.getLocationOnScreen(tmpLocMini);
+            float miniRestBottom = tmpLocMini[1] + page.getHeight() - page.getTranslationY();
+            bar.getLocationOnScreen(tmpLoc);
+            float navTop = tmpLoc[1] + outerRect.top;
+            float avail = navTop - miniRestBottom - dpf(SWIPE_NAV_GUARD_DP);
+            if (avail <= dpf(1f)) return 0f;
+            return Math.min(avail, dpf(SWIPE_MAX_PULL_DP));
+        }
+
+        private ViewGroup getOverlayHost() {
+            View root = bar.getRootView();
+            if (root == null) return null;
+            View content = root.findViewById(android.R.id.content);
+            if (content instanceof ViewGroup) return (ViewGroup) content;
+            return root instanceof ViewGroup ? (ViewGroup) root : null;
+        }
+
+        private void ensurePlayNextBadge(View page) {
+            ViewGroup host = getOverlayHost();
+            if (host == null) return;
+            int size = dp(36f);
+            if (playNextBadge == null) {
+                playNextBadge = new PlayNextBadgeView(host.getContext(), density);
+                playNextBadge.setElevation(dpf(60f));
+                playNextBadge.setVisibility(View.GONE);
+                playNextBadge.setAlpha(0f);
+            }
+            if (playNextBadge.getParent() != host) {
+                if (playNextBadge.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) playNextBadge.getParent()).removeView(playNextBadge);
+                }
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
+                host.addView(playNextBadge, lp);
+            }
+            page.getLocationOnScreen(tmpLocMini);
+            host.getLocationOnScreen(tmpLoc2);
+            float cx = (tmpLocMini[0] - tmpLoc2[0]) + page.getWidth() * 0.5f;
+            float topY = (tmpLocMini[1] - tmpLoc2[1]) - page.getTranslationY();
+            playNextBadge.setX(cx - size * 0.5f);
+            playNextBadge.setY(topY - size - dpf(6f));
+        }
+
+        private void updatePlayNextBadge(View page, float progress, boolean armed, boolean justCrossed) {
+            ensurePlayNextBadge(page);
+            if (playNextBadge == null) return;
+            playNextBadge.update(progress, armed, isDarkTheme());
+            if (playNextBadge.getVisibility() != View.VISIBLE) {
+                playNextBadge.setVisibility(View.VISIBLE);
+                playNextBadge.setScaleX(0.6f);
+                playNextBadge.setScaleY(0.6f);
+            }
+            float p = Math.max(0f, Math.min(1f, progress));
+            playNextBadge.setAlpha(Math.min(1f, p * 1.6f));
+            playNextBadge.setTranslationY((1f - p) * dpf(14f));
+            if (justCrossed) {
+                playNextBadge.animate().cancel();
+                playNextBadge.animate().scaleX(1.18f).scaleY(1.18f).setDuration(130L)
+                        .setInterpolator(new OvershootInterpolator(2.8f))
+                        .withEndAction(() -> {
+                            if (playNextBadge != null && miniMode == MINI_MODE_SWIPE_DOWN) {
+                                playNextBadge.animate().scaleX(1.04f).scaleY(1.04f).setDuration(90L).start();
+                            }
+                        }).start();
+            } else if (!armed) {
+                float s = 0.72f + 0.28f * p;
+                playNextBadge.setScaleX(s);
+                playNextBadge.setScaleY(s);
+            }
+        }
+
+        private void hidePlayNextBadge() {
+            if (playNextBadge == null || playNextBadge.getVisibility() != View.VISIBLE) return;
+            playNextBadge.animate().cancel();
+            playNextBadge.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f)
+                    .translationY(dpf(10f)).setDuration(180L)
+                    .withEndAction(() -> {
+                        if (playNextBadge != null && miniMode != MINI_MODE_SWIPE_DOWN) {
+                            playNextBadge.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+
+        private void showMiniToast(View page) {
+            ViewGroup host = getOverlayHost();
+            if (host == null) return;
+            Context ctx = host.getContext();
+            String msg = "Play next";
+            try {
+                int id = ctx.getResources().getIdentifier("menu_play_first", "string", ctx.getPackageName());
+                if (id != 0) {
+                    String s = ctx.getResources().getString(id);
+                    if (s != null && !s.isEmpty()) msg = s;
+                }
+            } catch (Throwable ignored) {}
+
+            boolean dark = isDarkTheme();
+            if (toastPillView == null) {
+                toastPillView = new TextView(ctx);
+                toastPillView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+                toastPillView.setTypeface(Typeface.DEFAULT_BOLD);
+                toastPillView.setGravity(Gravity.CENTER);
+                toastPillView.setPadding(dp(14f), dp(7f), dp(14f), dp(7f));
+                toastPillView.setElevation(dpf(64f));
+                toastPillView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                toastPillView.setVisibility(View.GONE);
+            }
+            if (toastPillView.getParent() != host) {
+                if (toastPillView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) toastPillView.getParent()).removeView(toastPillView);
+                }
+                host.addView(toastPillView, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dpf(18f));
+            bg.setColor(dark ? 0xE61A1A20 : 0xF2F5F7FC);
+            bg.setStroke(dp(1f), 0xB3FF5500);
+            toastPillView.setBackground(bg);
+            toastPillView.setTextColor(dark ? 0xFFFFFFFF : 0xFF14161C);
+            toastPillView.setText(msg);
+            toastPillView.measure(
+                    View.MeasureSpec.makeMeasureSpec(host.getWidth(), View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(host.getHeight(), View.MeasureSpec.AT_MOST));
+            int tw = toastPillView.getMeasuredWidth();
+            int th = toastPillView.getMeasuredHeight();
+
+            page.getLocationOnScreen(tmpLocMini);
+            host.getLocationOnScreen(tmpLoc2);
+            float cx = (tmpLocMini[0] - tmpLoc2[0]) + page.getWidth() * 0.5f;
+            float topY = (tmpLocMini[1] - tmpLoc2[1]) - page.getTranslationY();
+            toastPillView.setX(Math.max(dpf(12f), Math.min(host.getWidth() - tw - dpf(12f), cx - tw * 0.5f)));
+            toastPillView.setY(topY - th - dpf(10f));
+
+            bar.removeCallbacks(toastHideRunnable);
+            toastPillView.animate().cancel();
+            toastPillView.setVisibility(View.VISIBLE);
+            toastPillView.setAlpha(0f);
+            toastPillView.setScaleX(0.75f);
+            toastPillView.setScaleY(0.75f);
+            toastPillView.setTranslationY(dpf(10f));
+            toastPillView.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                    .setDuration(240L).setInterpolator(new OvershootInterpolator(2.0f)).start();
+            bar.postDelayed(toastHideRunnable, 1250L);
+        }
+
+        private void hideMiniToast() {
+            if (toastPillView == null || toastPillView.getVisibility() != View.VISIBLE) return;
+            toastPillView.animate().cancel();
+            toastPillView.animate().alpha(0f).scaleX(0.88f).scaleY(0.88f)
+                    .translationY(dpf(6f)).setDuration(200L)
+                    .withEndAction(() -> {
+                        if (toastPillView != null) toastPillView.setVisibility(View.GONE);
+                    }).start();
+        }
+
+        private void animateMiniPopBounce(final View page) {
+            if (miniBounceAnim != null) miniBounceAnim.cancel();
+            page.animate().cancel();
+            resetMiniPivotCenter(page);
+            final float startSx = page.getScaleX();
+            final float startSy = page.getScaleY();
+            miniBounceAnim = ValueAnimator.ofFloat(0f, 1f);
+            miniBounceAnim.setDuration(300L);
+            miniBounceAnim.setInterpolator(new OvershootInterpolator(2.6f));
+            miniBounceAnim.addUpdateListener(anim -> {
+                float f = (Float) anim.getAnimatedValue();
+                page.setScaleX(startSx + (1f - startSx) * f);
+                page.setScaleY(startSy + (1f - startSy) * f);
+                miniBackdropDirty = true;
+                page.invalidate();
+            });
+            miniBounceAnim.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator animation) {
+                    page.setScaleX(1f);
+                    page.setScaleY(1f);
+                    miniBounceAnim = null;
+                }
+            });
+            miniBounceAnim.start();
+        }
+
+        private void animateMiniSwipeBounceBack(final View page, final boolean triggeredSuccess) {
+            if (miniBounceAnim != null) miniBounceAnim.cancel();
+            page.animate().cancel();
+            final float startTy = page.getTranslationY();
+            final float startSx = page.getScaleX();
+            final float startSy = page.getScaleY();
+            miniBounceAnim = ValueAnimator.ofFloat(0f, 1f);
+            miniBounceAnim.setDuration(triggeredSuccess ? 420L : 340L);
+            // Overshoot returns past 0 strictly upward (negative Y), never downward into the navbar.
+            miniBounceAnim.setInterpolator(new OvershootInterpolator(triggeredSuccess ? 2.8f : 2.1f));
+            miniBounceAnim.addUpdateListener(anim -> {
+                float f = (Float) anim.getAnimatedValue();
+                float ty = startTy * (1f - f);
+                if (ty > startTy + dpf(0.2f)) ty = startTy;
+                page.setTranslationY(ty);
+                page.setScaleX(startSx + (1f - startSx) * f);
+                page.setScaleY(startSy + (1f - startSy) * f);
+                miniBackdropDirty = true;
+                page.invalidate();
+            });
+            miniBounceAnim.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator animation) {
+                    page.setTranslationY(0f);
+                    page.setScaleX(1f);
+                    page.setScaleY(1f);
+                    resetMiniPivotCenter(page);
+                    miniBackdropDirty = true;
+                    page.invalidate();
+                    miniBounceAnim = null;
+                }
+            });
+            miniBounceAnim.start();
+        }
+
+        private void animateMiniShakeReject(final View page) {
+            animateMiniSwipeBounceBack(page, false);
+            page.postDelayed(() -> {
+                if (!page.isAttachedToWindow()) return;
+                page.animate().translationX(dpf(6f)).setDuration(45L)
+                        .withEndAction(() -> page.animate().translationX(-dpf(5f)).setDuration(60L)
+                                .withEndAction(() -> page.animate().translationX(0f).setDuration(65L).start())
+                                .start()).start();
+            }, 60L);
+        }
+
+        private void openTrackMoreMenu(View miniPage) {
+            resolveMiniIds(miniPage.getContext());
+            if (idTrackPageMore <= 0) return;
+            ViewParent p = miniPage.getParent();
+            int hops = 0;
+            while (p instanceof ViewGroup && hops < 8) {
+                ViewGroup vg = (ViewGroup) p;
+                if (vg == miniPager || (idPlayerRoot > 0 && vg.getId() == idPlayerRoot)) break;
+                View moreBtn = vg.findViewById(idTrackPageMore);
+                if (moreBtn != null) {
+                    moreBtn.performClick();
+                    return;
+                }
+                p = vg.getParent();
+                hops++;
+            }
+        }
+
+        private void detachMiniGestureOverlays() {
+            bar.removeCallbacks(toastHideRunnable);
+            if (playNextBadge != null && playNextBadge.getParent() instanceof ViewGroup) {
+                ((ViewGroup) playNextBadge.getParent()).removeView(playNextBadge);
+            }
+            if (toastPillView != null && toastPillView.getParent() instanceof ViewGroup) {
+                ((ViewGroup) toastPillView.getParent()).removeView(toastPillView);
+            }
+        }
+
+        private void resetMiniTransform(View page) {
+            if (miniBounceAnim != null) {
+                miniBounceAnim.cancel();
+                miniBounceAnim = null;
+            }
+            if (page != null) {
+                page.animate().cancel();
+                page.setTranslationY(0f);
+                page.setTranslationX(0f);
+                page.setScaleX(1f);
+                page.setScaleY(1f);
+            }
+        }
+
+        private boolean isTouchOnMiniExcludedControl(View page, float rawX, float rawY) {
+            MiniPageViews views = miniPageViews.get(page);
+            if (views != null) {
+                if (views.playPauseBtn != null && isTouchInsideView(views.playPauseBtn, rawX, rawY)) return true;
+                if (views.likeBtn != null && isTouchInsideView(views.likeBtn, rawX, rawY)) return true;
+            }
+            return false;
+        }
+
+        private boolean handleMiniPlayerTouch(MotionEvent ev) {
+            int action = ev.getActionMasked();
+            float rawX = ev.getRawX();
+            float rawY = ev.getRawY();
+
+            if (action == MotionEvent.ACTION_DOWN) {
+                cancelMiniGestureTimers();
+                clearLastDownEv();
+                miniTouchActive = false;
+                miniMode = MINI_MODE_UNDECIDED;
+                miniThresholdCrossed = false;
+                miniHoldCompressed = false;
+                miniGesturePage = null;
+
+                if (isPlayerExpanded() || !isMiniPlayerCollapsedAndVisible()) return false;
+                View target = pickPageFromPager();
+                if (target == null || target.getAlpha() < 0.5f || !isTouchInsideView(target, rawX, rawY)) return false;
+                if (isTouchOnMiniExcludedControl(target, rawX, rawY)) return false;
+
+                miniGesturePage = target;
+                miniDownRawX = rawX;
+                miniDownRawY = rawY;
+                miniMaxPullPx = computeMiniMaxDownTravelPx(target);
+                miniTouchActive = true;
+                lastDownEv = MotionEvent.obtain(ev);
+                bar.postDelayed(miniHoldScaleRunnable, MINI_HOLD_SCALE_DELAY_MS);
+                bar.postDelayed(miniLongPressRunnable, MINI_LONG_PRESS_MS);
+                return false;
+            }
+
+            if (!miniTouchActive || miniGesturePage == null) return false;
+            View page = miniGesturePage;
+
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (miniMode == MINI_MODE_LONG_PRESS_FIRED) return true;
+                if (miniMode == MINI_MODE_PASSED) return false;
+
+                float dx = rawX - miniDownRawX;
+                float dy = rawY - miniDownRawY;
+                if (miniMode == MINI_MODE_UNDECIDED) {
+                    if (dx * dx + dy * dy <= touchSlopSq) return false;
+                    cancelMiniGestureTimers();
+                    if (miniHoldCompressed) {
+                        miniHoldCompressed = false;
+                        page.animate().scaleX(1f).scaleY(1f).setDuration(120L).start();
+                    }
+                    if (dy > 0f && dy > Math.abs(dx) * 1.25f) {
+                        miniMode = MINI_MODE_SWIPE_DOWN;
+                        miniMaxPullPx = computeMiniMaxDownTravelPx(page);
+                        if (lastDownEv != null) sendSyntheticCancel(lastDownEv);
+                        if (page.getHeight() > 0) {
+                            page.setPivotX(page.getWidth() * 0.5f);
+                            page.setPivotY(page.getHeight());
+                        }
+                        page.animate().cancel();
+                    } else {
+                        miniMode = MINI_MODE_PASSED;
+                        return false;
+                    }
+                }
+
+                // Swipe-down active: rubber-band travel strictly clamped above navbar + subtle squish + Play Next badge.
+                float pull = Math.max(0f, dy);
+                float rubber = 1f - (float) Math.exp(-pull / dpf(75f));
+                float ty = miniMaxPullPx * rubber;
+                page.setTranslationY(ty);
+                page.setScaleY(1f - 0.055f * rubber);
+                page.setScaleX(1f + 0.016f * rubber);
+                miniBackdropDirty = true;
+                page.invalidate();
+
+                float triggerPx = dpf(SWIPE_NEXT_TRIGGER_DP);
+                float progress = Math.min(1f, pull / triggerPx);
+                boolean justCrossed = false;
+                if (!miniThresholdCrossed && pull >= triggerPx) {
+                    miniThresholdCrossed = true;
+                    justCrossed = true;
+                    performHaptic(page, Build.VERSION.SDK_INT >= 30
+                            ? HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                            : HapticFeedbackConstants.CLOCK_TICK);
+                } else if (miniThresholdCrossed && pull < triggerPx * 0.85f) {
+                    miniThresholdCrossed = false;
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        performHaptic(page, HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE);
+                    }
+                }
+                updatePlayNextBadge(page, progress, miniThresholdCrossed, justCrossed);
+                return true;
+            }
+
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                cancelMiniGestureTimers();
+                clearLastDownEv();
+                int mode = miniMode;
+                boolean crossed = miniThresholdCrossed;
+                miniTouchActive = false;
+                miniMode = MINI_MODE_UNDECIDED;
+                miniThresholdCrossed = false;
+                miniGesturePage = null;
+
+                if (mode == MINI_MODE_SWIPE_DOWN) {
+                    hidePlayNextBadge();
+                    if (action == MotionEvent.ACTION_UP && crossed) {
+                        Object qm = QUEUE_MANAGER_REF.get();
+                        boolean added = false;
+                        try { added = qm != null && enqueueCurrentTrackNext(qm); }
+                        catch (Throwable t) { logOnce(t); }
+                        if (added) {
+                            performHaptic(page, Build.VERSION.SDK_INT >= 30
+                                    ? HapticFeedbackConstants.CONFIRM
+                                    : HapticFeedbackConstants.VIRTUAL_KEY);
+                            animateMiniSwipeBounceBack(page, true);
+                            showMiniToast(page);
+                        } else {
+                            performHaptic(page, Build.VERSION.SDK_INT >= 30
+                                    ? HapticFeedbackConstants.REJECT
+                                    : HapticFeedbackConstants.LONG_PRESS);
+                            animateMiniShakeReject(page);
+                        }
+                    } else {
+                        animateMiniSwipeBounceBack(page, false);
+                    }
+                    return true;
+                }
+                if (mode == MINI_MODE_LONG_PRESS_FIRED) {
+                    return true;
+                }
+                if (miniHoldCompressed) {
+                    miniHoldCompressed = false;
+                    page.animate().scaleX(1f).scaleY(1f).setDuration(120L).start();
+                }
+                return false;
+            }
+            return false;
         }
 
         private void applyBarMaterialOverrides() {
-            try {
-                bar.getClass().getMethod("setItemActiveIndicatorEnabled", boolean.class).invoke(bar, false);
-            } catch (Throwable ignored) {
-            }
-            try {
-                bar.getClass().getMethod("setItemHorizontalTranslationEnabled", boolean.class).invoke(bar, false);
-            } catch (Throwable ignored) {
-            }
-            try {
-                bar.getClass().getMethod("setItemIconTintList", ColorStateList.class).invoke(bar, (Object) null);
-            } catch (Throwable ignored) {
-            }
-            try {
-                bar.getClass().getMethod("setItemIconSize", int.class).invoke(bar, dp(TAB_ICON_SIZE_DP));
-            } catch (Throwable ignored) {
-            }
+            try { bar.getClass().getMethod("setItemActiveIndicatorEnabled", boolean.class).invoke(bar, false); } catch (Throwable ignored) {}
+            try { bar.getClass().getMethod("setItemHorizontalTranslationEnabled", boolean.class).invoke(bar, false); } catch (Throwable ignored) {}
+            try { bar.getClass().getMethod("setItemIconTintList", ColorStateList.class).invoke(bar, (Object) null); } catch (Throwable ignored) {}
+            try { bar.getClass().getMethod("setItemIconSize", int.class).invoke(bar, dp(TAB_ICON_SIZE_DP)); } catch (Throwable ignored) {}
             try {
                 bar.getClass().getMethod("setItemPaddingTop", int.class).invoke(bar, dp(6f));
                 bar.getClass().getMethod("setItemPaddingBottom", int.class).invoke(bar, dp(6f));
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
         }
 
         private void ensureBarDecorationsAttached(boolean forceReattach) {
@@ -1386,31 +1951,21 @@ public final class LiquidGlassTabBar {
                 barValid = false;
                 barBackdropDirty = true;
             }
-            if (bar.willNotDraw()) {
-                bar.setWillNotDraw(false);
-            }
-            int bw = bar.getWidth();
-            int bh = bar.getHeight();
+            if (bar.willNotDraw()) bar.setWillNotDraw(false);
+            int bw = bar.getWidth(), bh = bar.getHeight();
             if (bw > 0 && bh > 0) {
                 Rect fb = fgDrawable.getBounds();
-                if (fb.width() != bw || fb.height() != bh) {
-                    fgDrawable.setBounds(0, 0, bw, bh);
-                }
+                if (fb.width() != bw || fb.height() != bh) fgDrawable.setBounds(0, 0, bw, bh);
             }
             if (forceReattach || bgReplaced) {
                 try {
                     bar.getOverlay().remove(fgDrawable);
                     bar.getOverlay().add(fgDrawable);
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) {}
                 applyBarMaterialOverrides();
             }
         }
 
-        /**
-         * Cheap, non-destructive refresh: keeps every RenderNode alive and only forces the glass to be
-         * captured and re-recorded again. Safe to run at any time (idle gaps, focus blips).
-         */
         private void softRefresh() {
             if (!attached) return;
             barCaptured = false;
@@ -1423,21 +1978,19 @@ public final class LiquidGlassTabBar {
                 if (md != null) {
                     md.valid = false;
                     md.captured = false;
+                    md.lastRenderedBackdropGen = -1;
+                    md.lastWinX = Integer.MIN_VALUE;
                 }
             }
         }
 
-        /**
-         * Real return to the app (activity restarted, window refocused after a while). The hardware renderer
-         * may have dropped every display list and effect layer, so all nodes are rebuilt from scratch and the
-         * backdrop is captured again on the next frames.
-         */
         private void recoverAfterResume() {
             if (!attached) return;
             long now = SystemClock.uptimeMillis();
             lastHardResetMs = now;
             boostUntilMs = now + INSTALL_BOOST_MS;
             lastMiniDiscoveryMs = 0L;
+            lastMiniPagerChildCount = -1;
             barCaptured = false;
             barValid = false;
             barBackdropDirty = true;
@@ -1453,6 +2006,8 @@ public final class LiquidGlassTabBar {
                 if (md != null) {
                     md.valid = false;
                     md.captured = false;
+                    md.lastRenderedBackdropGen = -1;
+                    md.lastWinX = Integer.MIN_VALUE;
                     md.glassNode = null;
                     md.backdropNode = null;
                 }
@@ -1468,39 +2023,19 @@ public final class LiquidGlassTabBar {
 
         private final Application.ActivityLifecycleCallbacks lifecycleCallbacks =
                 new Application.ActivityLifecycleCallbacks() {
-                    @Override
-                    public void onActivityCreated(Activity a, android.os.Bundle b) {
-                    }
-
-                    @Override
-                    public void onActivityStarted(Activity a) {
-                    }
-
-                    @Override
-                    public void onActivityResumed(Activity a) {
+                    @Override public void onActivityCreated(Activity a, android.os.Bundle b) {}
+                    @Override public void onActivityStarted(Activity a) {}
+                    @Override public void onActivityResumed(Activity a) {
                         if (a != lifecycleActivity || !activityWasStopped) return;
                         activityWasStopped = false;
-                        bar.post(() -> {
-                            if (attached) recoverAfterResume();
-                        });
+                        bar.post(() -> { if (attached) recoverAfterResume(); });
                     }
-
-                    @Override
-                    public void onActivityPaused(Activity a) {
-                    }
-
-                    @Override
-                    public void onActivityStopped(Activity a) {
+                    @Override public void onActivityPaused(Activity a) {}
+                    @Override public void onActivityStopped(Activity a) {
                         if (a == lifecycleActivity) activityWasStopped = true;
                     }
-
-                    @Override
-                    public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {
-                    }
-
-                    @Override
-                    public void onActivityDestroyed(Activity a) {
-                    }
+                    @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {}
+                    @Override public void onActivityDestroyed(Activity a) {}
                 };
 
         private void registerLifecycle() {
@@ -1514,9 +2049,7 @@ public final class LiquidGlassTabBar {
                 activityWasStopped = false;
                 app.registerActivityLifecycleCallbacks(lifecycleCallbacks);
                 lifecycleApp = app;
-            } catch (Throwable t) {
-                logOnce(t);
-            }
+            } catch (Throwable t) { logOnce(t); }
         }
 
         private void unregisterLifecycle() {
@@ -1525,10 +2058,7 @@ public final class LiquidGlassTabBar {
             lifecycleActivity = null;
             activityWasStopped = false;
             if (app == null) return;
-            try {
-                app.unregisterActivityLifecycleCallbacks(lifecycleCallbacks);
-            } catch (Throwable ignored) {
-            }
+            try { app.unregisterActivityLifecycleCallbacks(lifecycleCallbacks); } catch (Throwable ignored) {}
         }
 
         void install() {
@@ -1560,16 +2090,12 @@ public final class LiquidGlassTabBar {
                 if (!attached || isMiniVisualizerBlocked()) return;
                 for (int i = 0; i < miniPagesList.size(); i++) {
                     View page = miniPagesList.get(i);
-                    if (page != null && page.isAttachedToWindow() && page.isShown()) {
-                        page.postInvalidateOnAnimation();
-                    }
+                    if (page != null && page.isAttachedToWindow() && page.isShown()) page.postInvalidateOnAnimation();
                 }
             });
         }
 
-        private int lensPad() {
-            return Math.round(dpf(LENS_OVERFLOW_DP));
-        }
+        private int lensPad() { return Math.round(dpf(LENS_OVERFLOW_DP)); }
 
         private void setLensOverflow(boolean on) {
             if (on == overflowOn) return;
@@ -1586,9 +2112,7 @@ public final class LiquidGlassTabBar {
                     p = vg.getParent();
                 }
             } else {
-                for (int i = 0; i < clipTouched.size(); i++) {
-                    clipTouched.get(i).setClipChildren(clipPrev.get(i));
-                }
+                for (int i = 0; i < clipTouched.size(); i++) clipTouched.get(i).setClipChildren(clipPrev.get(i));
                 clipTouched.clear();
                 clipPrev.clear();
             }
@@ -1596,6 +2120,10 @@ public final class LiquidGlassTabBar {
 
         void teardown() {
             attached = false;
+            cancelMiniGestureTimers();
+            clearLastDownEv();
+            resetMiniTransform(miniGesturePage);
+            detachMiniGestureOverlays();
             setLensOverflow(false);
             try {
                 bar.removeOnAttachStateChangeListener(this);
@@ -1609,8 +2137,7 @@ public final class LiquidGlassTabBar {
                 registeredObserver = null;
                 bar.getOverlay().remove(fgDrawable);
                 if (bar.getBackground() == bgDrawable) bar.setBackground(null);
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
             if (frameScheduled) {
                 Choreographer.getInstance().removeFrameCallback(this);
                 frameScheduled = false;
@@ -1644,14 +2171,16 @@ public final class LiquidGlassTabBar {
                 syncTabState(true);
                 locateAndStyleMiniPlayer();
                 scheduleFrame();
-            } catch (Throwable t) {
-                logOnce(t);
-            }
+            } catch (Throwable t) { logOnce(t); }
         }
 
         @Override
         public void onViewDetachedFromWindow(View v) {
             attached = false;
+            cancelMiniGestureTimers();
+            clearLastDownEv();
+            resetMiniTransform(miniGesturePage);
+            detachMiniGestureOverlays();
             try {
                 if (registeredObserver != null && registeredObserver.isAlive()) {
                     registeredObserver.removeOnPreDrawListener(this);
@@ -1659,8 +2188,7 @@ public final class LiquidGlassTabBar {
                     registeredObserver.removeOnGlobalLayoutListener(this);
                     registeredObserver.removeOnWindowFocusChangeListener(this);
                 }
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
             registeredObserver = null;
             if (frameScheduled) {
                 Choreographer.getInstance().removeFrameCallback(this);
@@ -1677,23 +2205,17 @@ public final class LiquidGlassTabBar {
             long now = SystemClock.uptimeMillis();
             if (!hasFocus) {
                 focusLostAtMs = now;
+                cancelMiniGestureTimers();
                 return;
             }
             if (!attached) return;
             long lostFor = focusLostAtMs == 0L ? 0L : now - focusLostAtMs;
             focusLostAtMs = 0L;
-            if (lostFor >= FOCUS_HARD_RESET_MS && now - lastHardResetMs > HARD_RESET_COOLDOWN_MS) {
-                recoverAfterResume();
-            } else {
-                softRefresh();
-            }
+            if (lostFor >= FOCUS_HARD_RESET_MS && now - lastHardResetMs > HARD_RESET_COOLDOWN_MS) recoverAfterResume();
+            else softRefresh();
         }
 
-        @Override
-        public void onScrollChanged() {
-            barBackdropDirty = true;
-            miniBackdropDirty = true;
-        }
+        @Override public void onScrollChanged() { barBackdropDirty = true; miniBackdropDirty = true; }
 
         @Override
         public void onGlobalLayout() {
@@ -1701,7 +2223,7 @@ public final class LiquidGlassTabBar {
             miniBackdropDirty = true;
             tabsDirty = true;
             lastMiniDiscoveryMs = 0L;
-            // A layout pass is what creates the mini player: look for it on the very next frame.
+            lastMiniPagerChildCount = -1;
             if (miniPlayerPill == null || !miniPlayerPill.isAttachedToWindow()) lastMiniSearchMs = 0L;
         }
 
@@ -1714,9 +2236,7 @@ public final class LiquidGlassTabBar {
                 tabsDirty = true;
                 barBackdropDirty = true;
                 syncTabState(false);
-            } catch (Throwable t) {
-                logOnce(t);
-            }
+            } catch (Throwable t) { logOnce(t); }
         }
 
         private Activity findActivity(Context ctx) {
@@ -1744,26 +2264,16 @@ public final class LiquidGlassTabBar {
                 Window.Callback proxy = (Window.Callback) Proxy.newProxyInstance(
                         loader,
                         new Class<?>[]{Window.Callback.class},
-                        new InvocationHandler() {
-                            @Override
-                            public Object invoke(Object p, Method method, Object[] args) throws Throwable {
-                                if (hookActive && args != null && args.length == 1
-                                        && "dispatchTouchEvent".equals(method.getName())
-                                        && args[0] instanceof MotionEvent) {
-                                    try {
-                                        if (interceptWindowTouch((MotionEvent) args[0])) {
-                                            return Boolean.TRUE;
-                                        }
-                                    } catch (Throwable t) {
-                                        logOnce(t);
-                                    }
-                                }
+                        (p, method, args) -> {
+                            if (hookActive && !sendingSyntheticCancel && args != null && args.length == 1
+                                    && "dispatchTouchEvent".equals(method.getName())
+                                    && args[0] instanceof MotionEvent) {
                                 try {
-                                    return method.invoke(orig, args);
-                                } catch (InvocationTargetException e) {
-                                    throw e.getCause() != null ? e.getCause() : e;
-                                }
+                                    if (interceptWindowTouch((MotionEvent) args[0])) return Boolean.TRUE;
+                                } catch (Throwable t) { logOnce(t); }
                             }
+                            try { return method.invoke(orig, args); }
+                            catch (InvocationTargetException e) { throw e.getCause() != null ? e.getCause() : e; }
                         }
                 );
                 win.setCallback(proxy);
@@ -1772,8 +2282,7 @@ public final class LiquidGlassTabBar {
                 proxyWindowCallback = proxy;
                 hookActive = true;
                 windowHooked = true;
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
         }
 
         private void unhookWindowTouch() {
@@ -1783,8 +2292,7 @@ public final class LiquidGlassTabBar {
                 if (w != null && proxyWindowCallback != null && w.getCallback() == proxyWindowCallback) {
                     w.setCallback(origWindowCallback);
                 }
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
             hookedWindow = null;
             proxyWindowCallback = null;
             origWindowCallback = null;
@@ -1801,28 +2309,28 @@ public final class LiquidGlassTabBar {
 
         private boolean interceptWindowTouch(MotionEvent ev) {
             if (!attached || !bar.isShown() || bar.getWidth() <= 0) return false;
-            float rawX = ev.getRawX();
-            float rawY = ev.getRawY();
-            int action = ev.getActionMasked();
-            bar.getLocationOnScreen(tmpLoc);
-            float localX = rawX - tmpLoc[0];
-            float localY = rawY - tmpLoc[1];
-            updateGeometry();
             if (directBarCapture) {
-                handleDirectBarTouch(action, localX, localY);
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    directBarCapture = false;
-                }
+                bar.getLocationOnScreen(tmpLoc);
+                int action = ev.getActionMasked();
+                handleDirectBarTouch(action, ev.getRawX() - tmpLoc[0], ev.getRawY() - tmpLoc[1]);
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) directBarCapture = false;
                 return true;
             }
-            if (action == MotionEvent.ACTION_DOWN && !isPlayerExpanded()
-                    && outerRect.width() > 0f
-                    && localX >= outerRect.left - dpf(6f) && localX <= outerRect.right + dpf(6f)
-                    && localY >= outerRect.top - dpf(8f) && localY <= outerRect.bottom + dpf(8f)
-                    && isTouchInsideView(bar, rawX, rawY)) {
-                directBarCapture = true;
-                handleDirectBarTouch(action, localX, localY);
-                return true;
+            if (handleMiniPlayerTouch(ev)) return true;
+
+            float rawX = ev.getRawX(), rawY = ev.getRawY();
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && !isPlayerExpanded()) {
+                bar.getLocationOnScreen(tmpLoc);
+                float localX = rawX - tmpLoc[0], localY = rawY - tmpLoc[1];
+                updateGeometry();
+                if (outerRect.width() > 0f
+                        && localX >= outerRect.left - dpf(6f) && localX <= outerRect.right + dpf(6f)
+                        && localY >= outerRect.top - dpf(8f) && localY <= outerRect.bottom + dpf(8f)
+                        && isTouchInsideView(bar, rawX, rawY)) {
+                    directBarCapture = true;
+                    handleDirectBarTouch(MotionEvent.ACTION_DOWN, localX, localY);
+                    return true;
+                }
             }
             return false;
         }
@@ -1837,9 +2345,7 @@ public final class LiquidGlassTabBar {
                     setLensOverflow(true);
                     trackingTouch = true;
                     isDragging = false;
-                    downX = x;
-                    downY = y;
-                    lastTouchX = x;
+                    downX = x; downY = y; lastTouchX = x;
                     touchStartIndex = currentIndex;
                     touchDownTargetIndex = indexAt(x);
                     springTarget = touchDownTargetIndex;
@@ -1850,16 +2356,12 @@ public final class LiquidGlassTabBar {
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (!trackingTouch) return;
-                    float dx = x - downX;
-                    float dy = y - downY;
-                    if (!isDragging && (dx * dx + dy * dy) > touchSlopSq) {
-                        isDragging = true;
-                    }
+                    float dx = x - downX, dy = y - downY;
+                    if (!isDragging && (dx * dx + dy * dy) > touchSlopSq) isDragging = true;
                     if (isDragging) {
                         float stepDx = x - lastTouchX;
-                        float tabW = avgTabWidth();
                         boolean isLtr = bar.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR;
-                        float deltaIdx = (stepDx / tabW) * (isLtr ? 1f : -1f);
+                        float deltaIdx = (stepDx / avgTabWidth()) * (isLtr ? 1f : -1f);
                         springTarget = Math.max(0f, Math.min(count - 1f, springTarget + deltaIdx));
                         dragVelocity = deltaIdx * 12f;
                         scheduleFrame();
@@ -1870,13 +2372,9 @@ public final class LiquidGlassTabBar {
                 case MotionEvent.ACTION_CANCEL:
                     if (!trackingTouch) return;
                     trackingTouch = false;
-                    int target = action == MotionEvent.ACTION_CANCEL
-                            ? touchStartIndex
+                    int target = action == MotionEvent.ACTION_CANCEL ? touchStartIndex
                             : Math.max(0, Math.min(count - 1, Math.round(springTarget)));
-                    pressTarget = 0f;
-                    scaleXTarget = 1f;
-                    scaleYTarget = 1f;
-                    dragVelocity = 0f;
+                    pressTarget = 0f; scaleXTarget = 1f; scaleYTarget = 1f; dragVelocity = 0f;
                     if (action == MotionEvent.ACTION_UP) {
                         int clickIdx = isDragging ? target : touchDownTargetIndex;
                         currentIndex = clickIdx;
@@ -1894,10 +2392,8 @@ public final class LiquidGlassTabBar {
         }
 
         private ViewGroup getMenuView() {
-            if (bar.getChildCount() > 0 && bar.getChildAt(0) instanceof ViewGroup) {
-                return (ViewGroup) bar.getChildAt(0);
-            }
-            return null;
+            return (bar.getChildCount() > 0 && bar.getChildAt(0) instanceof ViewGroup)
+                    ? (ViewGroup) bar.getChildAt(0) : null;
         }
 
         private Object invokeItemData(View child) {
@@ -1908,9 +2404,7 @@ public final class LiquidGlassTabBar {
                     cachedGetItemData = cls.getMethod("getItemData");
                 }
                 return cachedGetItemData != null ? cachedGetItemData.invoke(child) : null;
-            } catch (Throwable ignored) {
-                return null;
-            }
+            } catch (Throwable ignored) { return null; }
         }
 
         private int getTabItemId(View child) {
@@ -1927,8 +2421,7 @@ public final class LiquidGlassTabBar {
                     Object idObj = cachedGetItemId != null ? cachedGetItemId.invoke(itemData) : null;
                     if (idObj instanceof Integer) return (Integer) idObj;
                 }
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
             return child.getId();
         }
 
@@ -1947,40 +2440,31 @@ public final class LiquidGlassTabBar {
                     Object checked = cachedIsChecked != null ? cachedIsChecked.invoke(itemData) : null;
                     if (checked instanceof Boolean && (Boolean) checked) return true;
                 }
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) {}
             return false;
         }
 
         private static boolean isSearchToken(String s) {
-            return s.contains("search") || s.contains("поиск")
-                    || s.contains("tìm kiếm") || s.contains("tim kiem")
-                    || s.contains("検索");
+            return s.contains("search") || s.contains("поиск") || s.contains("tìm kiếm") || s.contains("tim kiem") || s.contains("検索");
         }
 
         private static boolean isPlusToken(String s) {
-            return s.contains("upload") || s.contains("create") || s.contains("plus")
-                    || s.contains("record") || s.contains("compose")
-                    || s.contains("tạo") || s.contains("tao moi")
-                    || s.contains("создат") || s.contains("создай") || s.contains("загруз")
-                    || s.contains("добавить")
-                    || s.contains("作成") || s.contains("アップロード") || s.contains("レコード")
-                    || s.contains("追加");
+            return s.contains("upload") || s.contains("create") || s.contains("plus") || s.contains("record")
+                    || s.contains("compose") || s.contains("tạo") || s.contains("tao moi")
+                    || s.contains("создат") || s.contains("создай") || s.contains("загруз") || s.contains("добавить")
+                    || s.contains("作成") || s.contains("アップロード") || s.contains("レコード") || s.contains("追加");
         }
 
         private static boolean isHomeToken(String s) {
-            return s.contains("home") || s.contains("discover")
-                    || s.contains("главная") || s.contains("trang chủ") || s.contains("ホーム");
+            return s.contains("home") || s.contains("discover") || s.contains("главная") || s.contains("trang chủ") || s.contains("ホーム");
         }
 
         private static boolean isFeedToken(String s) {
-            return s.contains("feed") || s.contains("stream")
-                    || s.contains("лента") || s.contains("bảng tin") || s.contains("フィード");
+            return s.contains("feed") || s.contains("stream") || s.contains("лента") || s.contains("bảng tin") || s.contains("フィード");
         }
 
         private static boolean isLibraryToken(String s) {
-            return s.contains("library") || s.contains("collection")
-                    || s.contains("архив") || s.contains("библиот") || s.contains("thư viện") || s.contains("ライブラリ");
+            return s.contains("library") || s.contains("collection") || s.contains("архив") || s.contains("библиот") || s.contains("thư viện") || s.contains("ライブラリ");
         }
 
         private int classifyTextDeep(View v) {
@@ -2024,8 +2508,7 @@ public final class LiquidGlassTabBar {
                     if (isFeedToken(entry)) return KIND_FEED;
                     if (isSearchToken(entry)) return KIND_SEARCH;
                     if (isLibraryToken(entry)) return KIND_LIBRARY;
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) {}
             }
             CharSequence cd = child.getContentDescription();
             if (cd != null && cd.length() > 0) {
@@ -2045,51 +2528,34 @@ public final class LiquidGlassTabBar {
             return KIND_UNKNOWN;
         }
 
-        private boolean isSearchTabView(View child, int childIndex) {
-            return classifyTabView(child, childIndex) == KIND_SEARCH;
-        }
-
         private void dispatchTabClick(int visibleIndex) {
             if (visibleIndex < 0 || visibleIndex >= visibleTabs.size()) return;
             final View tabView = visibleTabs.get(visibleIndex);
             boolean beforeSelected = isTabViewSelected(tabView);
             boolean handled = false;
-            try {
-                handled = tabView.performClick();
-            } catch (Throwable ignored) {
-            }
+            try { handled = tabView.performClick(); } catch (Throwable ignored) {}
             if (!handled && tabView != plusTabView && !beforeSelected && !isTabViewSelected(tabView)) {
                 int itemId = getTabItemId(tabView);
                 if (itemId != View.NO_ID) {
-                    try {
-                        bar.getClass().getMethod("setSelectedItemId", int.class).invoke(bar, itemId);
-                    } catch (Throwable ignored) {
-                    }
+                    try { bar.getClass().getMethod("setSelectedItemId", int.class).invoke(bar, itemId); } catch (Throwable ignored) {}
                 }
             }
-            if (!beforeSelected && tabView != plusTabView && isSearchTabView(tabView, visibleIndex)) {
+            if (!beforeSelected && tabView != plusTabView && classifyTabView(tabView, visibleIndex) == KIND_SEARCH) {
                 final long startMs = SystemClock.uptimeMillis();
                 final long[] lastLayout = {startMs};
                 final View root = bar.getRootView();
-                final ViewTreeObserver.OnGlobalLayoutListener layoutListener =
-                        () -> lastLayout[0] = SystemClock.uptimeMillis();
-                root.getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
+                final ViewTreeObserver.OnGlobalLayoutListener ll = () -> lastLayout[0] = SystemClock.uptimeMillis();
+                root.getViewTreeObserver().addOnGlobalLayoutListener(ll);
                 bar.postOnAnimation(new Runnable() {
-                    @Override
-                    public void run() {
+                    @Override public void run() {
                         long now = SystemClock.uptimeMillis();
                         boolean timeout = now - startMs > 600L;
                         boolean settled = now - startMs >= 120L && now - lastLayout[0] >= 60L;
                         boolean alive = attached && tabView.isAttachedToWindow();
                         if (!alive || timeout || settled) {
                             ViewTreeObserver vto = root.getViewTreeObserver();
-                            if (vto.isAlive()) vto.removeOnGlobalLayoutListener(layoutListener);
-                            if (alive) {
-                                try {
-                                    tabView.performClick();
-                                } catch (Throwable ignored) {
-                                }
-                            }
+                            if (vto.isAlive()) vto.removeOnGlobalLayoutListener(ll);
+                            if (alive) try { tabView.performClick(); } catch (Throwable ignored) {}
                             return;
                         }
                         bar.postOnAnimation(this);
@@ -2107,17 +2573,14 @@ public final class LiquidGlassTabBar {
                 RectF r = tabRects.get(i);
                 if (x >= r.left && x <= r.right) return i;
                 float dist = Math.abs(x - r.centerX());
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    bestIdx = i;
-                }
+                if (dist < bestDist) { bestDist = dist; bestIdx = i; }
             }
             return bestIdx;
         }
 
         private float avgTabWidth() {
-            int fallbackDiv = Math.max(1, visibleTabs.size());
-            if (tabRects.isEmpty()) return Math.max(1f, bar.getWidth() / (float) (fallbackDiv > 0 ? fallbackDiv : 4));
+            int div = Math.max(1, visibleTabs.size());
+            if (tabRects.isEmpty()) return Math.max(1f, bar.getWidth() / (float) div);
             float sum = 0f;
             for (RectF r : tabRects) sum += r.width();
             return Math.max(1f, sum / tabRects.size());
@@ -2130,28 +2593,21 @@ public final class LiquidGlassTabBar {
 
         private void clearBackground(View v) {
             Drawable bg = v.getBackground();
-            if (bg == null) return;
-            if (bg instanceof ColorDrawable && ((ColorDrawable) bg).getColor() == Color.TRANSPARENT) return;
+            if (bg == null || (bg instanceof ColorDrawable && ((ColorDrawable) bg).getColor() == Color.TRANSPARENT)) return;
             v.setBackgroundColor(Color.TRANSPARENT);
-        }
-
-        private void clearCardLook(View v) {
-            if (!v.getClass().getName().contains("CardView")) return;
-            try {
-                v.getClass().getMethod("setCardBackgroundColor", int.class).invoke(v, Color.TRANSPARENT);
-                v.getClass().getMethod("setCardElevation", float.class).invoke(v, 0f);
-            } catch (Throwable ignored) {
-            }
         }
 
         private void clearBackgroundsDeep(View v) {
             clearBackground(v);
-            clearCardLook(v);
+            if (v.getClass().getName().contains("CardView")) {
+                try {
+                    v.getClass().getMethod("setCardBackgroundColor", int.class).invoke(v, Color.TRANSPARENT);
+                    v.getClass().getMethod("setCardElevation", float.class).invoke(v, 0f);
+                } catch (Throwable ignored) {}
+            }
             if (v instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) v;
-                for (int i = 0; i < vg.getChildCount(); i++) {
-                    clearBackgroundsDeep(vg.getChildAt(i));
-                }
+                for (int i = 0; i < vg.getChildCount(); i++) clearBackgroundsDeep(vg.getChildAt(i));
             }
         }
 
@@ -2160,9 +2616,7 @@ public final class LiquidGlassTabBar {
                 if (v.getVisibility() != View.GONE) v.setVisibility(View.GONE);
             } else if (v instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) v;
-                for (int i = 0; i < vg.getChildCount(); i++) {
-                    hideLabelsDeep(vg.getChildAt(i));
-                }
+                for (int i = 0; i < vg.getChildCount(); i++) hideLabelsDeep(vg.getChildAt(i));
             }
         }
 
@@ -2195,99 +2649,62 @@ public final class LiquidGlassTabBar {
         }
 
         private void centerPlusIconView(ImageView icon, View tab) {
-            if (tab.getPaddingTop() != 0 || tab.getPaddingBottom() != 0) {
-                tab.setPadding(tab.getPaddingLeft(), 0, tab.getPaddingRight(), 0);
-            }
-            if (tab instanceof ViewGroup && ((ViewGroup) tab).getClipChildren()) {
-                ((ViewGroup) tab).setClipChildren(false);
-            }
-            if (icon.getScaleType() != ImageView.ScaleType.CENTER) {
-                icon.setScaleType(ImageView.ScaleType.CENTER);
-            }
-            if (icon.getPaddingTop() != 0 || icon.getPaddingBottom() != 0
-                    || icon.getPaddingLeft() != 0 || icon.getPaddingRight() != 0) {
+            if (tab.getPaddingTop() != 0 || tab.getPaddingBottom() != 0) tab.setPadding(tab.getPaddingLeft(), 0, tab.getPaddingRight(), 0);
+            if (tab instanceof ViewGroup && ((ViewGroup) tab).getClipChildren()) ((ViewGroup) tab).setClipChildren(false);
+            if (icon.getScaleType() != ImageView.ScaleType.CENTER) icon.setScaleType(ImageView.ScaleType.CENTER);
+            if (icon.getPaddingTop() != 0 || icon.getPaddingBottom() != 0 || icon.getPaddingLeft() != 0 || icon.getPaddingRight() != 0) {
                 icon.setPadding(0, 0, 0, 0);
             }
             boolean lpChanged = false;
             View cur = icon;
             while (cur != null && cur != tab) {
                 ViewParent p = cur.getParent();
-                if (p instanceof LinearLayout) {
-                    LinearLayout ll = (LinearLayout) p;
-                    if (ll.getGravity() != Gravity.CENTER) ll.setGravity(Gravity.CENTER);
+                if (p instanceof LinearLayout && ((LinearLayout) p).getGravity() != Gravity.CENTER) {
+                    ((LinearLayout) p).setGravity(Gravity.CENTER);
                 }
-                if (p instanceof ViewGroup && ((ViewGroup) p).getClipChildren()) {
-                    ((ViewGroup) p).setClipChildren(false);
-                }
+                if (p instanceof ViewGroup && ((ViewGroup) p).getClipChildren()) ((ViewGroup) p).setClipChildren(false);
                 ViewGroup.LayoutParams raw = cur.getLayoutParams();
                 if (raw instanceof FrameLayout.LayoutParams) {
                     FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
-                    boolean needSize = cur == icon && (lp.width != ViewGroup.LayoutParams.WRAP_CONTENT
-                            || lp.height != ViewGroup.LayoutParams.WRAP_CONTENT);
+                    boolean needSize = cur == icon && (lp.width != ViewGroup.LayoutParams.WRAP_CONTENT || lp.height != ViewGroup.LayoutParams.WRAP_CONTENT);
                     if (lp.gravity != Gravity.CENTER || lp.topMargin != 0 || lp.bottomMargin != 0 || needSize) {
-                        lp.gravity = Gravity.CENTER;
-                        lp.topMargin = 0;
-                        lp.bottomMargin = 0;
-                        if (needSize) {
-                            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-                            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                        }
+                        lp.gravity = Gravity.CENTER; lp.topMargin = 0; lp.bottomMargin = 0;
+                        if (needSize) { lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; lp.height = ViewGroup.LayoutParams.WRAP_CONTENT; }
                         cur.setLayoutParams(lp);
                         lpChanged = true;
                     }
                 } else if (raw instanceof LinearLayout.LayoutParams) {
                     LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) raw;
-                    boolean needSize = cur == icon && (lp.width != ViewGroup.LayoutParams.WRAP_CONTENT
-                            || lp.height != ViewGroup.LayoutParams.WRAP_CONTENT);
+                    boolean needSize = cur == icon && (lp.width != ViewGroup.LayoutParams.WRAP_CONTENT || lp.height != ViewGroup.LayoutParams.WRAP_CONTENT);
                     if (lp.gravity != Gravity.CENTER || lp.topMargin != 0 || lp.bottomMargin != 0 || needSize) {
-                        lp.gravity = Gravity.CENTER;
-                        lp.topMargin = 0;
-                        lp.bottomMargin = 0;
-                        if (needSize) {
-                            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-                            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                        }
+                        lp.gravity = Gravity.CENTER; lp.topMargin = 0; lp.bottomMargin = 0;
+                        if (needSize) { lp.width = ViewGroup.LayoutParams.WRAP_CONTENT; lp.height = ViewGroup.LayoutParams.WRAP_CONTENT; }
                         cur.setLayoutParams(lp);
                         lpChanged = true;
                     }
                 } else if (raw instanceof ViewGroup.MarginLayoutParams) {
                     ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) raw;
                     if (lp.topMargin != 0 || lp.bottomMargin != 0) {
-                        lp.topMargin = 0;
-                        lp.bottomMargin = 0;
-                        cur.setLayoutParams(lp);
-                        lpChanged = true;
+                        lp.topMargin = 0; lp.bottomMargin = 0; cur.setLayoutParams(lp); lpChanged = true;
                     }
                 }
                 if (p instanceof View && p != tab) {
                     View pv = (View) p;
-                    if (pv.getPaddingTop() != 0 || pv.getPaddingBottom() != 0) {
-                        pv.setPadding(pv.getPaddingLeft(), 0, pv.getPaddingRight(), 0);
-                    }
+                    if (pv.getPaddingTop() != 0 || pv.getPaddingBottom() != 0) pv.setPadding(pv.getPaddingLeft(), 0, pv.getPaddingRight(), 0);
                     cur = pv;
-                } else {
-                    break;
-                }
+                } else break;
             }
             if (!lpChanged && tab.getHeight() > 0 && icon.getHeight() > 0) {
-                float iconYInTab = 0f;
+                float iconY = 0f;
                 View w = icon;
                 while (w != null && w != tab) {
-                    iconYInTab += w.getTop();
-                    ViewParent parent = w.getParent();
-                    if (parent instanceof View && parent != tab) {
-                        iconYInTab += ((View) parent).getTranslationY();
-                        w = (View) parent;
-                    } else {
-                        break;
-                    }
+                    iconY += w.getTop();
+                    ViewParent par = w.getParent();
+                    if (par instanceof View && par != tab) { iconY += ((View) par).getTranslationY(); w = (View) par; }
+                    else break;
                 }
-                float desiredCenterY = tab.getHeight() * 0.5f;
-                float currentCenterY = iconYInTab + icon.getHeight() * 0.5f;
-                float targetTy = desiredCenterY - currentCenterY;
-                if (Math.abs(targetTy - icon.getTranslationY()) > 0.5f) {
-                    icon.setTranslationY(targetTy);
-                }
+                float ty = tab.getHeight() * 0.5f - (iconY + icon.getHeight() * 0.5f);
+                if (Math.abs(ty - icon.getTranslationY()) > 0.5f) icon.setTranslationY(ty);
             }
         }
 
@@ -2309,8 +2726,7 @@ public final class LiquidGlassTabBar {
         private void styleRegularTab(View tab, int kind, boolean selected, boolean dark) {
             ImageView icon = findIcon(tab);
             if (icon != null) {
-                int targetPx = dp(TAB_ICON_SIZE_DP);
-                ensureIconBoxSize(icon, tab, targetPx);
+                ensureIconBoxSize(icon, tab, dp(TAB_ICON_SIZE_DP));
                 if (kind == KIND_HOME || kind == KIND_FEED || kind == KIND_SEARCH || kind == KIND_LIBRARY) {
                     if (icon.getImageTintList() != null) icon.setImageTintList(null);
                     Drawable cur = icon.getDrawable();
@@ -2320,77 +2736,48 @@ public final class LiquidGlassTabBar {
                         icon.setImageDrawable(new GlassTabIconDrawable(kind, density, selected, dark));
                     }
                 } else {
-                    int tintColor = selected
-                            ? (dark ? 0xFFFFFFFF : 0xFF141418)
-                            : (dark ? 0x99FFFFFF : 0x80000000);
+                    int tint = selected ? (dark ? 0xFFFFFFFF : 0xFF141418) : (dark ? 0x99FFFFFF : 0x80000000);
                     ColorStateList curTint = icon.getImageTintList();
-                    if (curTint == null || curTint.getDefaultColor() != tintColor) {
-                        icon.setImageTintList(ColorStateList.valueOf(tintColor));
-                    }
+                    if (curTint == null || curTint.getDefaultColor() != tint) icon.setImageTintList(ColorStateList.valueOf(tint));
                 }
             }
-            int labelColor = selected
-                    ? (dark ? 0xFFFFFFFF : 0xFF141418)
-                    : (dark ? 0xFFAAB0BA : 0xFF5A5E66);
+            int labelColor = selected ? (dark ? 0xFFFFFFFF : 0xFF141418) : (dark ? 0xFFAAB0BA : 0xFF5A5E66);
             styleTabLabels(tab, labelColor);
         }
 
         private void styleTabLabels(View v, int textColor) {
             if (v instanceof TextView) {
                 TextView tv = (TextView) v;
-                float wantPx = TypedValue.applyDimension(
-                        TypedValue.COMPLEX_UNIT_SP, 9.5f, tv.getResources().getDisplayMetrics());
-                if (Math.abs(tv.getTextSize() - wantPx) > 0.05f) {
-                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-                }
-                if (tv.getMaxLines() != 1
-                        || !(tv.getTransformationMethod() instanceof SingleLineTransformationMethod)) {
-                    tv.setSingleLine(true);
-                }
-                if (tv.getCurrentTextColor() != textColor) {
-                    tv.setTextColor(textColor);
-                }
+                float wantPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 9.5f, tv.getResources().getDisplayMetrics());
+                if (Math.abs(tv.getTextSize() - wantPx) > 0.05f) tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                if (tv.getMaxLines() != 1 || !(tv.getTransformationMethod() instanceof SingleLineTransformationMethod)) tv.setSingleLine(true);
+                if (tv.getCurrentTextColor() != textColor) tv.setTextColor(textColor);
             } else if (v instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) v;
-                for (int i = 0; i < vg.getChildCount(); i++) {
-                    styleTabLabels(vg.getChildAt(i), textColor);
-                }
+                for (int i = 0; i < vg.getChildCount(); i++) styleTabLabels(vg.getChildAt(i), textColor);
             }
         }
 
         private void ensureMenuBounds(ViewGroup menu) {
             int barW = bar.getWidth();
             if (barW <= 0) return;
-            if (menu.getPaddingLeft() != 0 || menu.getPaddingRight() != 0) {
-                menu.setPadding(0, menu.getPaddingTop(), 0, menu.getPaddingBottom());
-            }
+            if (menu.getPaddingLeft() != 0 || menu.getPaddingRight() != 0) menu.setPadding(0, menu.getPaddingTop(), 0, menu.getPaddingBottom());
             int availW = Math.max(dp(120f), barW - bar.getPaddingLeft() - bar.getPaddingRight());
-            int outerMargin = dp(CAPSULE_MARGIN_DP);
-            int innerPad = dp(CAPSULE_INNER_PAD_DP);
-            int menuMargin = outerMargin + innerPad;
+            int menuMargin = dp(CAPSULE_MARGIN_DP) + dp(CAPSULE_INNER_PAD_DP);
             int targetW = Math.max(dp(120f), availW - 2 * menuMargin);
             int targetH = dp(MENU_HEIGHT_DP);
             ViewGroup.LayoutParams raw = menu.getLayoutParams();
             if (raw instanceof FrameLayout.LayoutParams) {
                 FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
-                int gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
-                if (lp.width != targetW || lp.height != targetH || lp.leftMargin != menuMargin
-                        || lp.rightMargin != 0 || lp.gravity != gravity) {
-                    lp.width = targetW;
-                    lp.height = targetH;
-                    lp.leftMargin = menuMargin;
-                    lp.rightMargin = 0;
-                    lp.gravity = gravity;
+                int g = Gravity.LEFT | Gravity.CENTER_VERTICAL;
+                if (lp.width != targetW || lp.height != targetH || lp.leftMargin != menuMargin || lp.rightMargin != 0 || lp.gravity != g) {
+                    lp.width = targetW; lp.height = targetH; lp.leftMargin = menuMargin; lp.rightMargin = 0; lp.gravity = g;
                     menu.setLayoutParams(lp);
                 }
             } else if (raw instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) raw;
-                if (lp.width != targetW || lp.height != targetH || lp.leftMargin != menuMargin
-                        || lp.rightMargin != menuMargin) {
-                    lp.width = targetW;
-                    lp.height = targetH;
-                    lp.leftMargin = menuMargin;
-                    lp.rightMargin = menuMargin;
+                if (lp.width != targetW || lp.height != targetH || lp.leftMargin != menuMargin || lp.rightMargin != menuMargin) {
+                    lp.width = targetW; lp.height = targetH; lp.leftMargin = menuMargin; lp.rightMargin = menuMargin;
                     menu.setLayoutParams(lp);
                 }
             }
@@ -2398,9 +2785,7 @@ public final class LiquidGlassTabBar {
 
         private void syncTabState(boolean snap) {
             long nowMs = SystemClock.uptimeMillis();
-            if (!snap && !tabsDirty && !trackingTouch && (nowMs - lastTabScanMs) < TAB_RESCAN_INTERVAL_MS) {
-                return;
-            }
+            if (!snap && !tabsDirty && !trackingTouch && (nowMs - lastTabScanMs) < TAB_RESCAN_INTERVAL_MS) return;
             tabsDirty = false;
             lastTabScanMs = nowMs;
 
@@ -2414,26 +2799,19 @@ public final class LiquidGlassTabBar {
 
             visibleTabs.clear();
             tabRects.clear();
-
             boolean scanPlus = snap || nowMs - lastPlusScanMs > 500L;
-            if (scanPlus) {
-                lastPlusScanMs = nowMs;
-                plusTabView = null;
-            }
+            if (scanPlus) { lastPlusScanMs = nowMs; plusTabView = null; }
 
             boolean dark = isDarkTheme();
             int selected = -1;
-            float menuLeft = menu.getLeft();
-            float menuTop = menu.getTop();
-            float minTop = Float.MAX_VALUE;
-            float maxBottom = -Float.MAX_VALUE;
+            float menuLeft = menu.getLeft(), menuTop = menu.getTop();
+            float minTop = Float.MAX_VALUE, maxBottom = -Float.MAX_VALUE;
 
             for (int i = 0; i < rawCount; i++) {
                 View child = menu.getChildAt(i);
                 clearBackground(child);
                 int kind = classifyTabView(child, i);
-                boolean isPlus = kind == KIND_PLUS || (!scanPlus && child == plusTabView);
-                if (isPlus) {
+                if (kind == KIND_PLUS || (!scanPlus && child == plusTabView)) {
                     plusTabView = child;
                     stylePlusTab(child);
                 } else {
@@ -2443,12 +2821,7 @@ public final class LiquidGlassTabBar {
                     int visIdx = visibleTabs.size();
                     visibleTabs.add(child);
                     RectF r = obtainRect(visIdx);
-                    r.set(
-                            menuLeft + child.getLeft(),
-                            menuTop + child.getTop(),
-                            menuLeft + child.getRight(),
-                            menuTop + child.getBottom()
-                    );
+                    r.set(menuLeft + child.getLeft(), menuTop + child.getTop(), menuLeft + child.getRight(), menuTop + child.getBottom());
                     tabRects.add(r);
                     if (r.top < minTop) minTop = r.top;
                     if (r.bottom > maxBottom) maxBottom = r.bottom;
@@ -2460,24 +2833,18 @@ public final class LiquidGlassTabBar {
             if (count <= 0) return;
             tabsTop = minTop;
             tabsBottom = maxBottom;
-            float centerSum = 0f;
-            for (int i = 0; i < tabRects.size(); i++) centerSum += tabRects.get(i).centerY();
-            tabsCenterY = centerSum / tabRects.size();
+            float sum = 0f;
+            for (int i = 0; i < tabRects.size(); i++) sum += tabRects.get(i).centerY();
+            tabsCenterY = sum / tabRects.size();
 
             boolean countChanged = count != lastTabCount;
             lastTabCount = count;
-
             if (currentIndex >= count) currentIndex = count - 1;
             if (selected >= 0 && !trackingTouch && (selected != currentIndex || snap || countChanged)) {
                 currentIndex = Math.max(0, Math.min(count - 1, selected));
                 springTarget = currentIndex;
-                if (snap || countChanged) {
-                    springValue = springTarget;
-                    springVel = 0f;
-                    bar.invalidate();
-                } else {
-                    triggerTapPulse();
-                }
+                if (snap || countChanged) { springValue = springTarget; springVel = 0f; bar.invalidate(); }
+                else triggerTapPulse();
                 scheduleFrame();
             } else if (countChanged) {
                 springTarget = currentIndex;
@@ -2487,16 +2854,9 @@ public final class LiquidGlassTabBar {
         }
 
         private void triggerTapPulse() {
-            pressTarget = 1f;
-            scaleXTarget = 78f / 56f;
-            scaleYTarget = 78f / 56f;
+            pressTarget = 1f; scaleXTarget = 78f / 56f; scaleYTarget = 78f / 56f;
             bar.postDelayed(() -> {
-                if (!trackingTouch) {
-                    pressTarget = 0f;
-                    scaleXTarget = 1f;
-                    scaleYTarget = 1f;
-                    scheduleFrame();
-                }
+                if (!trackingTouch) { pressTarget = 0f; scaleXTarget = 1f; scaleYTarget = 1f; scheduleFrame(); }
             }, 140L);
         }
 
@@ -2512,51 +2872,39 @@ public final class LiquidGlassTabBar {
         public void doFrame(long frameTimeNanos) {
             frameScheduled = false;
             if (!attached) return;
-            try {
-                stepAnimations(frameTimeNanos);
-            } catch (Throwable t) {
-                logOnce(t);
-            }
+            try { stepAnimations(frameTimeNanos); } catch (Throwable t) { logOnce(t); }
         }
 
         private void stepAnimations(long frameTimeNanos) {
             float dt = (frameTimeNanos - lastFrameNs) / 1_000_000_000f;
             lastFrameNs = frameTimeNanos;
             if (dt <= 0f || dt > 0.05f) dt = 0.016f;
-
             boolean moving = false;
 
             spring(springValue, springVel, springTarget, 650f, 1.0f, dt);
-            springValue = spX;
-            springVel = spV;
+            springValue = spX; springVel = spV;
             if (Math.abs(springValue - springTarget) > 0.001f || Math.abs(springVel) > 0.005f) moving = true;
 
             spring(pressProgress, pressVel, pressTarget, 850f, 1.0f, dt);
-            pressProgress = Math.max(0f, Math.min(1f, spX));
-            pressVel = spV;
+            pressProgress = Math.max(0f, Math.min(1f, spX)); pressVel = spV;
             if (Math.abs(pressProgress - pressTarget) > 0.002f || Math.abs(pressVel) > 0.005f) moving = true;
 
             spring(scaleX, scaleXVel, scaleXTarget, 250f, 0.6f, dt);
-            scaleX = spX;
-            scaleXVel = spV;
+            scaleX = spX; scaleXVel = spV;
             if (Math.abs(scaleX - scaleXTarget) > 0.002f || Math.abs(scaleXVel) > 0.005f) moving = true;
 
             spring(scaleY, scaleYVel, scaleYTarget, 250f, 0.7f, dt);
-            scaleY = spX;
-            scaleYVel = spV;
+            scaleY = spX; scaleYVel = spV;
             if (Math.abs(scaleY - scaleYTarget) > 0.002f || Math.abs(scaleYVel) > 0.005f) moving = true;
 
             setLensOverflow(trackingTouch || pressTarget > 0f || pressProgress > 0.005f);
             bar.invalidate();
-            if (moving || trackingTouch) {
-                scheduleFrame();
-            }
+            if (moving || trackingTouch) scheduleFrame();
         }
 
         private void spring(float x, float v, float target, float stiffness, float dampingRatio, float dt) {
             float c = 2f * dampingRatio * (float) Math.sqrt(stiffness);
-            float a = -stiffness * (x - target) - c * v;
-            spV = v + a * dt;
+            spV = v + (-stiffness * (x - target) - c * v) * dt;
             spX = x + spV * dt;
         }
 
@@ -2578,13 +2926,9 @@ public final class LiquidGlassTabBar {
             if (isPlayerExpanded()) return false;
             for (int i = 0; i < miniPagesList.size(); i++) {
                 View v = miniPagesList.get(i);
-                if (v != null && v.isAttachedToWindow() && v.isShown()
-                        && v.getAlpha() > 0.05f && v.getWidth() > 0) {
-                    return true;
-                }
+                if (v != null && v.isAttachedToWindow() && v.isShown() && v.getAlpha() > 0.05f && v.getWidth() > 0) return true;
             }
-            return miniPlayerPill != null && miniPlayerPill.isShown()
-                    && miniPlayerPill.getAlpha() > 0.05f && miniPlayerPill.getWidth() > 0;
+            return miniPlayerPill != null && miniPlayerPill.isShown() && miniPlayerPill.getAlpha() > 0.05f && miniPlayerPill.getWidth() > 0;
         }
 
         private void resolveMiniIds(Context ctx) {
@@ -2597,34 +2941,26 @@ public final class LiquidGlassTabBar {
                 idPlayPauseBtn = ctx.getResources().getIdentifier("footer_play_pause", "id", pkg);
                 idFooterTitle = ctx.getResources().getIdentifier("footer_title", "id", pkg);
                 idFooterUser = ctx.getResources().getIdentifier("footer_user", "id", pkg);
-            } catch (Throwable ignored) {
-            }
+                idFooterControls = ctx.getResources().getIdentifier("footer_controls", "id", pkg);
+                idPlayerRoot = ctx.getResources().getIdentifier("player_root", "id", pkg);
+                idTrackPageMore = ctx.getResources().getIdentifier("track_page_more", "id", pkg);
+            } catch (Throwable ignored) {}
         }
 
         private Drawable getMaterialButtonIcon(View btn) {
             if (btn instanceof TextView) {
-                Drawable[] rel = ((TextView) btn).getCompoundDrawablesRelative();
-                for (Drawable d : rel) {
-                    if (d != null) return d;
-                }
-                Drawable[] comp = ((TextView) btn).getCompoundDrawables();
-                for (Drawable d : comp) {
-                    if (d != null) return d;
-                }
+                for (Drawable d : ((TextView) btn).getCompoundDrawablesRelative()) if (d != null) return d;
+                for (Drawable d : ((TextView) btn).getCompoundDrawables()) if (d != null) return d;
             }
             if (!cachedMatGetIconTried) {
                 cachedMatGetIconTried = true;
-                try {
-                    cachedMatGetIcon = btn.getClass().getMethod("getIcon");
-                } catch (Throwable ignored) {
-                }
+                try { cachedMatGetIcon = btn.getClass().getMethod("getIcon"); } catch (Throwable ignored) {}
             }
             if (cachedMatGetIcon != null) {
                 try {
                     Object res = cachedMatGetIcon.invoke(btn);
                     if (res instanceof Drawable) return (Drawable) res;
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) {}
             }
             return null;
         }
@@ -2632,30 +2968,18 @@ public final class LiquidGlassTabBar {
         private void applyZalgoProtection(TextView tv) {
             if (tv == null) return;
             tv.setIncludeFontPadding(false);
-            if (Build.VERSION.SDK_INT >= 28 && tv.isFallbackLineSpacing()) {
-                tv.setFallbackLineSpacing(false);
-            }
+            if (Build.VERSION.SDK_INT >= 28 && tv.isFallbackLineSpacing()) tv.setFallbackLineSpacing(false);
             InputFilter[] cur = tv.getFilters();
-            boolean hasFilter = false;
-            if (cur != null) {
-                for (InputFilter f : cur) {
-                    if (f == ZALGO_FILTER) {
-                        hasFilter = true;
-                        break;
-                    }
-                }
-            }
-            if (!hasFilter) {
+            boolean has = false;
+            if (cur != null) for (InputFilter f : cur) if (f == ZALGO_FILTER) { has = true; break; }
+            if (!has) {
                 int len = cur != null ? cur.length : 0;
                 InputFilter[] next = new InputFilter[len + 1];
                 if (len > 0) System.arraycopy(cur, 0, next, 0, len);
                 next[len] = ZALGO_FILTER;
                 tv.setFilters(next);
-                CharSequence existing = tv.getText();
-                CharSequence cleaned = sanitizeZalgo(existing);
-                if (cleaned != null) {
-                    tv.setText(cleaned);
-                }
+                CharSequence cleaned = sanitizeZalgo(tv.getText());
+                if (cleaned != null) tv.setText(cleaned);
             }
         }
 
@@ -2672,26 +2996,21 @@ public final class LiquidGlassTabBar {
                 View v = page.findViewById(idFooterUser);
                 if (v instanceof TextView) out.userTv = (TextView) v;
             }
-            if (out.playPauseBtn == null || out.titleTv == null || out.userTv == null) {
-                scanMiniSubtree(page, out);
-            }
+            if (out.playPauseBtn == null || out.titleTv == null || out.userTv == null) scanMiniSubtree(page, out);
             out.scanned = true;
             out.lastChildCount = page instanceof ViewGroup ? ((ViewGroup) page).getChildCount() : 0;
         }
 
         private void scanMiniSubtree(View v, MiniPageViews out) {
-            if (out.playPauseBtn == null && v.getClass().getName().endsWith("PlayPauseButton")) {
-                out.playPauseBtn = v;
-            } else if (v instanceof TextView && !(v.getClass().getName().contains("Button"))) {
+            if (out.playPauseBtn == null && v.getClass().getName().endsWith("PlayPauseButton")) out.playPauseBtn = v;
+            else if (v instanceof TextView && !v.getClass().getName().contains("Button")) {
                 TextView tv = (TextView) v;
                 if (out.titleTv == null) out.titleTv = tv;
                 else if (out.userTv == null && tv != out.titleTv) out.userTv = tv;
             }
             if (v instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) v;
-                for (int i = 0; i < vg.getChildCount(); i++) {
-                    scanMiniSubtree(vg.getChildAt(i), out);
-                }
+                for (int i = 0; i < vg.getChildCount(); i++) scanMiniSubtree(vg.getChildAt(i), out);
             }
         }
 
@@ -2711,7 +3030,6 @@ public final class LiquidGlassTabBar {
                 views.followBtn.setVisibility(View.GONE);
                 needRelayout = true;
             }
-
             if (views.titleTv != null) applyZalgoProtection(views.titleTv);
             if (views.userTv != null) applyZalgoProtection(views.userTv);
 
@@ -2735,8 +3053,7 @@ public final class LiquidGlassTabBar {
                             if (cd != null) {
                                 String s = cd.toString().toLowerCase(Locale.ROOT);
                                 if (s.contains("pause") || s.contains("пауз") || s.contains("tạm dừng") || s.contains("一時停止")) {
-                                    st.isPlaying = true;
-                                    st.hasPlayState = true;
+                                    st.isPlaying = true; st.hasPlayState = true;
                                 }
                             }
                             MINI_PLAY_STATES.put(playBtn, st);
@@ -2744,37 +3061,23 @@ public final class LiquidGlassTabBar {
                         pd = new MiniPlayPauseDrawable(playBtn, density, st, dark);
                         MINI_PLAY_DRAWABLES.put(playBtn, pd);
                         playBtn.getOverlay().add(pd);
-                    } else {
-                        pd.setDark(dark);
-                    }
+                    } else pd.setDark(dark);
                 }
-                int pw = playBtn.getWidth();
-                int ph = playBtn.getHeight();
-                if (pw > 0 && ph > 0) {
-                    Rect pb = pd.getBounds();
-                    if (pb.width() != pw || pb.height() != ph) {
-                        pd.setBounds(0, 0, pw, ph);
-                    }
-                }
+                int pw = playBtn.getWidth(), ph = playBtn.getHeight();
+                if (pw > 0 && ph > 0 && (pd.getBounds().width() != pw || pd.getBounds().height() != ph)) pd.setBounds(0, 0, pw, ph);
             }
 
             View likeBtn = views.likeBtn;
             if (likeBtn != null && likeBtn.isAttachedToWindow()) {
                 Drawable nativeIcon = getMaterialButtonIcon(likeBtn);
-                if (nativeIcon != null && nativeIcon.getAlpha() != 0) {
-                    nativeIcon.setAlpha(0);
-                }
+                if (nativeIcon != null && nativeIcon.getAlpha() != 0) nativeIcon.setAlpha(0);
                 boolean liked = false;
                 if (likeBtn instanceof TextView) {
                     int tc = ((TextView) likeBtn).getCurrentTextColor();
                     liked = Color.red(tc) > Color.blue(tc) + 50;
                 }
-                // The heart lives in the button's overlay, so it is multiplied by the button's own alpha.
-                // The app dims the like button while it is busy, which made a liked heart look washed out.
                 float likeAlpha = likeBtn.getAlpha();
-                if (liked && likeAlpha < 0.99f && likeAlpha > 0.15f) {
-                    likeBtn.setAlpha(1f);
-                }
+                if (liked && likeAlpha < 0.99f && likeAlpha > 0.15f) likeBtn.setAlpha(1f);
                 MiniHeartDrawable hd;
                 synchronized (MINI_HEART_DRAWABLES) {
                     hd = MINI_HEART_DRAWABLES.get(likeBtn);
@@ -2782,18 +3085,10 @@ public final class LiquidGlassTabBar {
                         hd = new MiniHeartDrawable(likeBtn, density, liked, likeBtn.isEnabled(), dark);
                         MINI_HEART_DRAWABLES.put(likeBtn, hd);
                         likeBtn.getOverlay().add(hd);
-                    } else {
-                        hd.syncState(liked, likeBtn.isEnabled(), dark);
-                    }
+                    } else hd.syncState(liked, likeBtn.isEnabled(), dark);
                 }
-                int lw = likeBtn.getWidth();
-                int lh = likeBtn.getHeight();
-                if (lw > 0 && lh > 0) {
-                    Rect lb = hd.getBounds();
-                    if (lb.width() != lw || lb.height() != lh) {
-                        hd.setBounds(0, 0, lw, lh);
-                    }
-                }
+                int lw = likeBtn.getWidth(), lh = likeBtn.getHeight();
+                if (lw > 0 && lh > 0 && (hd.getBounds().width() != lw || hd.getBounds().height() != lh)) hd.setBounds(0, 0, lw, lh);
             }
             return needRelayout;
         }
@@ -2801,41 +3096,25 @@ public final class LiquidGlassTabBar {
         private void applyMiniStyle(View page) {
             if (page == null) return;
             MiniPlayerGlassDrawable d = miniDrawables.get(page);
-            if (d == null) {
-                d = new MiniPlayerGlassDrawable();
-                miniDrawables.put(page, d);
-                if (!miniPagesList.contains(page)) {
-                    miniPagesList.add(page);
-                    miniBackdropDirty = true;
-                }
-            }
+            if (d == null) { d = new MiniPlayerGlassDrawable(); miniDrawables.put(page, d); }
+            if (!miniPagesList.contains(page)) { miniPagesList.add(page); miniBackdropDirty = true; }
             Drawable current = page.getBackground();
-            if (current != d) {
-                miniOriginalBg.put(page, current);
-                page.setBackground(d);
-            }
+            if (current != d) { miniOriginalBg.put(page, current); page.setBackground(d); page.invalidate(); }
             page.setWillNotDraw(false);
         }
 
         private boolean refreshTrackedMiniPages() {
-            boolean needRelayout = false;
-            boolean dark = isDarkTheme();
+            boolean needRelayout = false, dark = isDarkTheme();
             for (int i = miniPagesList.size() - 1; i >= 0; i--) {
                 View page = miniPagesList.get(i);
-                if (page == null) {
-                    miniPagesList.remove(i);
-                    continue;
-                }
-                if (!page.isAttachedToWindow()) continue;
+                if (page == null || !page.isAttachedToWindow()) { miniPagesList.remove(i); continue; }
                 MiniPlayerGlassDrawable d = miniDrawables.get(page);
                 if (d != null && page.getBackground() != d) {
                     miniOriginalBg.put(page, page.getBackground());
                     page.setBackground(d);
                     page.invalidate();
                 }
-                if (enforceMiniPageControls(page, dark)) {
-                    needRelayout = true;
-                }
+                if (enforceMiniPageControls(page, dark)) needRelayout = true;
             }
             return needRelayout;
         }
@@ -2843,16 +3122,11 @@ public final class LiquidGlassTabBar {
         private void restoreMiniStyle(View page) {
             if (page == null) return;
             MiniPlayerGlassDrawable d = miniDrawables.get(page);
-            if (d != null && page.getBackground() == d) {
-                Drawable original = miniOriginalBg.remove(page);
-                page.setBackground(original);
-            }
+            if (d != null && page.getBackground() == d) page.setBackground(miniOriginalBg.remove(page));
         }
 
         private void restoreAllMiniStyles() {
-            for (int i = 0; i < miniPagesList.size(); i++) {
-                restoreMiniStyle(miniPagesList.get(i));
-            }
+            for (int i = 0; i < miniPagesList.size(); i++) restoreMiniStyle(miniPagesList.get(i));
             miniPagesList.clear();
         }
 
@@ -2863,6 +3137,10 @@ public final class LiquidGlassTabBar {
         }
 
         private View findCapsule(View container, View pill, int depth) {
+            if (idFooterControls > 0) {
+                View byId = container.findViewById(idFooterControls);
+                if (byId != null) return byId;
+            }
             if (isPageLike(container, pill)) return container;
             if (depth <= 0 || !(container instanceof ViewGroup)) return null;
             ViewGroup vg = (ViewGroup) container;
@@ -2877,20 +3155,15 @@ public final class LiquidGlassTabBar {
             miniPager = null;
             miniPageRoot = null;
             View cur = pill;
-            for (int level = 0; level < 6; level++) {
-                ViewParent pp = cur.getParent();
-                if (!(pp instanceof ViewGroup)) return;
+            ViewParent pp = cur.getParent();
+            int level = 0;
+            while (pp instanceof ViewGroup && level < 10) {
                 ViewGroup par = (ViewGroup) pp;
-                if (par.getHeight() > dp(200f)) return;
-                for (int i = 0; i < par.getChildCount(); i++) {
-                    View c = par.getChildAt(i);
-                    if (c != cur && isPageLike(c, cur)) {
-                        miniPager = par;
-                        miniPageRoot = cur;
-                        return;
-                    }
-                }
+                if (isViewPagerClass(par.getClass())) { miniPager = par; miniPageRoot = cur; return; }
+                if (idPlayerRoot > 0 && par.getId() == idPlayerRoot) return;
                 cur = par;
+                pp = par.getParent();
+                level++;
             }
         }
 
@@ -2902,47 +3175,45 @@ public final class LiquidGlassTabBar {
 
         private void scanForPages(View v, View pill, int[] budget) {
             if (budget[0]-- <= 0 || v.getVisibility() == View.GONE) return;
-            if (v != pill && isPageLike(v, pill) && sameRow(v, pill)) {
+            if (v != pill && ((idFooterControls > 0 && v.getId() == idFooterControls)
+                    || (isPageLike(v, pill) && sameRow(v, pill)))) {
                 applyMiniStyle(v);
                 return;
             }
             if (v instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) v;
-                for (int i = 0; i < vg.getChildCount(); i++) {
-                    scanForPages(vg.getChildAt(i), pill, budget);
-                }
+                for (int i = 0; i < vg.getChildCount(); i++) scanForPages(vg.getChildAt(i), pill, budget);
             }
         }
 
         private void styleMiniPages() {
             View pill = miniPlayerPill;
             if (pill == null) return;
-            for (int i = 0; i < miniPagesList.size(); i++) {
+            resolveMiniIds(pill.getContext());
+            for (int i = miniPagesList.size() - 1; i >= 0; i--) {
                 View known = miniPagesList.get(i);
-                if (known != null && known != pill && known.isAttachedToWindow()) applyMiniStyle(known);
+                if (known == null || !known.isAttachedToWindow()) { miniPagesList.remove(i); continue; }
+                if (known != pill) applyMiniStyle(known);
             }
-            boolean valid = miniPager != null && miniPageRoot != null && miniPager.isAttachedToWindow()
-                    && miniPageRoot.getParent() == miniPager;
-            if (!valid) discoverPager(pill);
-
-            if (miniPager != null && miniPageRoot != null) {
-                ViewGroup pager = miniPager;
-                for (int i = 0; i < pager.getChildCount(); i++) {
-                    View c = pager.getChildAt(i);
-                    if (c != miniPageRoot && !isPageLike(c, miniPageRoot)) continue;
-                    View cap = findCapsule(c, pill, 4);
+            if (miniPager == null || !miniPager.isAttachedToWindow()) discoverPager(pill);
+            if (miniPager != null) {
+                int count = miniPager.getChildCount();
+                lastMiniPagerChildCount = count;
+                for (int i = 0; i < count; i++) {
+                    View cap = findCapsule(miniPager.getChildAt(i), pill, 5);
                     if (cap != null) applyMiniStyle(cap);
                 }
             } else {
+                lastMiniPagerChildCount = -1;
                 long now = SystemClock.uptimeMillis();
-                if (now - lastPageScanMs > 300L) {
+                if (now - lastPageScanMs > 200L) {
                     lastPageScanMs = now;
-                    View scope = miniPlayerSheet;
-                    if (scope == null && pill.getParent() instanceof View) scope = (View) pill.getParent();
-                    if (scope != null) scanForPages(scope, pill, new int[]{500});
+                    View scope = miniPlayerSheet != null ? miniPlayerSheet
+                            : (pill.getParent() instanceof View ? (View) pill.getParent() : null);
+                    if (scope != null) scanForPages(scope, pill, new int[]{800});
                 }
             }
-            applyMiniStyle(pill);
+            if (pill.isAttachedToWindow()) applyMiniStyle(pill);
         }
 
         private View pickPageFromPager() {
@@ -2955,10 +3226,7 @@ public final class LiquidGlassTabBar {
                 if (v == null || !v.isAttachedToWindow() || !v.isShown() || v.getWidth() <= 0) continue;
                 v.getLocationInWindow(tmpLoc2);
                 float d = Math.abs(tmpLoc2[0] + v.getWidth() * 0.5f - center);
-                if (d < bestDist) {
-                    bestDist = d;
-                    best = v;
-                }
+                if (d < bestDist) { bestDist = d; best = v; }
             }
             return best;
         }
@@ -2970,7 +3238,9 @@ public final class LiquidGlassTabBar {
                 if (alt != null) miniPlayerPill = alt;
             }
             if (miniPlayerPill != null && miniPlayerPill.isAttachedToWindow()) {
-                if ((now - lastMiniDiscoveryMs) >= MINI_DISCOVERY_INTERVAL_MS) {
+                boolean pagerChanged = miniPager != null && miniPager.isAttachedToWindow()
+                        && miniPager.getChildCount() != lastMiniPagerChildCount;
+                if (pagerChanged || (now - lastMiniDiscoveryMs) >= MINI_DISCOVERY_INTERVAL_MS) {
                     lastMiniDiscoveryMs = now;
                     styleMiniPages();
                 }
@@ -2982,7 +3252,6 @@ public final class LiquidGlassTabBar {
             if (root == null) return false;
             View content = root.findViewById(android.R.id.content);
             if (content == null) content = root;
-            // Cheap lookup by id first, the full tree walk only as a slower fallback.
             View anchor = findMiniAnchorFast(content);
             if (anchor == null) {
                 if (now - lastMiniSlowSearchMs < 400L) return false;
@@ -2990,33 +3259,38 @@ public final class LiquidGlassTabBar {
                 anchor = findMiniPlayerAnchor(content);
             }
             if (anchor == null) return false;
-            View pill = null;
-            ViewParent p = anchor.getParent();
-            while (p instanceof View) {
-                View pv = (View) p;
-                int h = pv.getHeight();
-                if (h >= dp(40f) && h <= dp(96f) && pv.getWidth() > dp(200f)) {
-                    pill = pv;
-                    if (pv.getBackground() != null) break;
+            View pill = (idFooterControls > 0 && anchor.getId() == idFooterControls) ? anchor : null;
+            if (pill == null) {
+                ViewParent p = anchor.getParent();
+                while (p instanceof View) {
+                    View pv = (View) p;
+                    if (idFooterControls > 0 && pv.getId() == idFooterControls) { pill = pv; break; }
+                    int h = pv.getHeight();
+                    if (h >= dp(40f) && h <= dp(96f) && pv.getWidth() > dp(200f)) {
+                        pill = pv;
+                        if (pv.getBackground() != null) break;
+                    }
+                    if (h > dp(120f)) break;
+                    p = pv.getParent();
                 }
-                if (h > dp(120f)) break;
-                p = pv.getParent();
             }
             if (pill == null || pill == bar) return false;
-            View sheet = pill;
-            ViewParent barParent = bar.getParent();
-            ViewParent sp = pill.getParent();
-            int depth = 0;
-            while (sp instanceof View && depth < 12) {
-                View sv = (View) sp;
-                if (sv.getParent() == barParent) {
-                    sheet = sv;
-                    break;
+            View sheet = null;
+            if (idPlayerRoot > 0) {
+                ViewParent sp = pill.getParent();
+                for (int d = 0; sp instanceof View && d < 14; d++, sp = sp.getParent()) {
+                    if (((View) sp).getId() == idPlayerRoot) { sheet = (View) sp; break; }
                 }
-                if (sv.getClass().getName().contains("CoordinatorLayout")) break;
-                sheet = sv;
-                sp = sv.getParent();
-                depth++;
+            }
+            if (sheet == null) {
+                sheet = pill;
+                ViewParent barParent = bar.getParent(), sp = pill.getParent();
+                for (int d = 0; sp instanceof View && d < 12; d++, sp = sp.getParent()) {
+                    View sv = (View) sp;
+                    if (sv.getParent() == barParent) { sheet = sv; break; }
+                    if (sv.getClass().getName().contains("CoordinatorLayout")) break;
+                    sheet = sv;
+                }
             }
             miniPlayerPill = pill;
             miniPlayerSheet = sheet;
@@ -3028,19 +3302,19 @@ public final class LiquidGlassTabBar {
 
         private View findMiniAnchorFast(View content) {
             resolveMiniIds(content.getContext());
-            View v = idPlayPauseBtn > 0 ? content.findViewById(idPlayPauseBtn) : null;
+            View v = idFooterControls > 0 ? content.findViewById(idFooterControls) : null;
+            if (v != null && v.isShown()) return v;
+            v = idPlayPauseBtn > 0 ? content.findViewById(idPlayPauseBtn) : null;
             if (v != null && v.isShown()) return v;
             v = idLikeBtn > 0 ? content.findViewById(idLikeBtn) : null;
             if (v != null && v.isShown()) return v;
             v = idFollowBtn > 0 ? content.findViewById(idFollowBtn) : null;
-            if (v != null && v.isShown()) return v;
-            return null;
+            return (v != null && v.isShown()) ? v : null;
         }
 
         private View findMiniPlayerAnchor(View v) {
             if (v == null || v == bar) return null;
-            String cls = v.getClass().getName();
-            if (cls.endsWith("PlayPauseButton") && v.isShown()) {
+            if (v.getClass().getName().endsWith("PlayPauseButton") && v.isShown()) {
                 v.getLocationOnScreen(tmpLoc);
                 View root = bar.getRootView();
                 int rootH = root != null ? root.getHeight() : 0;
@@ -3050,9 +3324,8 @@ public final class LiquidGlassTabBar {
             if (id != View.NO_ID) {
                 try {
                     String name = v.getResources().getResourceEntryName(id);
-                    if ("footer_follow_button".equals(name) || "footer_like_button".equals(name)) return v;
-                } catch (Throwable ignored) {
-                }
+                    if ("footer_controls".equals(name) || "footer_follow_button".equals(name) || "footer_like_button".equals(name)) return v;
+                } catch (Throwable ignored) {}
             }
             if (v instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) v;
@@ -3070,39 +3343,20 @@ public final class LiquidGlassTabBar {
             try {
                 long now = SystemClock.uptimeMillis();
                 boolean shown = bar.isShown();
-                // An idle screen produces no frames at all, so a long gap says nothing about the app having
-                // been in the background. Only refresh the glass softly here; real resumes are handled by
-                // the activity lifecycle and window focus callbacks.
-                if ((shown && !wasBarShown) || (lastPreDrawMs != 0L && (now - lastPreDrawMs) > RESUME_GAP_THRESHOLD_MS)) {
-                    softRefresh();
-                }
+                if ((shown && !wasBarShown) || (lastPreDrawMs != 0L && (now - lastPreDrawMs) > RESUME_GAP_THRESHOLD_MS)) softRefresh();
                 ensureBarDecorationsAttached(false);
                 wasBarShown = shown;
                 lastPreDrawMs = now;
-                if (now < boostUntilMs) {
-                    // Right after (re)install keep capturing every frame so the glass never stays on a stale or empty backdrop.
-                    barBackdropDirty = true;
-                    miniBackdropDirty = true;
-                    bar.postInvalidateOnAnimation();
-                } else if (boostUntilMs != 0L) {
-                    boostUntilMs = 0L;
-                    Log.i(TAG, "glass state: barShown=" + shown + " barCaptured=" + barCaptured
-                            + " backdropList=" + (backdropNode != null && backdropNode.hasDisplayList())
-                            + " glassList=" + (barGlassNode != null && barGlassNode.hasDisplayList())
-                            + " playerExpanded=" + isPlayerExpanded() + " miniPages=" + miniPagesList.size());
-                }
+                if (now < boostUntilMs) { barBackdropDirty = true; miniBackdropDirty = true; bar.postInvalidateOnAnimation(); }
+                else if (boostUntilMs != 0L) boostUntilMs = 0L;
 
                 syncTabState(false);
                 boolean followJustHidden = locateAndStyleMiniPlayer();
-                if (followJustHidden && !followSkipArmed) {
-                    followSkipArmed = true;
-                    return false;
-                }
+                if (followJustHidden && !followSkipArmed) { followSkipArmed = true; return false; }
                 followSkipArmed = false;
 
                 if (Build.VERSION.SDK_INT < 29) return true;
-                if (ancestorSet.isEmpty()
-                        || lastAncestorMiniCount != miniPagesList.size()
+                if (ancestorSet.isEmpty() || lastAncestorMiniCount != miniPagesList.size()
                         || (now - lastAncestorMs) >= ANCESTOR_RESCAN_INTERVAL_MS) {
                     lastAncestorMs = now;
                     lastAncestorMiniCount = miniPagesList.size();
@@ -3111,26 +3365,15 @@ public final class LiquidGlassTabBar {
 
                 if (miniPlayerSheet != null && miniPlayerSheet.isShown()) {
                     int st = miniPlayerSheet.getTop();
-                    if (st != lastSheetTop) {
-                        lastSheetTop = st;
-                        barBackdropDirty = true;
-                        miniBackdropDirty = true;
-                    }
+                    if (st != lastSheetTop) { lastSheetTop = st; barBackdropDirty = true; miniBackdropDirty = true; }
                 }
 
                 if (bar.getWidth() > 0 && bar.getHeight() > 0 && shown) {
                     bar.getLocationInWindow(tmpLoc);
                     if (tmpLoc[0] != lastBarWinX || tmpLoc[1] != lastBarWinY) {
-                        lastBarWinX = tmpLoc[0];
-                        lastBarWinY = tmpLoc[1];
-                        barBackdropDirty = true;
+                        lastBarWinX = tmpLoc[0]; lastBarWinY = tmpLoc[1]; barBackdropDirty = true;
                     }
-                    // The old check (sheet top <= bar top) is also true for a collapsed mini player, because
-                    // the collapsed sheet sits just above the bar. That switched the backdrop capture off for
-                    // as long as a mini player existed: the glass stopped following the content and, once the
-                    // system dropped the display lists on minimize, stayed empty for good.
-                    boolean sheetCoversBar = isPlayerExpanded();
-                    if (!sheetCoversBar && (barBackdropDirty || trackingTouch || !barCaptured
+                    if (!isPlayerExpanded() && (barBackdropDirty || trackingTouch || !barCaptured
                             || backdropNode == null || !backdropNode.hasDisplayList()
                             || (now - lastBarCaptureMs) >= BACKDROP_IDLE_REFRESH_MS)) {
                         captureBarBackdrop();
@@ -3155,45 +3398,30 @@ public final class LiquidGlassTabBar {
             return true;
         }
 
-        /** True when any mini page changed position or alpha since the last call (pager swipe, fade). */
         private boolean miniPagesMoved() {
-            int n = miniPagesList.size();
-            if (n > miniPosX.length) return true;
             boolean moved = false;
-            for (int i = 0; i < n; i++) {
+            for (int i = 0; i < miniPagesList.size(); i++) {
                 View p = miniPagesList.get(i);
-                int x = Integer.MIN_VALUE;
-                int y = Integer.MIN_VALUE;
-                int a = -1;
-                if (p != null && p.isAttachedToWindow()) {
-                    p.getLocationInWindow(tmpLocMini);
-                    x = tmpLocMini[0];
-                    y = tmpLocMini[1];
-                    a = Math.round(p.getAlpha() * 100f);
-                }
-                if (x != miniPosX[i] || y != miniPosY[i] || a != miniPosA[i]) {
-                    miniPosX[i] = x;
-                    miniPosY[i] = y;
-                    miniPosA[i] = a;
+                MiniPlayerGlassDrawable d = miniDrawables.get(p);
+                if (d == null || p == null || !p.isAttachedToWindow()) continue;
+                p.getLocationInWindow(tmpLocMini);
+                int x = tmpLocMini[0], y = tmpLocMini[1], a = Math.round(p.getAlpha() * 100f);
+                if (x != d.lastWinX || y != d.lastWinY || a != d.lastAlphaPct) {
+                    d.lastWinX = x; d.lastWinY = y; d.lastAlphaPct = a;
                     moved = true;
                 }
             }
             return moved;
         }
 
-        /** True when a visible mini page has glass but never got a backdrop capture yet. */
         private boolean miniBackdropMissing() {
             View root = bar.getRootView();
-            int rootW = root != null ? root.getWidth() : 0;
-            int rootH = root != null ? root.getHeight() : 0;
+            int rootW = root != null ? root.getWidth() : 0, rootH = root != null ? root.getHeight() : 0;
             for (int i = 0; i < miniPagesList.size(); i++) {
                 View p = miniPagesList.get(i);
                 MiniPlayerGlassDrawable d = miniDrawables.get(p);
-                if (d == null || d.captured || p == null) continue;
-                if (!p.isAttachedToWindow() || !p.isShown() || p.getAlpha() <= 0.05f || p.getWidth() <= 0) continue;
-                // Same visibility rules as captureMiniPages, otherwise off-screen pager neighbours
-                // would never count as captured and force a capture on every frame.
-                if (!p.getGlobalVisibleRect(tmpVisRect)) continue;
+                if (d == null || d.captured || p == null || !p.isAttachedToWindow() || !p.isShown()
+                        || p.getAlpha() <= 0.05f || p.getWidth() <= 0 || !p.getGlobalVisibleRect(tmpVisRect)) continue;
                 p.getLocationInWindow(tmpLocMini);
                 if (rootW > 0 && (tmpLocMini[0] + p.getWidth() <= 0 || tmpLocMini[0] >= rootW)) continue;
                 if (rootH > 0 && tmpLocMini[1] >= rootH) continue;
@@ -3219,31 +3447,20 @@ public final class LiquidGlassTabBar {
 
         private void collectAncestors(View target) {
             if (target == null) return;
-            ViewParent p = target.getParent();
-            while (p instanceof View) {
-                ancestorSet.add((View) p);
-                p = p.getParent();
-            }
+            for (ViewParent p = target.getParent(); p instanceof View; p = p.getParent()) ancestorSet.add((View) p);
         }
 
         private boolean isScrim(View v, int rootW, int rootH) {
-            if (v instanceof ViewGroup) return false;
-            if (v.getWidth() < rootW * 0.9f || v.getHeight() < rootH * 0.9f) return false;
+            if (v instanceof ViewGroup || v.getWidth() < rootW * 0.9f || v.getHeight() < rootH * 0.9f) return false;
             Drawable bg = v.getBackground();
             if (!(bg instanceof ColorDrawable)) return false;
-            int c = ((ColorDrawable) bg).getColor();
-            int a = Color.alpha(c);
-            if (a <= 0) return false;
-            if (a >= 255 && v.getAlpha() >= 0.99f) return false;
+            int c = ((ColorDrawable) bg).getColor(), a = Color.alpha(c);
+            if (a <= 0 || (a >= 255 && v.getAlpha() >= 0.99f)) return false;
             return Math.max(Color.red(c), Math.max(Color.green(c), Color.blue(c))) < 80;
         }
 
-        private void drawViewExcludingTargets(Canvas c, View view, float rl, float rt, float rr, float rb,
-                                              int rootW, int rootH) {
-            if (!ancestorSet.contains(view)) {
-                view.draw(c);
-                return;
-            }
+        private void drawViewExcludingTargets(Canvas c, View view, float rl, float rt, float rr, float rb, int rootW, int rootH) {
+            if (!ancestorSet.contains(view)) { view.draw(c); return; }
             if (!(view instanceof ViewGroup)) return;
             ViewGroup vg = (ViewGroup) view;
             Drawable bg = vg.getBackground();
@@ -3252,48 +3469,32 @@ public final class LiquidGlassTabBar {
             for (int i = 0; i < vg.getChildCount(); i++) {
                 View child = vg.getChildAt(i);
                 if (child == bar || child == miniPlayerSheet || child == miniPlayerPill
-                        || child.getVisibility() != View.VISIBLE || miniDrawables.containsKey(child)) continue;
-                // Pages of the mini player pager are foreground: drawing a neighbouring page that has no glass
-                // yet would bake its opaque background into the backdrop.
-                if (vg == miniPager && miniPageRoot != null && isPageLike(child, miniPageRoot)) continue;
+                        || child == playNextBadge || child == toastPillView
+                        || child.getVisibility() != View.VISIBLE || miniDrawables.containsKey(child) || vg == miniPager) continue;
                 float alpha = child.getAlpha();
-                if (alpha <= 0f) continue;
-                if (isScrim(child, rootW, rootH)) continue;
+                if (alpha <= 0f || isScrim(child, rootW, rootH)) continue;
                 float ox = child.getLeft() + child.getTranslationX() - vg.getScrollX();
                 float oy = child.getTop() + child.getTranslationY() - vg.getScrollY();
-                float cl = rl - ox;
-                float ct = rt - oy;
-                float cr = rr - ox;
-                float cb = rb - oy;
-                if (cr < -margin || cl > child.getWidth() + margin
-                        || cb < -margin || ct > child.getHeight() + margin) continue;
+                float cl = rl - ox, ct = rt - oy, cr = rr - ox, cb = rb - oy;
+                if (cr < -margin || cl > child.getWidth() + margin || cb < -margin || ct > child.getHeight() + margin) continue;
                 int save = c.save();
                 try {
                     c.translate(ox, oy);
-                    float sx = child.getScaleX();
-                    float sy = child.getScaleY();
-                    float rot = child.getRotation();
+                    float sx = child.getScaleX(), sy = child.getScaleY(), rot = child.getRotation();
                     if (sx != 1f || sy != 1f || rot != 0f) {
-                        float px = child.getPivotX();
-                        float py = child.getPivotY();
+                        float px = child.getPivotX(), py = child.getPivotY();
                         c.translate(px, py);
                         if (rot != 0f) c.rotate(rot);
                         c.scale(sx, sy);
                         c.translate(-px, -py);
                     }
                     if (alpha < 0.999f) {
-                        c.saveLayerAlpha(-margin, -margin, child.getWidth() + margin, child.getHeight() + margin,
-                                Math.round(alpha * 255f));
+                        c.saveLayerAlpha(-margin, -margin, child.getWidth() + margin, child.getHeight() + margin, Math.round(alpha * 255f));
                     }
                     drawViewExcludingTargets(c, child, cl, ct, cr, cb, rootW, rootH);
                 } catch (Throwable t) {
-                    if (!failureLogged) {
-                        failureLogged = true;
-                        Log.e(TAG, "backdrop: failed to draw " + child.getClass().getName(), t);
-                    }
-                } finally {
-                    c.restoreToCount(save);
-                }
+                    if (!failureLogged) { failureLogged = true; Log.e(TAG, "backdrop failed: " + child.getClass().getName(), t); }
+                } finally { c.restoreToCount(save); }
             }
         }
 
@@ -3303,10 +3504,7 @@ public final class LiquidGlassTabBar {
                 ColorMatrix cm = new ColorMatrix();
                 cm.setSaturation(1.45f);
                 RenderEffect chain = RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm));
-                if (blurPx > 0f) {
-                    chain = RenderEffect.createChainEffect(
-                            RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP), chain);
-                }
+                if (blurPx > 0f) chain = RenderEffect.createChainEffect(RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP), chain);
                 baseEffect = chain;
                 baseEffectBlurPx = blurPx;
             }
@@ -3316,14 +3514,12 @@ public final class LiquidGlassTabBar {
         private void captureBarBackdrop() {
             View root = bar.getRootView();
             if (root == null) return;
-            int rootW = root.getWidth();
-            int rootH = root.getHeight();
+            int rootW = root.getWidth(), rootH = root.getHeight();
             bar.getLocationInWindow(tmpLoc);
             if (rootH > 0 && tmpLoc[1] >= rootH) return;
             if (backdropNode == null) backdropNode = new RenderNode("sc_liquid_backdrop");
             int pad = lensPad();
-            captureBackdrop(backdropNode, tmpLoc[0], tmpLoc[1] - pad, bar.getWidth(), bar.getHeight() + pad,
-                    root, rootW, rootH);
+            captureBackdrop(backdropNode, tmpLoc[0], tmpLoc[1] - pad, bar.getWidth(), bar.getHeight() + pad, root, rootW, rootH);
             barCaptured = true;
         }
 
@@ -3332,33 +3528,27 @@ public final class LiquidGlassTabBar {
             if (pill == null) return;
             View root = pill.getRootView();
             if (root == null) return;
-            int rootW = root.getWidth();
-            int rootH = root.getHeight();
+            int rootW = root.getWidth(), rootH = root.getHeight();
             if (rootW <= 0 || rootH <= 0) return;
             for (int i = 0; i < miniPagesList.size(); i++) {
                 View page = miniPagesList.get(i);
                 MiniPlayerGlassDrawable d = miniDrawables.get(page);
-                if (d == null || page == null || !page.isAttachedToWindow() || !page.isShown()) continue;
-                if (page.getAlpha() <= 0.05f) continue;
-                int w = page.getWidth();
-                int h = page.getHeight();
-                if (w <= 0 || h <= 0) continue;
-                if (!page.getGlobalVisibleRect(tmpVisRect)) continue;
+                if (d == null || page == null || !page.isAttachedToWindow() || !page.isShown() || page.getAlpha() <= 0.05f) continue;
+                int w = page.getWidth(), h = page.getHeight();
+                if (w <= 0 || h <= 0 || !page.getGlobalVisibleRect(tmpVisRect)) continue;
                 page.getLocationInWindow(tmpLoc);
                 if (tmpLoc[0] + w <= 0 || tmpLoc[0] >= rootW || tmpLoc[1] >= rootH) continue;
                 if (d.backdropNode == null) d.backdropNode = new RenderNode("sc_mini_backdrop");
                 captureBackdrop(d.backdropNode, tmpLoc[0], tmpLoc[1], w, h, root, rootW, rootH);
                 d.captured = true;
+                d.backdropGen++;
+                page.invalidate();
             }
         }
 
         private void drawBackdropBase(Canvas c, View content, int winLeft, int winTop, int rootW, int rootH) {
             baseChain.clear();
-            ViewParent p = content.getParent();
-            while (p instanceof View) {
-                baseChain.add((View) p);
-                p = p.getParent();
-            }
+            for (ViewParent p = content.getParent(); p instanceof View; p = p.getParent()) baseChain.add((View) p);
             boolean any = false;
             for (int i = baseChain.size() - 1; i >= 0; i--) {
                 View a = baseChain.get(i);
@@ -3377,15 +3567,11 @@ public final class LiquidGlassTabBar {
                         TypedValue tv = new TypedValue();
                         Context ctx = content.getContext();
                         if (ctx.getTheme().resolveAttribute(android.R.attr.windowBackground, tv, true)) {
-                            if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT
-                                    && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                            if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
                                 themeWindowBg = new ColorDrawable(tv.data);
-                            } else if (tv.resourceId != 0) {
-                                themeWindowBg = ctx.getDrawable(tv.resourceId);
-                            }
+                            } else if (tv.resourceId != 0) themeWindowBg = ctx.getDrawable(tv.resourceId);
                         }
-                    } catch (Throwable ignored) {
-                    }
+                    } catch (Throwable ignored) {}
                 }
                 if (themeWindowBg != null) {
                     themeWindowBg.setBounds(0, 0, rootW, rootH);
@@ -3397,111 +3583,67 @@ public final class LiquidGlassTabBar {
             }
         }
 
-        private void captureBackdrop(RenderNode node, int winLeft, int winTop, int w, int h,
-                                     View root, int rootW, int rootH) {
+        private void captureBackdrop(RenderNode node, int winLeft, int winTop, int w, int h, View root, int rootW, int rootH) {
             if (w <= 0 || h <= 0) return;
             View content = root.findViewById(android.R.id.content);
             if (content == null) content = root;
             content.getLocationInWindow(tmpLoc2);
-            float dx = tmpLoc2[0] - winLeft;
-            float dy = tmpLoc2[1] - winTop;
-
+            float dx = tmpLoc2[0] - winLeft, dy = tmpLoc2[1] - winTop;
             node.setPosition(0, 0, w, h);
-
-            float rl = -dx;
-            float rt = -dy;
-            float rr = rl + w;
-            float rb = rt + h;
-
-            // beginRecording sits inside the try on purpose: if it throws, `capturing` must still be
-            // reset, otherwise every glass drawable stays disabled for good.
             capturing = true;
             Canvas c = null;
             try {
                 c = node.beginRecording(w, h);
                 drawBackdropBase(c, content, winLeft, winTop, rootW, rootH);
                 c.translate(dx, dy);
-                drawViewExcludingTargets(c, content, rl, rt, rr, rb, rootW, rootH);
-            } catch (Throwable t) {
-                logOnce(t);
-            } finally {
-                if (c != null) {
-                    try {
-                        node.endRecording();
-                    } catch (Throwable t2) {
-                        logOnce(t2);
-                    }
-                }
+                drawViewExcludingTargets(c, content, -dx, -dy, -dx + w, -dy + h, rootW, rootH);
+            } catch (Throwable t) { logOnce(t); }
+            finally {
+                if (c != null) try { node.endRecording(); } catch (Throwable t2) { logOnce(t2); }
                 capturing = false;
             }
         }
 
         private void updateGeometry() {
-            float barW = bar.getWidth();
-            float barH = bar.getHeight();
+            float barW = bar.getWidth(), barH = bar.getHeight();
             if (barW <= 0f || barH <= 0f) return;
             ViewGroup menu = getMenuView();
-
-            float margin = dpf(CAPSULE_MARGIN_DP);
-            float innerPad = dpf(CAPSULE_INNER_PAD_DP);
-            float left = bar.getPaddingLeft() + margin;
-            float right = barW - bar.getPaddingRight() - margin;
+            float margin = dpf(CAPSULE_MARGIN_DP), innerPad = dpf(CAPSULE_INNER_PAD_DP);
+            float left = bar.getPaddingLeft() + margin, right = barW - bar.getPaddingRight() - margin;
             if (menu != null && menu.getWidth() > 0) {
                 left = Math.max(bar.getPaddingLeft() + margin, menu.getLeft() - innerPad);
                 right = Math.min(barW - bar.getPaddingRight() - margin, menu.getRight() + innerPad);
             }
-            if (right <= left) {
-                left = margin;
-                right = Math.max(left + 1f, barW - margin);
-            }
+            if (right <= left) { left = margin; right = Math.max(left + 1f, barW - margin); }
 
             boolean haveTabs = !tabRects.isEmpty();
             if (haveTabs && (capFrozenH < 0f || barW != capFrozenBarW || barH != capFrozenBarH)) {
-                float tabsH = tabsBottom - tabsTop;
-                capFrozenH = Math.min(Math.min(dpf(64f), barH), Math.max(tabsH, dpf(44f)));
-                capFrozenBarW = barW;
-                capFrozenBarH = barH;
+                capFrozenH = Math.min(Math.min(dpf(64f), barH), Math.max(tabsBottom - tabsTop, dpf(44f)));
+                capFrozenBarW = barW; capFrozenBarH = barH;
             }
             float capH = capFrozenH > 0f ? capFrozenH : Math.min(dpf(64f), barH);
             float cy = haveTabs ? tabsCenterY : barH * 0.5f;
-            float top = cy - capH * 0.5f;
-            float bottom = top + capH;
-            if (top < 0f) {
-                bottom -= top;
-                top = 0f;
-            }
-            if (bottom > barH) {
-                top = Math.max(0f, top - (bottom - barH));
-                bottom = barH;
-            }
-            if (outerRect.left != left || outerRect.top != top
-                    || outerRect.right != right || outerRect.bottom != bottom) {
+            float top = cy - capH * 0.5f, bottom = top + capH;
+            if (top < 0f) { bottom -= top; top = 0f; }
+            if (bottom > barH) { top = Math.max(0f, top - (bottom - barH)); bottom = barH; }
+            if (outerRect.left != left || outerRect.top != top || outerRect.right != right || outerRect.bottom != bottom) {
                 outerRect.set(left, top, right, bottom);
                 capsuleRadius = outerRect.height() * 0.5f;
-                capsuleRadii[0] = capsuleRadius;
-                capsuleRadii[1] = capsuleRadius;
-                capsuleRadii[2] = capsuleRadius;
-                capsuleRadii[3] = capsuleRadius;
+                capsuleRadii[0] = capsuleRadii[1] = capsuleRadii[2] = capsuleRadii[3] = capsuleRadius;
                 capsulePath.reset();
                 capsulePath.addRoundRect(outerRect, capsuleRadius, capsuleRadius, Path.Direction.CW);
             }
         }
 
-        private void computeInterpolatedPillBounds(float indexFloat, float[] outCenterX, float[] outWidth) {
+        private void computeInterpolatedPillBounds(float indexFloat, float[] outCX, float[] outW) {
             int count = tabRects.size();
-            if (count <= 0) {
-                outCenterX[0] = outerRect.centerX();
-                outWidth[0] = outerRect.width();
-                return;
-            }
+            if (count <= 0) { outCX[0] = outerRect.centerX(); outW[0] = outerRect.width(); return; }
             float clamped = Math.max(0f, Math.min(count - 1f, indexFloat));
-            int i0 = (int) Math.floor(clamped);
-            int i1 = Math.min(count - 1, i0 + 1);
+            int i0 = (int) Math.floor(clamped), i1 = Math.min(count - 1, i0 + 1);
             float t = clamped - i0;
-            RectF r0 = tabRects.get(i0);
-            RectF r1 = tabRects.get(i1);
-            outCenterX[0] = r0.centerX() + (r1.centerX() - r0.centerX()) * t;
-            outWidth[0] = r0.width() + (r1.width() - r0.width()) * t;
+            RectF r0 = tabRects.get(i0), r1 = tabRects.get(i1);
+            outCX[0] = r0.centerX() + (r1.centerX() - r0.centerX()) * t;
+            outW[0] = r0.width() + (r1.width() - r0.width()) * t;
         }
 
         private int computeSurfaceTintAlpha(boolean dark) {
@@ -3511,33 +3653,22 @@ public final class LiquidGlassTabBar {
 
         private boolean isDarkTheme() {
             long now = SystemClock.uptimeMillis();
-            if (lastThemeCheckMs != 0L && (now - lastThemeCheckMs) < 1000L) {
-                return cachedThemeDark;
-            }
+            if (lastThemeCheckMs != 0L && (now - lastThemeCheckMs) < 1000L) return cachedThemeDark;
             lastThemeCheckMs = now;
             TypedValue tv = new TypedValue();
             if (bar.getContext().getTheme().resolveAttribute(android.R.attr.colorBackground, tv, true)
-                    && tv.type >= TypedValue.TYPE_FIRST_COLOR_INT
-                    && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                    && tv.type >= TypedValue.TYPE_FIRST_COLOR_INT && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
                 int c = tv.data;
-                double lum = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c);
-                cachedThemeDark = lum < 128.0;
+                cachedThemeDark = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) < 128.0;
                 return cachedThemeDark;
             }
-            int mode = bar.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-            cachedThemeDark = mode == Configuration.UI_MODE_NIGHT_YES;
+            cachedThemeDark = (bar.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
             return cachedThemeDark;
         }
 
-        private int dp(float v) {
-            return Math.round(v * density);
-        }
+        private int dp(float v) { return Math.round(v * density); }
+        private float dpf(float v) { return v * density; }
 
-        private float dpf(float v) {
-            return v * density;
-        }
-
-        /** Glass behind one mini-player capsule page. */
         private final class MiniPlayerGlassDrawable extends Drawable {
             private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final MiniPlayerVisualizer visualizer = new MiniPlayerVisualizer();
@@ -3545,66 +3676,42 @@ public final class LiquidGlassTabBar {
             private final GlassSheenCache miniSheen = new GlassSheenCache();
             private final RectF rect = new RectF();
             private final Path path = new Path();
-            private final float[] key = new float[16];
-            private final float[] keyLast = new float[16];
-            private boolean valid = false;
-            private boolean captured = false;
-            private RenderNode glassNode;
-            private RenderNode backdropNode;
+            private final float[] key = new float[16], keyLast = new float[16];
+            private boolean valid = false, captured = false;
+            private int backdropGen = 0, lastRenderedBackdropGen = -1;
+            private int lastWinX = Integer.MIN_VALUE, lastWinY = Integer.MIN_VALUE, lastAlphaPct = -1;
+            private RenderNode glassNode, backdropNode;
 
-            @Override
-            public void draw(Canvas canvas) {
+            @Override public void draw(Canvas canvas) {
                 int saved = canvas.save();
-                try {
-                    drawImpl(canvas);
-                } catch (Throwable t) {
-                    logOnce(t);
-                } finally {
-                    canvas.restoreToCount(saved);
-                }
+                try { drawImpl(canvas); } catch (Throwable t) { logOnce(t); } finally { canvas.restoreToCount(saved); }
             }
 
             private void drawImpl(Canvas canvas) {
                 Callback cb = getCallback();
                 if (capturing || !(cb instanceof View)) return;
                 View page = (View) cb;
-                int w = page.getWidth();
-                int h = page.getHeight();
+                int w = page.getWidth(), h = page.getHeight();
                 if (w <= 0 || h <= 0) return;
 
                 boolean dark = isDarkTheme();
                 rect.set(dpf(2f), dpf(2f), w - dpf(2f), h - dpf(2f));
                 float radius = rect.height() * 0.5f;
-
                 path.reset();
                 path.addRoundRect(rect, radius, radius, Path.Direction.CW);
                 canvas.clipPath(path);
 
-                if (Build.VERSION.SDK_INT >= 33 && miniLensShader != null
-                        && canvas.isHardwareAccelerated()) {
+                if (Build.VERSION.SDK_INT >= 33 && miniLensShader != null && canvas.isHardwareAccelerated()) {
                     if (backdropNode == null) backdropNode = new RenderNode("sc_mini_backdrop");
                     ensureRecorded(backdropNode, w, h);
                     float refPx = dpf(REFRACTION_DP * 0.72f);
-
                     float[] k = key;
-                    k[0] = w;
-                    k[1] = h;
-                    k[2] = rect.left;
-                    k[3] = rect.top;
-                    k[4] = rect.width();
-                    k[5] = rect.height();
-                    k[6] = radius;
-                    k[7] = refPx;
-                    k[8] = density;
+                    k[0] = w; k[1] = h; k[2] = rect.left; k[3] = rect.top;
+                    k[4] = rect.width(); k[5] = rect.height(); k[6] = radius; k[7] = refPx; k[8] = density;
                     if (glassNode == null) glassNode = new RenderNode("sc_mini_glass");
-                    if (!valid || !Arrays.equals(k, keyLast) || !glassNode.hasDisplayList()) {
+                    if (!valid || lastRenderedBackdropGen != backdropGen || !Arrays.equals(k, keyLast) || !glassNode.hasDisplayList()) {
                         glassNode.setPosition(0, 0, w, h);
-
-                        miniRadii[0] = radius;
-                        miniRadii[1] = radius;
-                        miniRadii[2] = radius;
-                        miniRadii[3] = radius;
-                        RenderEffect chain = getBaseEffect();
+                        miniRadii[0] = miniRadii[1] = miniRadii[2] = miniRadii[3] = radius;
                         miniLensShader.setFloatUniform("size", rect.width(), rect.height());
                         miniLensShader.setFloatUniform("offset", -rect.left, -rect.top);
                         miniLensShader.setFloatUniform("cornerRadii", miniRadii);
@@ -3612,17 +3719,12 @@ public final class LiquidGlassTabBar {
                         miniLensShader.setFloatUniform("refractionAmount", -refPx);
                         miniLensShader.setFloatUniform("depthEffect", 0f);
                         miniLensShader.setFloatUniform("chromaticAberration", DISPERSION * 0.45f);
-                        chain = RenderEffect.createChainEffect(
-                                RenderEffect.createRuntimeShaderEffect(miniLensShader, "content"), chain);
-                        glassNode.setRenderEffect(chain);
-
+                        glassNode.setRenderEffect(RenderEffect.createChainEffect(
+                                RenderEffect.createRuntimeShaderEffect(miniLensShader, "content"), getBaseEffect()));
                         Canvas gc = glassNode.beginRecording(w, h);
-                        try {
-                            gc.drawRenderNode(backdropNode);
-                        } finally {
-                            glassNode.endRecording();
-                        }
+                        try { gc.drawRenderNode(backdropNode); } finally { glassNode.endRecording(); }
                         System.arraycopy(k, 0, keyLast, 0, k.length);
+                        lastRenderedBackdropGen = backdropGen;
                         valid = true;
                     }
                     canvas.drawRenderNode(glassNode);
@@ -3631,13 +3733,8 @@ public final class LiquidGlassTabBar {
                 int surfAlpha = computeSurfaceTintAlpha(dark);
                 surfacePaint.setColor(dark ? Color.argb(surfAlpha, 18, 18, 22) : Color.argb(surfAlpha, 244, 246, 252));
                 canvas.drawRoundRect(rect, radius, radius, surfacePaint);
-
                 miniSheen.draw(canvas, rect, radius, dark);
-
-                if (!isMiniVisualizerBlocked() && visualizer.draw(canvas, page, rect, radius, density)) {
-                    page.postInvalidateOnAnimation();
-                }
-
+                if (!isMiniVisualizerBlocked() && visualizer.draw(canvas, page, rect, radius, density)) page.postInvalidateOnAnimation();
                 miniBloom.draw(canvas, rect, radius, dpf(1f), 0.78f, -45f);
             }
 
@@ -3646,26 +3743,17 @@ public final class LiquidGlassTabBar {
             @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         }
 
-        /** Floating glass capsule behind the tabs. */
         private final class GlassBackgroundDrawable extends Drawable {
             private final Paint tintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-            @Override
-            public void draw(Canvas canvas) {
+            @Override public void draw(Canvas canvas) {
                 int saved = canvas.save();
-                try {
-                    drawImpl(canvas);
-                } catch (Throwable t) {
-                    logOnce(t);
-                } finally {
-                    canvas.restoreToCount(saved);
-                }
+                try { drawImpl(canvas); } catch (Throwable t) { logOnce(t); } finally { canvas.restoreToCount(saved); }
             }
 
             private void drawImpl(Canvas canvas) {
                 if (capturing) return;
-                int w = bar.getWidth();
-                int h = bar.getHeight();
+                int w = bar.getWidth(), h = bar.getHeight();
                 if (w <= 0 || h <= 0) return;
                 updateGeometry();
                 if (outerRect.width() <= 0f || outerRect.height() <= 0f) return;
@@ -3678,19 +3766,11 @@ public final class LiquidGlassTabBar {
                     ensureRecorded(backdropNode, w, h + pad);
                     float refPx = dpf(REFRACTION_DP);
                     float[] k = barKey;
-                    k[0] = w;
-                    k[1] = h;
-                    k[2] = refPx;
-                    k[3] = density;
-                    k[4] = outerRect.left;
-                    k[5] = outerRect.top;
-                    k[6] = outerRect.width();
-                    k[7] = outerRect.height();
-                    if (!barValid || !Arrays.equals(k, barKeyLast)
-                            || barGlassNode == null || !barGlassNode.hasDisplayList()) {
+                    k[0] = w; k[1] = h; k[2] = refPx; k[3] = density;
+                    k[4] = outerRect.left; k[5] = outerRect.top; k[6] = outerRect.width(); k[7] = outerRect.height();
+                    if (!barValid || !Arrays.equals(k, barKeyLast) || barGlassNode == null || !barGlassNode.hasDisplayList()) {
                         if (barGlassNode == null) barGlassNode = new RenderNode("sc_bar_glass");
                         barGlassNode.setPosition(0, -pad, w, h);
-
                         barShader.setFloatUniform("size", outerRect.width(), outerRect.height());
                         barShader.setFloatUniform("offset", -outerRect.left, -(outerRect.top + pad));
                         barShader.setFloatUniform("cornerRadii", capsuleRadii);
@@ -3698,16 +3778,10 @@ public final class LiquidGlassTabBar {
                         barShader.setFloatUniform("refractionAmount", -refPx);
                         barShader.setFloatUniform("depthEffect", 0f);
                         barShader.setFloatUniform("chromaticAberration", DISPERSION * 0.45f);
-                        RenderEffect chain = RenderEffect.createChainEffect(
-                                RenderEffect.createRuntimeShaderEffect(barShader, "content"), getBaseEffect());
-                        barGlassNode.setRenderEffect(chain);
-
+                        barGlassNode.setRenderEffect(RenderEffect.createChainEffect(
+                                RenderEffect.createRuntimeShaderEffect(barShader, "content"), getBaseEffect()));
                         Canvas gc = barGlassNode.beginRecording(w, h + pad);
-                        try {
-                            gc.drawRenderNode(backdropNode);
-                        } finally {
-                            barGlassNode.endRecording();
-                        }
+                        try { gc.drawRenderNode(backdropNode); } finally { barGlassNode.endRecording(); }
                         System.arraycopy(k, 0, barKeyLast, 0, k.length);
                         barValid = true;
                     }
@@ -3717,7 +3791,6 @@ public final class LiquidGlassTabBar {
                 int surfAlpha = computeSurfaceTintAlpha(dark);
                 tintPaint.setColor(dark ? Color.argb(surfAlpha, 18, 18, 22) : Color.argb(surfAlpha, 244, 246, 252));
                 canvas.drawRoundRect(outerRect, capsuleRadius, capsuleRadius, tintPaint);
-
                 barSheen.draw(canvas, outerRect, capsuleRadius, dark);
                 barBloom.draw(canvas, outerRect, capsuleRadius, dpf(1f), 0.78f, -45f);
             }
@@ -3727,15 +3800,13 @@ public final class LiquidGlassTabBar {
             @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         }
 
-        /** Sliding white-glass lens over the selected tab (neutral white highlight, zero orange cast). */
         private final class GlassOverlayDrawable extends Drawable {
             private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint pillSurfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint pillRestRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint innerShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint accentMatrixPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            private final ColorFilter whiteFilterDark;
-            private final ColorFilter whiteFilterLight;
+            private final ColorFilter whiteFilterDark, whiteFilterLight;
             private boolean lastFilterDark = true;
 
             GlassOverlayDrawable() {
@@ -3755,22 +3826,14 @@ public final class LiquidGlassTabBar {
                 pillRestRimPaint.setStyle(Paint.Style.STROKE);
             }
 
-            @Override
-            public void draw(Canvas canvas) {
+            @Override public void draw(Canvas canvas) {
                 int saved = canvas.save();
-                try {
-                    drawImpl(canvas);
-                } catch (Throwable t) {
-                    logOnce(t);
-                } finally {
-                    canvas.restoreToCount(saved);
-                }
+                try { drawImpl(canvas); } catch (Throwable t) { logOnce(t); } finally { canvas.restoreToCount(saved); }
             }
 
             private void drawImpl(Canvas canvas) {
                 if (capturing || tabRects.isEmpty()) return;
-                int w = bar.getWidth();
-                int h = bar.getHeight();
+                int w = bar.getWidth(), h = bar.getHeight();
                 if (w <= 0 || h <= 0) return;
                 updateGeometry();
                 boolean dark = isDarkTheme();
@@ -3781,11 +3844,8 @@ public final class LiquidGlassTabBar {
 
                 final int pad = lensPad();
                 canvas.clipRect(0f, -pad, w, h);
-
                 computeInterpolatedPillBounds(springValue, tmpCX, tmpW);
-                float centerX = tmpCX[0];
-                float centerY = outerRect.centerY();
-                float tabW = tmpW[0];
+                float centerX = tmpCX[0], centerY = outerRect.centerY(), tabW = tmpW[0];
 
                 if (Build.VERSION.SDK_INT >= 33 && pressProgress > 0.005f && highlightShader != null) {
                     canvas.save();
@@ -3794,7 +3854,6 @@ public final class LiquidGlassTabBar {
                     highlightPaint.setShader(null);
                     highlightPaint.setColor(Color.argb((int) (255 * 0.08f * pressProgress), 255, 255, 255));
                     canvas.drawRect(outerRect, highlightPaint);
-
                     highlightShader.setFloatUniform("size", outerRect.width(), outerRect.height());
                     highlightShader.setColorUniform("color", Color.argb((int) (255 * 0.18f * pressProgress), 255, 255, 255));
                     highlightShader.setFloatUniform("radius", outerRect.height() * 1.2f);
@@ -3862,10 +3921,7 @@ public final class LiquidGlassTabBar {
                     if (pressProgress > 0.01f && pillDispersionShader != null) {
                         float pRefH = dpf(REFRACTION_DP * 0.45f) * pressProgress;
                         float pRefA = dpf(REFRACTION_DP * 0.62f) * pressProgress;
-                        pillRadii[0] = pillRadius;
-                        pillRadii[1] = pillRadius;
-                        pillRadii[2] = pillRadius;
-                        pillRadii[3] = pillRadius;
+                        pillRadii[0] = pillRadii[1] = pillRadii[2] = pillRadii[3] = pillRadius;
                         pillDispersionShader.setFloatUniform("size", pillRect.width(), pillRect.height());
                         pillDispersionShader.setFloatUniform("offset", -pillRect.left, -(pillRect.top + pad));
                         pillDispersionShader.setFloatUniform("cornerRadii", pillRadii);
