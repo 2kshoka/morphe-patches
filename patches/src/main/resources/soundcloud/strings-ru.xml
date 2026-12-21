@@ -143,6 +143,44 @@
     <string name="morphe_audio_btn_cancel">Отмена</string>
     <string name="morphe_audio_btn_save">Сохранить</string>
     <string name="morphe_audio_btn_confirm">Подтвердить</string>
+    <!-- A-B Loop -->
+    <string name="morphe_audio_ab_loop">A-B Loop</string>
+    <string name="morphe_audio_ab_loop_sub">Сохраняется только для трека (не глобально)</string>
+    <string name="morphe_audio_ab_only">Только участок A–B</string>
+    <string name="morphe_audio_ab_only_sub">Пропускает остальной трек и обесцвечивает волну вне A–B</string>
+    <string name="morphe_audio_ab_crossfade">Кроссфейд цикла</string>
+    <string name="morphe_audio_ab_passes">Повторения</string>
+    <string name="morphe_audio_ab_skip">Пропуск</string>
+    <string name="morphe_audio_ab_set_now">Взять текущую позицию</string>
+    <string name="morphe_audio_ab_edit_a">Точка A (мм:сс.сс)</string>
+    <string name="morphe_audio_ab_edit_b">Точка B (мм:сс.сс)</string>
+    <string name="morphe_audio_ab_clear">Сбросить</string>
+    <string name="morphe_audio_ab_invalid_time">Неверный формат времени (нужно мм:сс.сс)</string>
+
+    <!-- Track Export -->
+    <string name="morphe_audio_export_title">Экспорт трека</string>
+    <string name="morphe_audio_export_original">Оригинал</string>
+    <string name="morphe_audio_export_processed">С обработкой</string>
+    <string name="morphe_audio_export_dialog_title">Экспорт с обработкой</string>
+    <string name="morphe_audio_export_format">Формат</string>
+    <string name="morphe_audio_export_bit_depth">Разрядность</string>
+    <string name="morphe_audio_export_bitrate">Битрейт MP3</string>
+    <string name="morphe_audio_export_source_sr_fmt">Исходная частота: %1$.1f кГц</string>
+    <string name="morphe_audio_export_ab_inf_note">Для A–B Loop выбран режим ∞ — будет сохранён 1 проход.</string>
+    <string name="morphe_audio_export_btn_save">Экспорт</string>
+    <string name="morphe_audio_exporting_original">Сохранение оригинала…</string>
+    <string name="morphe_audio_exporting_processed">Экспорт обработанного аудио…</string>
+    <string name="morphe_audio_export_saved_fmt">Сохранено: %1$s</string>
+    <string name="morphe_audio_export_cancelled">Экспорт отменён</string>
+    <string name="morphe_audio_export_err_fmt">Ошибка экспорта: %1$s</string>
+    <string name="morphe_audio_export_dir_err">Не удалось создать файл в выбранной папке.</string>
+    <string name="morphe_audio_export_no_track">Сначала запустите трек.</string>
+    <string name="morphe_audio_export_drm">Этот трек защищён/зашифрован и не может быть экспортирован.</string>
+    <string name="morphe_audio_export_file_missing">Локальный аудиофайл не найден.</string>
+    <string name="morphe_audio_export_not_cached">Трек ещё не полностью загружен. Дождитесь окончания буферизации.</string>
+    <string name="morphe_audio_export_incomplete_hls">Трек загружен не полностью (%1$d%%, %2$d/%3$d). Прослушайте до конца или дождитесь буферизации.</string>
+    <string name="morphe_audio_export_incomplete_prog">Трек загружен не полностью (%1$d%%). Дождитесь окончания буферизации.</string>
+
     <string name="abc_action_bar_home_description">На главную</string>
     <string name="abc_action_bar_up_description">Назад</string>
     <string name="abc_action_menu_overflow_description">Ещё</string>
