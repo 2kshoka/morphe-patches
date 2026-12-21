@@ -1,3 +1,9 @@
+## [1.12.0-dev.15](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.14...v1.12.0-dev.15) (2026-12-21)
+
+### 🐛 Bug Fixes
+
+* morphe error ([195c12e](https://github.com/2kshoka/morphe-patches/commit/195c12edc7d62e6c5ae52e55ab024bb50a5112c1))
+
 ## [1.12.0-dev.14](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.13...v1.12.0-dev.14) (2026-12-21)
 
 ### 🐛 Bug Fixes
