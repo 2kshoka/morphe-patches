@@ -41,11 +41,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import nl.johninnl.soundcloud.PatchStrings;
 
 /**
- * Full-track downloader & streaming Audio Lab DSP exporter.
- * - Verifies DRM absence and 100% SimpleCache completeness before saving.
- * - Never blocks UI or live playback; runs on a dedicated worker thread.
- * - Never double-applies DSP; uses fresh isolated AudioDspProcessor + WsolaEngine instances.
- * - Supports WAV (16/24/32-bit IEEE float), FLAC (16/24-bit int PCM), MP3 (128/192/256/320 kbps CBR).
+ * Direct-stream track downloader & streaming Audio Lab DSP exporter.
+ * - Prefers the direct online HTTP stream (DataSourceFactoryProvider.b()) instead of SoundCloud's
+ *   encrypted offline cache, auto-loading uncached unencrypted streams with live progress & cancel.
+ * - Strictly refuses DRM (Widevine), encrypted offline files (file_enc), and encrypted HLS (#EXT-X-KEY).
+ * - Reports exact diagnostic tags ([DRM], [FILE_ENC], [HLS_VARIANT], [HLS_KEY:...]) on refusal.
  */
 final class AudioExportEngine {
 
@@ -67,30 +67,23 @@ final class AudioExportEngine {
         final String url;
         final String kind; // "web", "file", "file_enc"
         final boolean isDrm;
-        final String cacheKey;
         final String title;
         final long durationMs;
-        final Object streamingCache;
-        final Object offlineCache;
-        final Object cacheDsFactory;
-        final Object offlineCacheDsFactory;
+        final Object directDsFactory;       // OkHttpDataSourceFactory (direct online stream, skips offline cache)
+        final Object cacheDsFactory;        // fallback streaming CacheDataSource$Factory
         final AudioSettingsSnapshot settings;
 
         TrackSnapshot(
-                String url, String kind, boolean isDrm, String cacheKey, String title, long durationMs,
-                Object streamingCache, Object offlineCache, Object cacheDsFactory, Object offlineCacheDsFactory,
-                AudioSettingsSnapshot settings
+                String url, String kind, boolean isDrm, String title, long durationMs,
+                Object directDsFactory, Object cacheDsFactory, AudioSettingsSnapshot settings
         ) {
             this.url = url;
             this.kind = kind;
             this.isDrm = isDrm;
-            this.cacheKey = cacheKey;
             this.title = title;
             this.durationMs = durationMs;
-            this.streamingCache = streamingCache;
-            this.offlineCache = offlineCache;
+            this.directDsFactory = directDsFactory;
             this.cacheDsFactory = cacheDsFactory;
-            this.offlineCacheDsFactory = offlineCacheDsFactory;
             this.settings = settings;
         }
     }
@@ -103,7 +96,7 @@ final class AudioExportEngine {
     static final class SegmentSpec {
         final String url;
         final long offset;
-        final long length; // -1 if unknown/full
+        final long length; // -1 = read to EOF
 
         SegmentSpec(String url, long offset, long length) {
             this.url = url;
@@ -115,16 +108,21 @@ final class AudioExportEngine {
     static final class PreparedSource {
         final boolean isLocalFile;
         final boolean isHls;
-        final List<SegmentSpec> segments; // includes init segment first if present
+        final boolean useDirectFactory;
+        final List<SegmentSpec> segments;
         final Object chosenDsFactory;
-        final int cachedPercent;
+        final long estimatedTotalBytes;
 
-        PreparedSource(boolean isLocalFile, boolean isHls, List<SegmentSpec> segments, Object dsFactory, int pct) {
+        PreparedSource(
+                boolean isLocalFile, boolean isHls, boolean useDirectFactory,
+                List<SegmentSpec> segments, Object dsFactory, long estimatedTotalBytes
+        ) {
             this.isLocalFile = isLocalFile;
             this.isHls = isHls;
+            this.useDirectFactory = useDirectFactory;
             this.segments = segments;
             this.chosenDsFactory = dsFactory;
-            this.cachedPercent = pct;
+            this.estimatedTotalBytes = estimatedTotalBytes;
         }
     }
 
@@ -148,13 +146,22 @@ final class AudioExportEngine {
         String url = (desc != null && desc.length > 0) ? desc[0] : null;
         String kind = (desc != null && desc.length > 1) ? desc[1] : null;
         boolean streamDrm = desc != null && desc.length > 2 && "1".equals(desc[2]);
-        String cacheKey = (desc != null && desc.length > 3) ? desc[3] : null;
+
+        // If the active stream is an encrypted offline file, check the alternate Streams slot
+        // for a remote WebStream URL (still strictly checking its DRM flag).
+        if ("file_enc".equals(kind)) {
+            String[] webAlt = PlaybackBridge.getWebStreamFallback(item);
+            if (webAlt != null && webAlt.length > 2 && webAlt[0] != null && !webAlt[0].isEmpty()) {
+                url = webAlt[0];
+                kind = "web";
+                streamDrm = "1".equals(webAlt[2]);
+                drm = streamDrm;
+            }
+        }
 
         Object[] caches = PlaybackBridge.getStreamCaches(base, mediaItem);
-        Object sc = (caches != null && caches.length > 0) ? caches[0] : null;
-        Object oc = (caches != null && caches.length > 1) ? caches[1] : null;
         Object cdf = (caches != null && caches.length > 2) ? caches[2] : null;
-        Object odf = (caches != null && caches.length > 3) ? caches[3] : null;
+        Object directDf = (caches != null && caches.length > 4) ? caches[4] : null;
 
         long dur = exo != null ? PlaybackBridge.getExoDuration(exo) : 0L;
         if (dur <= 0L) dur = PlaybackBridge.extractItemDuration(item);
@@ -166,33 +173,52 @@ final class AudioExportEngine {
         if (title == null || title.trim().isEmpty()) {
             title = "SoundCloud_Track";
         }
-        return new TrackSnapshot(url, kind, drm || streamDrm, cacheKey, title.trim(), dur,
-                sc, oc, cdf, odf, AudioProfileStore.getActiveSettings());
+        return new TrackSnapshot(url, kind, drm || streamDrm, title.trim(), dur,
+                directDf, cdf, AudioProfileStore.getActiveSettings());
     }
 
-    /** Verifies no DRM and 100% cache availability on a background thread. */
+    /** Verifies no DRM/encryption and resolves direct online segments/URL with auto-loading. */
     static void verifyTrackReadyAsync(Activity activity, TrackSnapshot snap, PrepareCallback cb) {
         if (snap == null || snap.url == null || snap.url.isEmpty() || snap.kind == null) {
             cb.onError(str(activity, "morphe_audio_export_no_track", "Play a track first."));
             return;
         }
-        if (snap.isDrm || "file_enc".equals(snap.kind)) {
+        if (snap.isDrm) {
             cb.onError(str(activity, "morphe_audio_export_drm",
-                    "This track is protected/encrypted and cannot be exported."));
+                    "This track is protected/encrypted and cannot be exported.") + " [DRM]");
             return;
         }
+        if ("file_enc".equals(snap.kind)) {
+            cb.onError(str(activity, "morphe_audio_export_drm",
+                    "This track is stored in encrypted offline cache and has no remote stream URL.") + " [FILE_ENC]");
+            return;
+        }
+
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AlertDialog checkingDlg = showPreparingDialog(activity, cancelled);
+
         new Thread(() -> {
             try {
-                PreparedSource src = verifySource(activity, snap);
-                MAIN.post(() -> cb.onReady(snap, src));
+                PreparedSource src = resolveDirectSource(activity, snap, cancelled);
+                MAIN.post(() -> {
+                    dismissQuietly(checkingDlg);
+                    if (!cancelled.get()) cb.onReady(snap, src);
+                });
+            } catch (CancelledException ce) {
+                MAIN.post(() -> dismissQuietly(checkingDlg));
             } catch (IOException e) {
-                String msg = e.getMessage() != null ? e.getMessage() : "Track is not ready.";
-                MAIN.post(() -> cb.onError(msg));
+                String msg = e.getMessage() != null ? e.getMessage() : "Could not prepare stream.";
+                MAIN.post(() -> {
+                    dismissQuietly(checkingDlg);
+                    if (!cancelled.get()) cb.onError(msg);
+                });
             }
-        }, "morphe-export-check").start();
+        }, "morphe-export-prepare").start();
     }
 
-    private static PreparedSource verifySource(Context ctx, TrackSnapshot snap) throws IOException {
+    private static PreparedSource resolveDirectSource(
+            Context ctx, TrackSnapshot snap, AtomicBoolean cancelled
+    ) throws IOException {
         if ("file".equals(snap.kind)) {
             File f = new File(snap.url);
             if (!f.isFile() || f.length() <= 0L) {
@@ -200,158 +226,75 @@ final class AudioExportEngine {
             }
             List<SegmentSpec> list = new ArrayList<>(1);
             list.add(new SegmentSpec(snap.url, 0L, f.length()));
-            return new PreparedSource(true, false, list, null, 100);
+            return new PreparedSource(true, false, false, list, null, f.length());
         }
 
-        // Check if HLS playlist URL
+        // Always prefer the direct OkHttpDataSourceFactory so offline encrypted cache is bypassed.
+        boolean useDirect = snap.directDsFactory != null;
+        Object factory = useDirect ? snap.directDsFactory : snap.cacheDsFactory;
+        if (factory == null) {
+            throw new IOException(str(ctx, "morphe_audio_export_not_cached",
+                    "Stream data source is not available yet."));
+        }
+
         String lowerUrl = snap.url.toLowerCase(Locale.ROOT);
         boolean looksHls = lowerUrl.contains(".m3u8") || lowerUrl.contains("/hls");
-        Object dsFactory = pickFactoryForKey(snap, snap.cacheKey);
+        long estBytes = snap.durationMs > 0L ? (snap.durationMs * 16L) : 0L; // ~128 kbps estimate
 
         if (looksHls) {
-            String playlistText = readTextFromFactory(dsFactory, snap.url);
+            String playlistText = readTextFromFactory(factory, useDirect, snap.url);
             if (playlistText == null || !playlistText.contains("#EXTM3U")) {
-                throw new IOException(str(ctx, "morphe_audio_export_not_cached",
-                        "Track is not fully buffered yet. Wait for it to finish loading."));
+                throw new IOException("Could not load HLS playlist from direct stream (expired URL or network error).");
             }
+            checkCancelled(cancelled);
 
             String activePlaylistUrl = snap.url;
-            // Handle master playlist by picking the highest bandwidth audio variant.
             if (playlistText.contains("#EXT-X-STREAM-INF")) {
                 String variant = pickBestVariantUrl(activePlaylistUrl, playlistText);
                 if (variant == null) {
-                    throw new IOException(str(ctx, "morphe_audio_export_drm",
-                            "Unsupported HLS stream format."));
+                    throw new IOException("Unsupported HLS master playlist [HLS_VARIANT]");
                 }
                 activePlaylistUrl = variant;
-                String vKey = safeStripKey(variant);
-                dsFactory = pickFactoryForKey(snap, vKey);
-                playlistText = readTextFromFactory(dsFactory, variant);
+                playlistText = readTextFromFactory(factory, useDirect, variant);
                 if (playlistText == null || !playlistText.contains("#EXTM3U")) {
-                    throw new IOException(str(ctx, "morphe_audio_export_not_cached",
-                            "Track is not fully buffered yet. Wait for it to finish loading."));
+                    throw new IOException("Could not load HLS media playlist from direct stream.");
                 }
             }
+            checkCancelled(cancelled);
 
             List<SegmentSpec> segments = parseHlsSegments(ctx, activePlaylistUrl, playlistText);
             if (segments.isEmpty()) {
-                throw new IOException(str(ctx, "morphe_audio_export_not_cached",
-                        "Track playlist contains no cached segments yet."));
+                throw new IOException("HLS playlist contains no audio segments [HLS_EMPTY]");
             }
-
-            int fullyCached = 0;
-            Object bestCache = null;
-            for (SegmentSpec seg : segments) {
-                String key = safeStripKey(seg.url);
-                Object hitCache = findCacheContainingSegment(snap, seg, key);
-                if (hitCache != null) {
-                    fullyCached++;
-                    if (bestCache == null) bestCache = hitCache;
-                }
-            }
-            int pct = Math.round((fullyCached * 100f) / segments.size());
-            if (fullyCached < segments.size()) {
-                throw new IOException(fmt(ctx, "morphe_audio_export_incomplete_hls",
-                        "Track is not fully buffered yet (%1$d%%, %2$d/%3$d). Play to the end or wait for buffering.",
-                        pct, fullyCached, segments.size()));
-            }
-            Object chosenFactory = (bestCache == snap.offlineCache && snap.offlineCacheDsFactory != null)
-                    ? snap.offlineCacheDsFactory : snap.cacheDsFactory;
-            return new PreparedSource(false, true, segments, chosenFactory, 100);
+            return new PreparedSource(false, true, useDirect, segments, factory, estBytes);
         }
 
-        // Progressive WebStream
-        long totalLen = -1L;
-        Object hitCache = null;
-        if (snap.streamingCache != null) {
-            totalLen = queryBestLength(snap.streamingCache, snap.cacheKey, snap.url);
-            if (totalLen > 0L) {
-                long cached = queryBestSpan(snap.streamingCache, snap.cacheKey, snap.url, 0L, totalLen);
-                if (cached >= totalLen) {
-                    hitCache = snap.streamingCache;
-                } else {
-                    int pct = (int) Math.min(99L, (cached * 100L) / totalLen);
-                    throw new IOException(fmt(ctx, "morphe_audio_export_incomplete_prog",
-                            "Track is not fully buffered yet (%1$d%%). Wait for buffering to finish.", pct));
-                }
-            }
-        }
-        if (hitCache == null && snap.offlineCache != null) {
-            totalLen = queryBestLength(snap.offlineCache, snap.cacheKey, snap.url);
-            if (totalLen > 0L) {
-                long cached = queryBestSpan(snap.offlineCache, snap.cacheKey, snap.url, 0L, totalLen);
-                if (cached >= totalLen) hitCache = snap.offlineCache;
-            }
-        }
-        if (hitCache == null) {
-            throw new IOException(str(ctx, "morphe_audio_export_not_cached",
-                    "Track is not fully buffered yet. Wait for it to finish loading."));
-        }
+        // Progressive unencrypted WebStream — auto-streams directly from start to EOF.
         List<SegmentSpec> single = new ArrayList<>(1);
-        single.add(new SegmentSpec(snap.url, 0L, totalLen));
-        Object fac = (hitCache == snap.offlineCache && snap.offlineCacheDsFactory != null)
-                ? snap.offlineCacheDsFactory : snap.cacheDsFactory;
-        return new PreparedSource(false, false, single, fac, 100);
+        single.add(new SegmentSpec(snap.url, 0L, -1L));
+        return new PreparedSource(false, false, useDirect, single, factory, estBytes);
     }
 
-    private static Object pickFactoryForKey(TrackSnapshot snap, String key) {
-        if (snap.offlineCache != null && key != null) {
-            long len = PlaybackBridge.cacheQuerySpan(snap.offlineCache, key, 0L, 1L);
-            if (len > 0L && snap.offlineCacheDsFactory != null) {
-                return snap.offlineCacheDsFactory;
+    private static InputStream openSourceStream(PreparedSource src, SegmentSpec seg) {
+        if (src.isLocalFile) {
+            try {
+                return new BufferedInputStream(new FileInputStream(seg.url));
+            } catch (Throwable ignored) {
+                return null;
             }
         }
-        return snap.cacheDsFactory != null ? snap.cacheDsFactory : snap.offlineCacheDsFactory;
+        return src.useDirectFactory
+                ? PlaybackBridge.openDirectStreamInput(src.chosenDsFactory, seg.url, seg.offset, seg.length)
+                : PlaybackBridge.openStreamInput(src.chosenDsFactory, seg.url, seg.offset, seg.length);
     }
 
-    private static Object findCacheContainingSegment(TrackSnapshot snap, SegmentSpec seg, String strippedKey) {
-        if (snap.offlineCache != null && isSegmentCached(snap.offlineCache, seg, strippedKey)) {
-            return snap.offlineCache;
-        }
-        if (snap.streamingCache != null && isSegmentCached(snap.streamingCache, seg, strippedKey)) {
-            return snap.streamingCache;
-        }
-        return null;
-    }
-
-    private static boolean isSegmentCached(Object cache, SegmentSpec seg, String strippedKey) {
-        String raw = seg.url;
-        if (seg.length > 0L) {
-            long c1 = strippedKey != null ? PlaybackBridge.cacheQuerySpan(cache, strippedKey, seg.offset, seg.length) : 0L;
-            if (c1 >= seg.length) return true;
-            long c2 = PlaybackBridge.cacheQuerySpan(cache, raw, seg.offset, seg.length);
-            return c2 >= seg.length;
-        }
-        long len1 = strippedKey != null ? PlaybackBridge.cacheContentLength(cache, strippedKey) : -1L;
-        if (len1 > 0L) {
-            return PlaybackBridge.cacheQuerySpan(cache, strippedKey, 0L, len1) >= len1;
-        }
-        long len2 = PlaybackBridge.cacheContentLength(cache, raw);
-        return len2 > 0L && PlaybackBridge.cacheQuerySpan(cache, raw, 0L, len2) >= len2;
-    }
-
-    private static long queryBestLength(Object cache, String strippedKey, String rawUrl) {
-        long len = strippedKey != null ? PlaybackBridge.cacheContentLength(cache, strippedKey) : -1L;
-        if (len > 0L) return len;
-        return PlaybackBridge.cacheContentLength(cache, rawUrl);
-    }
-
-    private static long queryBestSpan(Object cache, String strippedKey, String rawUrl, long off, long len) {
-        long c = strippedKey != null ? PlaybackBridge.cacheQuerySpan(cache, strippedKey, off, len) : 0L;
-        if (c > 0L) return c;
-        return PlaybackBridge.cacheQuerySpan(cache, rawUrl, off, len);
-    }
-
-    private static String safeStripKey(String url) {
-        String k = PlaybackBridge.stripCacheKey(url);
-        return (k != null && !k.isEmpty()) ? k : url;
-    }
-
-    private static String readTextFromFactory(Object dsFactory, String url) {
-        if (dsFactory == null || url == null) return null;
+    private static String readTextFromFactory(Object factory, boolean useDirect, String url) {
+        if (factory == null || url == null) return null;
         InputStream in = null;
         try {
-            in = PlaybackBridge.openStreamInput(dsFactory, url, 0L, -1L);
+            in = useDirect
+                    ? PlaybackBridge.openDirectStreamInput(factory, url, 0L, -1L)
+                    : PlaybackBridge.openStreamInput(factory, url, 0L, -1L);
             if (in == null) return null;
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
@@ -413,7 +356,8 @@ final class AudioExportEngine {
                 String method = extractAttr(line, "METHOD");
                 if (method != null && !"NONE".equalsIgnoreCase(method)) {
                     throw new IOException(str(ctx, "morphe_audio_export_drm",
-                            "This track is protected/encrypted and cannot be exported."));
+                            "This track is protected/encrypted and cannot be exported.")
+                            + " [HLS_KEY:" + method + "]");
                 }
             } else if (line.startsWith("#EXT-X-MAP:")) {
                 String uri = extractAttr(line, "URI");
@@ -489,14 +433,13 @@ final class AudioExportEngine {
             try {
                 File cacheDir = activity.getCacheDir();
                 tmpRaw = File.createTempFile("morphe_raw_", ".bin", cacheDir);
-                fetchSegmentsToFile(src, tmpRaw, cancelled, p -> ui.update(Math.round(p * 0.70f)));
+                fetchSegmentsToFile(src, tmpRaw, cancelled, p -> ui.update(Math.round(p * 0.72f)));
                 checkCancelled(cancelled);
 
                 String ext = detectExtension(tmpRaw, snap.url);
                 String mime = mimeForExtension(ext);
                 File finalSource = tmpRaw;
 
-                // Remux fMP4 / MPEG-TS HLS segments into a clean seekable container without re-encoding.
                 if (src.isHls && (".m4s".equals(ext) || ".ts".equals(ext) || ".m4a".equals(ext))) {
                     tmpMux = File.createTempFile("morphe_remux_", ".m4a", cacheDir);
                     if (remuxAudioTrack(tmpRaw, tmpMux, cancelled)) {
@@ -516,7 +459,7 @@ final class AudioExportEngine {
                     throw new IOException(str(activity, "morphe_audio_export_dir_err",
                             "Could not create file in selected folder."));
                 }
-                copyFileToUri(activity, finalSource, outUri, cancelled, p -> ui.update(70 + Math.round(p * 0.30f)));
+                copyFileToUri(activity, finalSource, outUri, cancelled, p -> ui.update(72 + Math.round(p * 0.28f)));
                 ui.done(fmt(activity, "morphe_audio_export_saved_fmt", "Saved: %1$s", fileName));
             } catch (CancelledException ce) {
                 ui.done(str(activity, "morphe_audio_export_cancelled", "Export cancelled"));
@@ -543,7 +486,7 @@ final class AudioExportEngine {
             try {
                 File cacheDir = activity.getCacheDir();
                 tmpRaw = File.createTempFile("morphe_src_", ".bin", cacheDir);
-                fetchSegmentsToFile(src, tmpRaw, cancelled, p -> ui.update(Math.round(p * 0.15f)));
+                fetchSegmentsToFile(src, tmpRaw, cancelled, p -> ui.update(Math.round(p * 0.28f)));
                 checkCancelled(cancelled);
 
                 String ext;
@@ -563,14 +506,14 @@ final class AudioExportEngine {
                 if (opt.format == Format.MP3) {
                     tmpWavForMp3 = File.createTempFile("morphe_mp3in_", ".wav", cacheDir);
                     renderProcessedPipeline(tmpRaw, tmpWavForMp3, Format.WAV, 16, snap.settings,
-                            true, cancelled, p -> ui.update(15 + Math.round(p * 0.60f)));
+                            true, cancelled, p -> ui.update(28 + Math.round(p * 0.48f)));
                     checkCancelled(cancelled);
                     ui.update(78);
                     int ch = Math.max(1, Math.min(2, readWavChannels(tmpWavForMp3)));
                     Mp3StreamEncoder.encodeWavToMp3(tmpWavForMp3, tmpOut, opt.mp3BitrateKbps, ch);
                 } else {
                     renderProcessedPipeline(tmpRaw, tmpOut, opt.format, opt.bitDepth, snap.settings,
-                            false, cancelled, p -> ui.update(15 + Math.round(p * 0.72f)));
+                            false, cancelled, p -> ui.update(28 + Math.round(p * 0.60f)));
                 }
                 checkCancelled(cancelled);
 
@@ -649,7 +592,6 @@ final class AudioExportEngine {
             codec.configure(inFormat, null, null, 0);
             codec.start();
 
-            // Isolated live-identical DSP chain + WSOLA speed/pitch engine + optional MP3 <=48kHz downsampler.
             final AudioDspProcessor dsp = AudioDspProcessor.createOfflineInstance(sampleRate, channels);
             final boolean useWsola = Math.abs(settings.speed - 1.0f) >= 0.001f || Math.abs(settings.pitch - 1.0f) >= 0.001f;
             final WsolaEngine wsola = useWsola ? new WsolaEngine() : null;
@@ -659,7 +601,6 @@ final class AudioExportEngine {
                 wsola.setPitch(settings.pitch);
             }
 
-            // MPEG-1 Layer III only supports 32/44.1/48 kHz; guard rare >48 kHz sources cleanly.
             int outSampleRate = sampleRate;
             CubicResampler mp3Downsampler = null;
             if (mp3RateGuard && sampleRate > 48000) {
@@ -742,12 +683,10 @@ final class AudioExportEngine {
                 }
             };
 
-            // Configure A-B Loop slicing (if active).
             boolean abActive = settings.isAbLoopActive();
             long frameA = abActive ? Math.round((settings.abPointAMs / 1000.0) * sampleRate) : -1L;
             long frameB = abActive ? Math.round((settings.abPointBMs / 1000.0) * sampleRate) : -1L;
             boolean abOnly = abActive && settings.abLoopOnly;
-            // Infinite loop cannot produce a finite file -> export 1 clean pass of [A..B].
             int passes = abActive
                     ? (settings.abPasses == AudioSettingsSnapshot.AB_PASSES_INFINITE ? 1 : settings.abPasses)
                     : 1;
@@ -829,13 +768,11 @@ final class AudioExportEngine {
                                     long chunkStart = totalDecodedFrames;
                                     long chunkEnd = chunkStart + frames;
 
-                                    // Region before A (only in whole-track mode)
                                     if (!abOnly && chunkStart < frameA) {
                                         int take = (int) Math.min(frames, frameA - chunkStart);
                                         pipelineSink.accept(decodeBuf, take);
                                     }
 
-                                    // Region [A, B)
                                     if (passes >= 1 && loopRaf != null && chunkEnd > frameA && chunkStart < frameB) {
                                         int startIdx = (int) Math.max(0L, frameA - chunkStart);
                                         int endIdx = (int) Math.min(frames, frameB - chunkStart);
@@ -846,13 +783,11 @@ final class AudioExportEngine {
                                         }
                                     }
 
-                                    // Once we pass B (or finish capturing), emit all repeated passes seamlessly with equal-power crossfade.
                                     if (passes >= 1 && !loopEmitted && chunkEnd >= frameB && loopFramesCaptured > 0L) {
                                         loopEmitted = true;
                                         emitLoopedSection(loopRaf, loopFramesCaptured, channels, passes, cfFrames, cancelled, pipelineSink);
                                     }
 
-                                    // Region after B (only in whole-track mode)
                                     if (!abOnly && chunkEnd > frameB) {
                                         int startIdx = (int) Math.max(0L, frameB - chunkStart);
                                         int take = frames - startIdx;
@@ -873,7 +808,6 @@ final class AudioExportEngine {
                     }
                 }
 
-                // Track ended inside [A, B) before frameB: still emit captured loop slice!
                 if (abActive && passes >= 1 && !loopEmitted && loopFramesCaptured > 0L && loopRaf != null) {
                     emitLoopedSection(loopRaf, loopFramesCaptured, channels, passes, cfFrames, cancelled, pipelineSink);
                 }
@@ -933,7 +867,6 @@ final class AudioExportEngine {
             }
 
             if (p < passes - 1 && effCf > 0) {
-                // Equal-power crossfade: cos(t * pi/2) tail + sin(t * pi/2) head
                 for (int f = 0; f < effCf; f++) {
                     double t = (double) f / effCf;
                     double gOut = Math.cos(t * Math.PI * 0.5);
@@ -973,26 +906,38 @@ final class AudioExportEngine {
         }
     }
 
-    // ------------------------------------------------------------ File / Remux / WAV helpers
+    // ------------------------------------------------------------ Auto-Streaming Fetch / Remux / WAV helpers
 
-    private static void fetchSegmentsToFile(PreparedSource src, File out, AtomicBoolean cancelled, ProgressCallback progress) throws IOException {
+    private static void fetchSegmentsToFile(
+            PreparedSource src, File out, AtomicBoolean cancelled, ProgressCallback progress
+    ) throws IOException {
         byte[] buf = new byte[16384];
+        long totalBytesRead = 0L;
+        long lastProgressUpdate = 0L;
         try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(out))) {
             int total = src.segments.size();
             for (int i = 0; i < total; i++) {
                 checkCancelled(cancelled);
                 SegmentSpec seg = src.segments.get(i);
-                InputStream in = src.isLocalFile
-                        ? new BufferedInputStream(new FileInputStream(seg.url))
-                        : PlaybackBridge.openStreamInput(src.chosenDsFactory, seg.url, seg.offset, seg.length);
+                InputStream in = openSourceStream(src, seg);
                 if (in == null) {
-                    throw new IOException("Failed to open cached audio stream.");
+                    throw new IOException("Failed to open direct audio stream.");
                 }
                 try {
                     int n;
                     while ((n = in.read(buf)) >= 0) {
                         checkCancelled(cancelled);
-                        if (n > 0) bos.write(buf, 0, n);
+                        if (n > 0) {
+                            bos.write(buf, 0, n);
+                            totalBytesRead += n;
+                            if (total == 1 && totalBytesRead - lastProgressUpdate >= 65536L) {
+                                lastProgressUpdate = totalBytesRead;
+                                long denom = seg.length > 0L ? seg.length : src.estimatedTotalBytes;
+                                if (denom > 0L) {
+                                    progress.onProgress(Math.min(0.95f, (float) totalBytesRead / denom));
+                                }
+                            }
+                        }
                     }
                 } finally {
                     closeQuietly(in);
@@ -1124,7 +1069,7 @@ final class AudioExportEngine {
         private final RandomAccessFile raf;
         private final int sampleRate;
         private final int channels;
-        private final int bitDepth; // 16, 24, or 32 (IEEE float)
+        private final int bitDepth;
         private final byte[] outBuf = new byte[16384];
         private long dataBytes;
 
@@ -1133,7 +1078,7 @@ final class AudioExportEngine {
             this.sampleRate = sampleRate;
             this.channels = channels;
             this.bitDepth = bitDepth;
-            raf.write(new byte[44]); // placeholder header
+            raf.write(new byte[44]);
         }
 
         void writeFrames(double[] interleaved, int frames) throws IOException {
@@ -1208,6 +1153,49 @@ final class AudioExportEngine {
 
     // ------------------------------------------------------------ Progress UI & Utils
 
+    private static AlertDialog showPreparingDialog(Activity activity, AtomicBoolean cancelled) {
+        float d = activity.getResources().getDisplayMetrics().density;
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding((int) (20 * d), (int) (18 * d), (int) (20 * d), (int) (18 * d));
+
+        ProgressBar pb = new ProgressBar(activity);
+        row.addView(pb, new LinearLayout.LayoutParams((int) (28 * d), (int) (28 * d)));
+
+        TextView tv = new TextView(activity);
+        tv.setText(str(activity, "morphe_audio_exporting_original", "Preparing stream…"));
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = (int) (14 * d);
+        row.addView(tv, lp);
+
+        AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setView(row)
+                .setCancelable(true)
+                .setOnCancelListener(di -> cancelled.set(true))
+                .setNegativeButton(str(activity, "morphe_audio_btn_cancel", "Cancel"), (di, w) -> cancelled.set(true))
+                .create();
+        dlg.setOnShowListener(di -> {
+            if (dlg.getButton(AlertDialog.BUTTON_NEGATIVE) != null) {
+                dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(0xFFFFFFFF);
+            }
+        });
+        dlg.show();
+        return dlg;
+    }
+
+    private static void dismissQuietly(AlertDialog dlg) {
+        if (dlg != null) {
+            try {
+                if (dlg.isShowing()) dlg.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private static final class ProgressUi {
         final Activity activity;
         final AlertDialog dialog;
@@ -1231,10 +1219,7 @@ final class AudioExportEngine {
 
         void done(String toastMsg) {
             MAIN.post(() -> {
-                try {
-                    if (dialog.isShowing()) dialog.dismiss();
-                } catch (Throwable ignored) {
-                }
+                dismissQuietly(dialog);
                 Toast.makeText(activity.getApplicationContext(), toastMsg, Toast.LENGTH_LONG).show();
             });
         }

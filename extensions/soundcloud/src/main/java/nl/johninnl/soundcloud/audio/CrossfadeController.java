@@ -8,11 +8,14 @@ import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
 /**
- * True overlapping Dual-ExoPlayer Crossfade controller.
+ * True overlapping Dual-ExoPlayer Crossfade controller (automatic track-end + faster manual skip).
  */
 public final class CrossfadeController {
 
     private static final long FADE_IN_WAIT_TTL_MS = 2500L;
+    private static final long MANUAL_MIN_FADE_MS = 500L;
+    private static final long MANUAL_MAX_FADE_MS = 2500L;
+
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final WeakHashMap<Object, Object> PLAYER_OVERRIDES = new WeakHashMap<>();
@@ -57,6 +60,48 @@ public final class CrossfadeController {
             return 0L;
         }
         return pendingFadeInMs;
+    }
+
+    /**
+     * Called from PlaybackBridge.onPlay() BEFORE notifyNewTrackAll() / onTrackChanged() so that:
+     * - We inspect the outgoing track's crossfade & A-B Loop state (not the new track's).
+     * - The outgoing DSP enters DECK_FADE_OUT before notifyNewTrackAll() runs, preserving its reverb/LUFS.
+     */
+    public static boolean prepareManualCrossfadeIfNeeded(Object baseExoPlayer, Object prevItem, Object newItem) {
+        if (baseExoPlayer == null || prevItem == null || newItem == null) return false;
+
+        // If an automatic track-end crossfade is already pending, keep its full duration untouched.
+        if (pendingFadeIn && (SystemClock.uptimeMillis() - pendingFadeInSetAtMs) <= FADE_IN_WAIT_TTL_MS) {
+            return false;
+        }
+
+        AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
+        if (s.crossfadeSeconds <= 0 || s.isAbLoopActive() || AudioProfileStore.isAbBypass()) {
+            return false;
+        }
+        if (PlaybackBridge.isAdItem(prevItem) || PlaybackBridge.isAdItem(newItem)) {
+            return false;
+        }
+
+        synchronized (LOCK) {
+            if (!isPlaying || activeBaseExoRef.get() != baseExoPlayer) {
+                return false;
+            }
+        }
+
+        Object oldExo = PlaybackBridge.getExoPlayerFromBase(baseExoPlayer);
+        if (oldExo == null || PlaybackBridge.getExoPlaybackState(oldExo) != 3) {
+            return false;
+        }
+
+        long manualFadeMs = computeManualFadeMs(s.crossfadeSeconds);
+        return startManualOverlap(baseExoPlayer, oldExo, manualFadeMs);
+    }
+
+    private static long computeManualFadeMs(int crossfadeSeconds) {
+        long fullMs = crossfadeSeconds * 1000L;
+        long thirdMs = fullMs / 3L;
+        return Math.min(fullMs, Math.max(MANUAL_MIN_FADE_MS, Math.min(MANUAL_MAX_FADE_MS, thirdMs)));
     }
 
     public static void onPlay(Object baseExoPlayer, Object playbackItem) {
@@ -279,6 +324,47 @@ public final class CrossfadeController {
         }
 
         triggerOverlap(base, fadeMs);
+    }
+
+    private static boolean startManualOverlap(final Object base, final Object oldExo, final long fadeMs) {
+        MAIN.removeCallbacks(MONITOR_TASK);
+        cancelFadingOutFast(0L);
+
+        AudioDspProcessor oldDsp = AudioDspProcessor.getLastActiveNormalDsp();
+        if (oldDsp == null) oldDsp = activeDsp;
+        AudioDspProcessor.clearLastCreatedMarker();
+
+        Object newExo = PlaybackBridge.createNewExoPlayer(base);
+        AudioDspProcessor newDsp = AudioDspProcessor.takeLastCreated();
+
+        if (newExo == null || newExo == oldExo) {
+            return false;
+        }
+
+        // Release any stale override held by AbLoopController without killing oldExo.
+        AbLoopController.detachOverrideWithoutRelease(base);
+        PlaybackBridge.detachBaseListener(base, oldExo);
+
+        synchronized (LOCK) {
+            PLAYER_OVERRIDES.put(base, newExo);
+            fadingOutExo = oldExo;
+            fadingOutDsp = oldDsp;
+            fadingStartMs = SystemClock.uptimeMillis();
+            fadingDurationMs = fadeMs;
+        }
+
+        if (newDsp != null && newDsp != oldDsp) {
+            activeDsp = newDsp;
+        }
+        if (oldDsp != null) {
+            oldDsp.configureFadeOut(fadeMs);
+        }
+        pendingFadeInMs = fadeMs;
+        pendingFadeInSetAtMs = SystemClock.uptimeMillis();
+        pendingFadeIn = true;
+
+        startFadeOutWatchdog(oldExo, oldDsp, fadeMs);
+        return true;
     }
 
     private static void triggerOverlap(final Object base, final long fadeMs) {

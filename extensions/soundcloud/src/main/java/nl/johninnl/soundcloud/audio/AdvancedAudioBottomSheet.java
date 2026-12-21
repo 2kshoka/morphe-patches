@@ -137,6 +137,8 @@ final class AdvancedAudioBottomSheet {
     private Switch abLoopOnlySwitch;
     private SleekSliderView abCrossfadeSlider;
     private SleekSliderView abPassesSlider;
+    private LinearLayout abPointsRow;
+    private View abLoopOnlyRow;
 
     private Switch enhanceMasterSwitch;
     private SleekSliderView enhanceIntensitySlider;
@@ -965,7 +967,7 @@ final class AdvancedAudioBottomSheet {
                 s("morphe_audio_ab_loop_sub", "Saved per track only (not global)"),
                 abLoopSwitch, checked -> AbLoopController.setEnabled(checked)));
 
-        LinearLayout abPointsRow = new LinearLayout(activity);
+        abPointsRow = new LinearLayout(activity);
         abPointsRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams aprLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -984,10 +986,11 @@ final class AdvancedAudioBottomSheet {
         abCard.addView(abPointsRow, aprLp);
 
         abLoopOnlySwitch = makeStyledSwitch();
-        abCard.addView(makeSwitchRow(
-                s("morphe_audio_ab_only", "Play only A–B"),
-                s("morphe_audio_ab_only_sub", "Skip the rest of the track and dim it on waveform"),
-                abLoopOnlySwitch, checked -> AbLoopController.setLoopOnly(checked)));
+abLoopOnlyRow = makeSwitchRow(
+        s("morphe_audio_ab_only", "Play only A–B"),
+        s("morphe_audio_ab_only_sub", "Skip the rest of the track and dim it on waveform"),
+        abLoopOnlySwitch, checked -> AbLoopController.setLoopOnly(checked));
+abCard.addView(abLoopOnlyRow);
 
         abCrossfadeSlider = new SleekSliderView(activity, dark,
                 s("morphe_audio_ab_crossfade", "Loop Crossfade"), 0f, 5f, 0.5f, 0f, false,
@@ -2037,6 +2040,15 @@ final class AdvancedAudioBottomSheet {
             abCrossfadeSlider.setValue(s.abCrossfadeSec);
             int sliderPasses = s.abPasses == AudioSettingsSnapshot.AB_PASSES_INFINITE ? 21 : s.abPasses;
             abPassesSlider.setValue(sliderPasses);
+            boolean on = s.abLoopEnabled;
+            float rowAlpha = on ? 1.0f : 0.40f;
+            if (abPointsRow != null) abPointsRow.setAlpha(rowAlpha);
+            if (abLoopOnlyRow != null) abLoopOnlyRow.setAlpha(rowAlpha);
+            abPointAChip.setEnabled(on);
+            abPointBChip.setEnabled(on);
+            abLoopOnlySwitch.setEnabled(on);
+            abCrossfadeSlider.setEnabled(on);
+            abPassesSlider.setEnabled(on);
         } finally {
             syncingUi = prev;
         }

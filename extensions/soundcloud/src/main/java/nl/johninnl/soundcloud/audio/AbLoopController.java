@@ -96,6 +96,14 @@ public final class AbLoopController {
         }
     }
 
+  /** Transfers ownership of an overridden ExoPlayer to CrossfadeController without releasing it. */
+    static Object detachOverrideWithoutRelease(Object baseExoPlayer) {
+        if (baseExoPlayer == null) return null;
+        synchronized (LOCK) {
+            return PLAYER_OVERRIDES.remove(baseExoPlayer);
+        }
+    }
+
     public static long getDurationMs() {
         return trackDurationMs;
     }
@@ -287,6 +295,7 @@ public final class AbLoopController {
     }
 
     public static void onProgress(long posMs, long durMs) {
+        if (swapping) return;
         if (durMs > 0L) trackDurationMs = durMs;
         lastPosMs = posMs;
         lastPosAtMs = SystemClock.uptimeMillis();
@@ -545,6 +554,10 @@ public final class AbLoopController {
         // Only swap seamlessly if pre-buffered player is truly STATE_READY (3),
         // otherwise fall back to direct seek so waveform/position never flash back to 0:00.
         if (PlaybackBridge.getExoPlaybackState(preppedExo) != 3) {
+            return false;
+        }
+        long newPos = PlaybackBridge.getExoPosition(preppedExo);
+        if (Math.abs(newPos - pointAMs) > 1500L) {
             return false;
         }
 

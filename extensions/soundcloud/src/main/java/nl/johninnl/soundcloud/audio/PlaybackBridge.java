@@ -132,10 +132,19 @@ public final class PlaybackBridge {
 
     public static void onPlay(Object baseExoPlayer, Object playbackItem) {
         if (baseExoPlayer == null) return;
+        String urn = extractItemUrn(playbackItem);
+        Object prevItem = activePlaybackItem.get();
+        boolean isNewTrack = (urn != null && !urn.equals(lastTrackUrn));
+
+        // Trigger faster manual crossfade BEFORE notifyNewTrackAll()/onTrackChanged() so:
+        // 1) we check the outgoing track's crossfade & A-B Loop state;
+        // 2) oldDsp enters DECK_FADE_OUT and is skipped by notifyNewTrackAll().
+        if (isNewTrack && lastTrackUrn != null) {
+            CrossfadeController.prepareManualCrossfadeIfNeeded(baseExoPlayer, prevItem, playbackItem);
+        }
+
         activeBaseExo = new WeakReference<>(baseExoPlayer);
         activePlaybackItem = new WeakReference<>(playbackItem);
-        String urn = extractItemUrn(playbackItem);
-        boolean isNewTrack = (urn != null && !urn.equals(lastTrackUrn));
         if (urn != null) {
             lastTrackUrn = urn;
             if (isNewTrack) {
@@ -146,7 +155,7 @@ public final class PlaybackBridge {
         AbLoopController.onPlay(baseExoPlayer, playbackItem);
         CrossfadeController.onPlay(baseExoPlayer, playbackItem);
     }
-
+  
     public static void onAfterPlay(Object baseExoPlayer) {
         if (baseExoPlayer == null) return;
         applySpeedAndPitchToBase(baseExoPlayer, false);
@@ -557,6 +566,14 @@ public final class PlaybackBridge {
         return cacheDsFactory == null && uriStr == null && offset == length ? null : null;
     }
 
+    public static InputStream openDirectStreamInput(Object dsFactory, String uriStr, long offset, long length) {
+        return dsFactory == null && uriStr == null && offset == length ? null : null;
+    }
+
+    public static String[] getWebStreamFallback(Object playbackItem) {
+        return playbackItem == null ? null : new String[4];
+    }
+  
     public static Object extractTrackItem(Object playerTrackState) {
         return playerTrackState == null ? null : new Object();
     }
