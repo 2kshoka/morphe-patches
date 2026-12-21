@@ -11,8 +11,7 @@ import java.util.WeakHashMap;
 
 /**
  * Seamless A-B Loop engine with pre-buffered dual-ExoPlayer equal-power crossfade,
- * loudness state handoff, whole-track Skip/Repeat/Infinite and A-B Only modes.
- * Zero allocations on the audio thread; all ExoPlayer control runs on Main looper.
+ * loudness state handoff, strict seek clamping in A-B Only mode, and waveform sync.
  */
 public final class AbLoopController {
 
@@ -38,7 +37,6 @@ public final class AbLoopController {
 
     private static volatile int completedPasses;
     private static volatile boolean skippedInCurrentPlay;
-    private static volatile long lastInternalSeekAtMs;
     private static volatile boolean swapping;
 
     // Pre-buffered second ExoPlayer positioned at point A
@@ -129,8 +127,7 @@ public final class AbLoopController {
             b.abPointAMs = b.abPointBMs;
             b.abPointBMs = tmp;
         }
-        boolean becameComplete = b.abPointAMs >= 0L && b.abPointBMs > b.abPointAMs;
-        if (becameComplete) {
+        if (b.abPointAMs >= 0L && b.abPointBMs > b.abPointAMs) {
             b.abLoopEnabled = true;
         }
         applySettingsChange(b.build(), true);
@@ -146,8 +143,7 @@ public final class AbLoopController {
             b.abPointAMs = b.abPointBMs;
             b.abPointBMs = tmp;
         }
-        boolean becameComplete = b.abPointAMs >= 0L && b.abPointBMs > b.abPointAMs;
-        if (becameComplete) {
+        if (b.abPointAMs >= 0L && b.abPointBMs > b.abPointAMs) {
             b.abLoopEnabled = true;
         }
         applySettingsChange(b.build(), true);
@@ -299,32 +295,32 @@ public final class AbLoopController {
         }
     }
 
-    public static void onSeek(Object baseExoPlayer, long targetPosMs) {
+    /** Clamps manual seek targets strictly inside [A, B - 80ms] when A-B Only mode is active. */
+    public static long clampAndNotifySeek(Object baseExoPlayer, long targetPosMs) {
         synchronized (LOCK) {
             Object cur = activeBaseExoRef.get();
-            if (cur != null && cur != baseExoPlayer) return;
-        }
-        if (SystemClock.uptimeMillis() - lastInternalSeekAtMs < 350L) {
-            return;
+            if (cur != null && cur != baseExoPlayer) return targetPosMs;
         }
         releaseFadingOutNow();
         AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
-        if (!s.isAbLoopActive()) return;
-
+        if (!s.isAbLoopActive()) {
+            scheduleMonitor(60L);
+            return targetPosMs;
+        }
         if (s.abLoopOnly) {
-            // Seeking outside [A, B] in A-B Only mode snaps cleanly to A.
-            if (targetPosMs < s.abPointAMs || targetPosMs >= s.abPointBMs - 60L) {
-                completedPasses = 0;
-                performDirectSeek(s.abPointAMs);
-            }
-        } else {
-            // Whole-track mode: seeking before A re-arms loop/skip.
-            if (targetPosMs < s.abPointAMs) {
-                completedPasses = 0;
-                skippedInCurrentPlay = false;
-            }
+            long minPos = s.abPointAMs;
+            long maxPos = Math.max(minPos, s.abPointBMs - 80L);
+            long clamped = Math.max(minPos, Math.min(maxPos, targetPosMs));
+            completedPasses = 0;
+            scheduleMonitor(60L);
+            return clamped;
+        }
+        if (targetPosMs < s.abPointAMs) {
+            completedPasses = 0;
+            skippedInCurrentPlay = false;
         }
         scheduleMonitor(60L);
+        return targetPosMs;
     }
 
     public static void onPause(Object baseExoPlayer) {
@@ -334,7 +330,6 @@ public final class AbLoopController {
             isPlaying = false;
         }
         MAIN.removeCallbacks(MONITOR_TASK);
-        // Stop outgoing fade deck so no ghost audio plays while paused; keep preppedExo intact.
         releaseFadingOutNow();
     }
 
@@ -440,8 +435,8 @@ public final class AbLoopController {
             return;
         }
 
-        // 2. A-B Only mode: skip [0..A) on start/before A.
-        if (s.abLoopOnly && posMs < a - 60L) {
+        // 2. A-B Only mode: snap back inside [A, B] if playhead is outside.
+        if (s.abLoopOnly && (posMs < a - 60L || posMs > b + 150L)) {
             performDirectSeek(a);
             return;
         }
@@ -467,11 +462,10 @@ public final class AbLoopController {
                 }
                 scheduleMonitor(Math.min(400L, Math.max(18L, remWall - 20L)));
             }
-            // In whole-track mode, final pass simply plays past B to track end.
             return;
         }
 
-        // 4. Compute equal-power crossfade duration, clamped to <= 45% of loop length.
+        // 4. Equal-power crossfade clamped to <= 45% of loop length.
         long requestedFadeWallMs = Math.round(s.abCrossfadeSec * 1000f);
         long maxFadeWallMs = (long) ((loopLen * 0.45) / speed);
         long fadeWallMs = requestedFadeWallMs > 0L
@@ -483,7 +477,6 @@ public final class AbLoopController {
         long remMediaMs = triggerMediaMs - posMs;
         long remWallMs = (long) (remMediaMs / speed);
 
-        // Pre-buffer second ExoPlayer at point A ~2.8s before the splice point.
         if (remWallMs <= PREPREPARE_LEAD_MS && posMs >= a - 100L && posMs < b) {
             ensurePreppedAtA(a);
         }
@@ -492,7 +485,6 @@ public final class AbLoopController {
             completedPasses++;
             long actualFadeMs = fadeWallMs > 0L ? fadeWallMs : MICRO_FADE_MS;
             if (!performSeamlessSwapToPrepped(a, actualFadeMs)) {
-                // Fallback if pre-buffered player could not be prepared in time.
                 performDirectSeek(a);
             }
             scheduleMonitor(Math.max(80L, (long) (Math.min(400L, loopLen * 0.25) / speed)));
@@ -500,7 +492,6 @@ public final class AbLoopController {
         }
 
         if (posMs > b + 450L && !s.abLoopOnly) {
-            // User already passed B in whole-track mode.
             return;
         }
 
@@ -551,6 +542,11 @@ public final class AbLoopController {
         if (preppedExo == null || preppedForAMs != pointAMs || preppedForItem != item) {
             return false;
         }
+        // Only swap seamlessly if pre-buffered player is truly STATE_READY (3),
+        // otherwise fall back to direct seek so waveform/position never flash back to 0:00.
+        if (PlaybackBridge.getExoPlaybackState(preppedExo) != 3) {
+            return false;
+        }
 
         final Object newExo = preppedExo;
         final AudioDspProcessor newDsp = preppedDsp;
@@ -564,7 +560,6 @@ public final class AbLoopController {
         releaseFadingOutNow();
         swapping = true;
         try {
-            // Preserve LUFS normalizer state across loop repetitions so volume never jumps.
             if (newDsp != null && oldDsp != null && newDsp != oldDsp) {
                 newDsp.copyLoudnessStateFrom(oldDsp);
             }
@@ -588,6 +583,8 @@ public final class AbLoopController {
             }
 
             PlaybackBridge.setExoPlayWhenReady(newExo, true);
+            // Immediately notify SoundCloud's ProgressController / WaveformViewController of the jump to A.
+            PlaybackBridge.emitPlayerReady(base);
             startFadeOutWatchdog(oldExo, oldDsp, fadeWallMs);
             return true;
         } finally {
@@ -600,8 +597,8 @@ public final class AbLoopController {
         if (base == null) return;
         Object exo = PlaybackBridge.getExoPlayerFromBase(base);
         if (exo == null) return;
-        lastInternalSeekAtMs = SystemClock.uptimeMillis();
         PlaybackBridge.seekExo(exo, Math.max(0L, targetMs));
+        PlaybackBridge.emitPlayerReady(base);
     }
 
     private static void startFadeOutWatchdog(final Object exoToRelease, final AudioDspProcessor oldDsp, final long fadeMs) {

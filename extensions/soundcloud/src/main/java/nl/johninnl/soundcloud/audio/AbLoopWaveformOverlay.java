@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.HapticFeedbackConstants;
@@ -15,12 +16,15 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
+import java.lang.ref.WeakReference;
 import java.util.Locale;
 import java.util.WeakHashMap;
 
 /**
- * Interactive A-B Loop markers & range highlight attached directly inside SoundCloud's WaveformView.
- * Also provides static clipping & grayscale layer helpers called by WaveformView.drawChild().
+ * Interactive DAW-style A-B Loop markers & tight waveform-band highlight attached inside WaveformView.
+ * - Dragging works ONLY by grabbing the A or B flag badge itself (not the line or bars).
+ * - Clamps waveform scrolling strictly within [A, B] when "Play only A–B" is enabled.
+ * - Provides static clipping & grayscale layer helpers called by WaveformView.drawChild().
  */
 public final class AbLoopWaveformOverlay extends View {
 
@@ -29,9 +33,12 @@ public final class AbLoopWaveformOverlay extends View {
 
     private static final WeakHashMap<View, AbLoopWaveformOverlay> OVERLAYS = new WeakHashMap<>();
     private static final WeakHashMap<View, Long> PAGE_DURATIONS = new WeakHashMap<>();
+    private static final WeakHashMap<View, String> PAGE_URNS = new WeakHashMap<>();
+    private static volatile WeakReference<View> lastSelectedPageRef = new WeakReference<>(null);
 
     private static final Paint GRAY_LAYER_PAINT = new Paint();
     private static volatile int idWaveformProgress;
+    private static volatile int idWaveformLeft;
     private static volatile int idDragViewHolder;
     private static volatile int idDragView;
     private static volatile int idTrackPageWaveform;
@@ -40,25 +47,38 @@ public final class AbLoopWaveformOverlay extends View {
     static {
         ColorMatrix cm = new ColorMatrix();
         cm.setSaturation(0f);
-        // Slightly dim desaturated waveform bars outside [A, B] in A-B Only mode.
         float[] m = cm.getArray();
-        for (int i = 0; i < 15; i++) m[i] *= 0.62f;
+        // Mute RGB brightness so both orange played bars and white unplayed bars look distinctly gray.
+        for (int i = 0; i < 15; i++) m[i] *= 0.55f;
         GRAY_LAYER_PAINT.setColorFilter(new ColorMatrixColorFilter(cm));
-        GRAY_LAYER_PAINT.setAlpha(155);
+        GRAY_LAYER_PAINT.setAlpha(145);
     }
 
     private final View waveformView;
     private final float density;
+
     private final Paint bandFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint edgeLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bracketPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lineHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint badgeStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badgeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tipBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF badgeRect = new RectF();
+    private final Paint tipStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private final RectF badgeRectA = new RectF();
+    private final RectF badgeRectB = new RectF();
+    private final RectF hitRect = new RectF();
     private final RectF tipRect = new RectF();
+    private final Path tipPath = new Path();
 
     private boolean isCurrentPage;
     private long pageDurationMs;
+    private String pageUrn;
+    private float bandTop;
+    private float bandBottom;
+
     private int draggingHandle; // 0 = none, 1 = A, 2 = B
     private float lastScrollKey = Float.NaN;
     private long lastDrawnA = Long.MIN_VALUE;
@@ -78,22 +98,38 @@ public final class AbLoopWaveformOverlay extends View {
         setTag(TAG);
 
         bandFillPaint.setStyle(Paint.Style.FILL);
-        bandFillPaint.setColor(0x24FF6214);
+        bandFillPaint.setColor(0x20FF6214);
 
-        edgeLinePaint.setStyle(Paint.Style.STROKE);
-        edgeLinePaint.setStrokeWidth(2.0f * density);
-        edgeLinePaint.setColor(ACCENT);
+        bracketPaint.setStyle(Paint.Style.STROKE);
+        bracketPaint.setStrokeWidth(1.6f * density);
+        bracketPaint.setColor(ACCENT);
+
+        lineHaloPaint.setStyle(Paint.Style.STROKE);
+        lineHaloPaint.setStrokeWidth(3.4f * density);
+        lineHaloPaint.setColor(0x70000000);
+
+        linePaint.setStyle(Paint.Style.STROKE);
+        linePaint.setStrokeWidth(1.8f * density);
+        linePaint.setColor(ACCENT);
 
         badgeBgPaint.setStyle(Paint.Style.FILL);
         badgeBgPaint.setColor(ACCENT);
 
+        badgeStrokePaint.setStyle(Paint.Style.STROKE);
+        badgeStrokePaint.setStrokeWidth(1.1f * density);
+        badgeStrokePaint.setColor(0xB8000000);
+
         badgeTextPaint.setColor(0xFFFFFFFF);
         badgeTextPaint.setTextAlign(Paint.Align.CENTER);
         badgeTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
-        badgeTextPaint.setTextSize(10.5f * density);
+        badgeTextPaint.setTextSize(11f * density);
 
         tipBgPaint.setStyle(Paint.Style.FILL);
         tipBgPaint.setColor(0xEE141418);
+
+        tipStrokePaint.setStyle(Paint.Style.STROKE);
+        tipStrokePaint.setStrokeWidth(1.0f * density);
+        tipStrokePaint.setColor(0xB8FF6214);
 
         setHapticFeedbackEnabled(true);
     }
@@ -103,6 +139,7 @@ public final class AbLoopWaveformOverlay extends View {
         String pkg = ctx.getPackageName();
         idTrackPageWaveform = ctx.getResources().getIdentifier("track_page_waveform", "id", pkg);
         idWaveformProgress = ctx.getResources().getIdentifier("waveform_progress", "id", pkg);
+        idWaveformLeft = ctx.getResources().getIdentifier("waveform_left", "id", pkg);
         idDragViewHolder = ctx.getResources().getIdentifier("drag_view_holder", "id", pkg);
         idDragView = ctx.getResources().getIdentifier("drag_view", "id", pkg);
         idsResolved = true;
@@ -110,7 +147,7 @@ public final class AbLoopWaveformOverlay extends View {
 
     // ------------------------------------------------------------ Attachment from TrackPagePresenter
 
-    public static void attachToPage(View pageView, boolean isCurrent, long durationMs) {
+    public static void attachToPage(View pageView, boolean isCurrent, long durationMs, String urn) {
         if (pageView == null) return;
         ensureIds(pageView.getContext());
         if (idTrackPageWaveform == 0) return;
@@ -118,6 +155,13 @@ public final class AbLoopWaveformOverlay extends View {
         if (durationMs > 0L) {
             PAGE_DURATIONS.put(pageView, durationMs);
             if (isCurrent) AbLoopController.onTrackDurationKnown(durationMs);
+        }
+        if (urn != null && !urn.isEmpty()) {
+            PAGE_URNS.put(pageView, urn);
+        }
+
+        if (pageView == lastSelectedPageRef.get()) {
+            isCurrent = true;
         }
 
         View wf = pageView.findViewById(idTrackPageWaveform);
@@ -137,6 +181,7 @@ public final class AbLoopWaveformOverlay extends View {
         }
         overlay.isCurrentPage = isCurrent;
         if (durationMs > 0L) overlay.pageDurationMs = durationMs;
+        if (urn != null && !urn.isEmpty()) overlay.pageUrn = urn;
         overlay.invalidate();
         wf.invalidate();
     }
@@ -144,10 +189,17 @@ public final class AbLoopWaveformOverlay extends View {
     public static void onPageSelected(View pageView) {
         if (pageView == null) return;
         ensureIds(pageView.getContext());
+        lastSelectedPageRef = new WeakReference<>(pageView);
+
         Long dur = PAGE_DURATIONS.get(pageView);
+        String urn = PAGE_URNS.get(pageView);
         if (dur != null && dur > 0L) {
             AbLoopController.onTrackDurationKnown(dur);
         }
+
+        // Ensure overlay is attached even if onPageSelected fires before onBindPlayerPage.
+        attachToPage(pageView, true, dur != null ? dur : 0L, urn);
+
         View wf = idTrackPageWaveform != 0 ? pageView.findViewById(idTrackPageWaveform) : null;
         for (AbLoopWaveformOverlay ov : OVERLAYS.values()) {
             if (ov != null) {
@@ -160,6 +212,9 @@ public final class AbLoopWaveformOverlay extends View {
 
     public static void onPageDeselected(View pageView) {
         if (pageView == null || idTrackPageWaveform == 0) return;
+        if (lastSelectedPageRef.get() == pageView) {
+            lastSelectedPageRef.clear();
+        }
         View wf = pageView.findViewById(idTrackPageWaveform);
         AbLoopWaveformOverlay ov = wf != null ? OVERLAYS.get(wf) : null;
         if (ov != null) {
@@ -172,10 +227,19 @@ public final class AbLoopWaveformOverlay extends View {
     public static void refreshAll() {
         for (AbLoopWaveformOverlay ov : OVERLAYS.values()) {
             if (ov != null) {
+                ov.lastScrollKey = Float.NaN;
                 ov.invalidate();
                 ov.waveformView.invalidate();
             }
         }
+    }
+
+    private boolean isActiveForCurrentTrack() {
+        if (isCurrentPage) return true;
+        String activeUrn = AudioProfileStore.getCurrentTrackUrn();
+        return activeUrn != null && !activeUrn.isEmpty()
+                && activeUrn.equals(pageUrn)
+                && waveformView.isShown();
     }
 
     // ------------------------------------------------------------ Grayscale masking helpers (called by WaveformView.drawChild)
@@ -183,9 +247,11 @@ public final class AbLoopWaveformOverlay extends View {
     public static boolean shouldGrayMaskChild(View wfView, Canvas canvas, View child) {
         if (wfView == null || canvas == null || child == null) return false;
         ensureIds(wfView.getContext());
-        if (idWaveformProgress == 0 || child.getId() != idWaveformProgress) return false;
         AbLoopWaveformOverlay ov = OVERLAYS.get(wfView);
-        if (ov == null || !ov.isCurrentPage) return false;
+        if (ov == null || child == ov) return false;
+        // Skip only the invisible touch scroller; mask waveform_progress (or any intermediate wrapper) and lines.
+        if (idDragViewHolder != 0 && child.getId() == idDragViewHolder) return false;
+        if (!ov.isActiveForCurrentTrack()) return false;
         AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
         return s.isAbLoopActive() && s.abLoopOnly && ov.resolveDurationMs() > 0L && ov.resolvePlayableWidth() > 0f;
     }
@@ -212,10 +278,14 @@ public final class AbLoopWaveformOverlay extends View {
         float left = leftSide ? 0f : Math.max(0f, Math.min(w, xB));
         float right = leftSide ? Math.max(0f, Math.min(w, xA)) : w;
         if (right - left <= 0.5f) return -1;
-        return canvas.saveLayer(left, 0f, right, h, GRAY_LAYER_PAINT);
+        int sc = canvas.saveLayer(left, 0f, right, h, GRAY_LAYER_PAINT);
+        if (sc >= 0) {
+            canvas.clipRect(left, 0f, right, h);
+        }
+        return sc;
     }
 
-    // ------------------------------------------------------------ Lifecycle & Drawing
+    // ------------------------------------------------------------ Lifecycle & Scroll Clamping
 
     @Override
     protected void onAttachedToWindow() {
@@ -230,9 +300,15 @@ public final class AbLoopWaveformOverlay extends View {
     }
 
     private void syncIfScrollChanged() {
-        if (!isCurrentPage) return;
+        if (!isActiveForCurrentTrack()) return;
         AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
-        boolean show = s.abPointAMs >= 0L || s.abPointBMs >= 0L;
+
+        // Enforce strict waveform scroll boundaries in A-B Only mode (blocks dragging/flinging outside [A, B]).
+        if (s.isAbLoopActive() && s.abLoopOnly && draggingHandle == 0) {
+            clampWaveformScrollIfNeeded(s);
+        }
+
+        boolean show = s.abLoopEnabled && (s.abPointAMs >= 0L || s.abPointBMs >= 0L);
         float scrollKey = show ? readEffectiveScrollX() : Float.NaN;
         if (Float.compare(scrollKey, lastScrollKey) != 0
                 || lastDrawnA != s.abPointAMs
@@ -245,22 +321,97 @@ public final class AbLoopWaveformOverlay extends View {
             lastLoopOnly = s.abLoopOnly;
             lastEnabled = s.abLoopEnabled;
             invalidate();
-            if (s.abLoopOnly && s.isAbLoopActive()) {
-                waveformView.invalidate();
+            waveformView.invalidate();
+        }
+    }
+
+    private void clampWaveformScrollIfNeeded(AudioSettingsSnapshot s) {
+        if (idDragViewHolder == 0) return;
+        long dur = resolveDurationMs();
+        float playable = resolvePlayableWidth();
+        if (dur <= 0L || playable <= 0f) return;
+
+        View sv = waveformView.findViewById(idDragViewHolder);
+        if (sv == null) return;
+
+        int minScroll = (int) Math.floor((s.abPointAMs / (double) dur) * playable);
+        int maxScroll = (int) Math.ceil((s.abPointBMs / (double) dur) * playable);
+        if (maxScroll < minScroll) maxScroll = minScroll;
+
+        int cur = sv.getScrollX();
+        if (cur < minScroll) {
+            sv.scrollTo(minScroll, 0);
+        } else if (cur > maxScroll) {
+            sv.scrollTo(maxScroll, 0);
+        }
+    }
+
+    // ------------------------------------------------------------ Tight Waveform Band Bounds & Drawing
+
+    private void computeWaveformBand() {
+        int h = getHeight();
+        bandTop = 0f;
+        bandBottom = h;
+        if (h <= 0) return;
+
+        View progress = idWaveformProgress != 0 ? waveformView.findViewById(idWaveformProgress) : null;
+        View leftWf = idWaveformLeft != 0 ? waveformView.findViewById(idWaveformLeft) : null;
+
+        // Case 1: waveform_progress itself only wraps the bar area.
+        if (progress != null && progress.getHeight() > 0 && progress.getHeight() < h * 0.55f) {
+            bandTop = progress.getTop();
+            bandBottom = progress.getBottom();
+            return;
+        }
+
+        // Case 2: waveform_left is tightly fitted inside progress.
+        if (leftWf != null && leftWf.getHeight() > 0 && leftWf.getHeight() < h * 0.55f) {
+            float topOff = progress != null ? progress.getTop() : 0f;
+            bandTop = topOff + leftWf.getTop();
+            bandBottom = topOff + leftWf.getBottom();
+            return;
+        }
+
+        // Case 3: full-height WaveformView with bars anchored at the bottom around baseline/pivotY.
+        if (leftWf != null && leftWf.getPivotY() > 0f) {
+            float py = leftWf.getPivotY();
+            if (py > h * 0.50f && py < h) {
+                float topOff = (progress != null ? progress.getTop() : 0f) + leftWf.getTop();
+                float baseLine = topOff + py;
+                bandTop = Math.max(0f, baseLine - 80f * density);
+                bandBottom = Math.min(h, baseLine + 40f * density);
+                return;
+            }
+            if (py > 20f * density && py < h * 0.35f) {
+                bandBottom = h;
+                bandTop = Math.max(0f, h - py * 1.62f);
+                return;
             }
         }
+
+        // Safe default matching SoundCloud's bottom waveform bar height (~122dp).
+        bandBottom = h;
+        bandTop = Math.max(0f, h - 122f * density);
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (!isCurrentPage) return;
+        badgeRectA.setEmpty();
+        badgeRectB.setEmpty();
+
+        if (!isActiveForCurrentTrack()) return;
         AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
+        if (!s.abLoopEnabled) return;
         if (s.abPointAMs < 0L && s.abPointBMs < 0L) return;
         if (resolveDurationMs() <= 0L || resolvePlayableWidth() <= 0f) return;
 
         int w = getWidth();
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
+
+        computeWaveformBand();
+        float top = bandTop;
+        float bottom = bandBottom;
 
         boolean hasA = s.abPointAMs >= 0L;
         boolean hasB = s.abPointBMs >= 0L;
@@ -271,72 +422,123 @@ public final class AbLoopWaveformOverlay extends View {
             float l = Math.max(0f, Math.min(xA, xB));
             float r = Math.min(w, Math.max(xA, xB));
             if (r > l) {
-                bandFillPaint.setColor(s.abLoopEnabled ? 0x26FF6214 : 0x14FFFFFF);
-                canvas.drawRect(l, 0f, r, h, bandFillPaint);
-                edgeLinePaint.setColor(s.abLoopEnabled ? ACCENT : 0x88FFFFFF);
-                edgeLinePaint.setStrokeWidth(1.5f * density);
-                canvas.drawLine(l, 1f * density, r, 1f * density, edgeLinePaint);
-                canvas.drawLine(l, h - 1f * density, r, h - 1f * density, edgeLinePaint);
+                canvas.drawRect(l, top, r, bottom, bandFillPaint);
+                canvas.drawLine(l, top, r, top, bracketPaint);
+                canvas.drawLine(l, bottom - 0.8f * density, r, bottom - 0.8f * density, bracketPaint);
             }
         }
 
-        int markerColor = s.abLoopEnabled ? ACCENT : 0xAAFFFFFF;
-        edgeLinePaint.setColor(markerColor);
-        edgeLinePaint.setStrokeWidth(2.0f * density);
-        badgeBgPaint.setColor(markerColor);
+        // Spread badges gently outward only when A and B are closer than ~28dp so both stay grabbable.
+        float biasA = 0f;
+        float biasB = 0f;
+        if (hasA && hasB && Math.abs(xB - xA) < 28f * density) {
+            float half = (28f * density - Math.abs(xB - xA)) * 0.5f;
+            biasA = -half;
+            biasB = half;
+        }
 
-        if (hasA) drawMarker(canvas, xA, h, "A", s.abPointAMs, draggingHandle == 1);
-        if (hasB) drawMarker(canvas, xB, h, "B", s.abPointBMs, draggingHandle == 2);
+        if (hasA && draggingHandle != 1) {
+            drawMarker(canvas, xA, biasA, top, bottom, "A", s.abPointAMs, false, badgeRectA);
+        }
+        if (hasB && draggingHandle != 2) {
+            drawMarker(canvas, xB, biasB, top, bottom, "B", s.abPointBMs, false, badgeRectB);
+        }
+        // Draw actively dragged handle on top with live timestamp tooltip.
+        if (hasA && draggingHandle == 1) {
+            drawMarker(canvas, xA, biasA, top, bottom, "A", s.abPointAMs, true, badgeRectA);
+        }
+        if (hasB && draggingHandle == 2) {
+            drawMarker(canvas, xB, biasB, top, bottom, "B", s.abPointBMs, true, badgeRectB);
+        }
     }
 
-    private void drawMarker(Canvas canvas, float x, int h, String label, long ms, boolean showTip) {
-        if (x < -24f * density || x > getWidth() + 24f * density) return;
-        canvas.drawLine(x, 0f, x, h, edgeLinePaint);
+    private void drawMarker(
+            Canvas canvas, float x, float badgeBiasX,
+            float top, float bottom, String label, long ms,
+            boolean showTip, RectF outBadgeRect
+    ) {
+        int w = getWidth();
+        if (x < -30f * density || x > w + 30f * density) return;
 
-        float bw = 18f * density;
-        float bh = 16f * density;
-        float left = Math.max(1f * density, Math.min(getWidth() - bw - 1f * density, x - bw * 0.5f));
-        badgeRect.set(left, 2f * density, left + bw, 2f * density + bh);
-        canvas.drawRoundRect(badgeRect, 5f * density, 5f * density, badgeBgPaint);
+        // Vertical line tightly spanning only the waveform bars [top..bottom], with dark halo for white covers.
+        canvas.drawLine(x, top, x, bottom, lineHaloPaint);
+        canvas.drawLine(x, top, x, bottom, linePaint);
+
+        float bw = 24f * density;
+        float bh = 22f * density;
+        float pointerH = 5f * density;
+        float halfPtr = 4f * density;
+
+        float bxCenter = x + badgeBiasX;
+        float left = Math.max(2f * density, Math.min(w - bw - 2f * density, bxCenter - bw * 0.5f));
+        float bBottom = Math.max(bh + 2f * density, top - pointerH);
+        float bTop = bBottom - bh;
+
+        outBadgeRect.set(left, bTop, left + bw, bBottom);
+
+        // Pointer triangle touching exact sample coordinate x on top of the waveform.
+        tipPath.reset();
+        float pLeft = Math.max(outBadgeRect.left + 3f * density, Math.min(outBadgeRect.right - 3f * density, x) - halfPtr);
+        float pRight = Math.min(outBadgeRect.right - 3f * density, Math.max(outBadgeRect.left + 3f * density, x) + halfPtr);
+        tipPath.moveTo(pLeft, bBottom - 1f * density);
+        tipPath.lineTo(pRight, bBottom - 1f * density);
+        tipPath.lineTo(x, Math.max(bBottom + 1f * density, top));
+        tipPath.close();
+
+        canvas.drawPath(tipPath, badgeBgPaint);
+        canvas.drawRoundRect(outBadgeRect, 6f * density, 6f * density, badgeBgPaint);
+        canvas.drawRoundRect(outBadgeRect, 6f * density, 6f * density, badgeStrokePaint);
 
         Paint.FontMetrics fm = badgeTextPaint.getFontMetrics();
-        float textY = badgeRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
-        canvas.drawText(label, badgeRect.centerX(), textY, badgeTextPaint);
+        float textY = outBadgeRect.centerY() - (fm.ascent + fm.descent) * 0.5f;
+        canvas.drawText(label, outBadgeRect.centerX(), textY, badgeTextPaint);
 
         if (showTip) {
             String txt = formatTimeCompact(ms);
-            float tw = badgeTextPaint.measureText(txt) + 10f * density;
-            float th = 18f * density;
-            float tx = Math.max(2f * density, Math.min(getWidth() - tw - 2f * density, x - tw * 0.5f));
-            float ty = badgeRect.bottom + 4f * density;
+            float tw = badgeTextPaint.measureText(txt) + 14f * density;
+            float th = 22f * density;
+            float tx = Math.max(4f * density, Math.min(w - tw - 4f * density, outBadgeRect.centerX() - tw * 0.5f));
+            float ty = Math.max(4f * density, outBadgeRect.top - th - 6f * density);
             tipRect.set(tx, ty, tx + tw, ty + th);
-            canvas.drawRoundRect(tipRect, 6f * density, 6f * density, tipBgPaint);
+            canvas.drawRoundRect(tipRect, 7f * density, 7f * density, tipBgPaint);
+            canvas.drawRoundRect(tipRect, 7f * density, 7f * density, tipStrokePaint);
             canvas.drawText(txt, tipRect.centerX(),
                     tipRect.centerY() - (fm.ascent + fm.descent) * 0.5f, badgeTextPaint);
         }
     }
 
-    // ------------------------------------------------------------ Handle dragging
+    // ------------------------------------------------------------ Handle dragging (STRICTLY badge-only)
+
+    private boolean hitsBadge(RectF badge, float x, float y) {
+        if (badge.isEmpty()) return false;
+        float pad = 6f * density;
+        hitRect.set(badge.left - pad, badge.top - pad, badge.right + pad, badge.bottom + pad);
+        return hitRect.contains(x, y);
+    }
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
-        if (!isCurrentPage) return false;
+        if (!isActiveForCurrentTrack()) return false;
         AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
+        if (!s.abLoopEnabled) return false;
         if (s.abPointAMs < 0L && s.abPointBMs < 0L) return false;
-        long dur = resolveDurationMs();
-        if (dur <= 0L || resolvePlayableWidth() <= 0f) return false;
+        if (resolveDurationMs() <= 0L || resolvePlayableWidth() <= 0f) return false;
 
         int action = ev.getActionMasked();
         float x = ev.getX();
+        float y = ev.getY();
 
         if (action == MotionEvent.ACTION_DOWN) {
-            float hitSlop = 22f * density;
-            float dA = s.abPointAMs >= 0L ? Math.abs(x - timeToX(s.abPointAMs)) : Float.MAX_VALUE;
-            float dB = s.abPointBMs >= 0L ? Math.abs(x - timeToX(s.abPointBMs)) : Float.MAX_VALUE;
-            if (Math.min(dA, dB) > hitSlop) {
+            boolean hitA = hitsBadge(badgeRectA, x, y);
+            boolean hitB = hitsBadge(badgeRectB, x, y);
+            if (!hitA && !hitB) {
                 return false;
             }
-            draggingHandle = dA <= dB ? 1 : 2;
+            if (hitA && hitB) {
+                draggingHandle = Math.abs(x - badgeRectA.centerX()) <= Math.abs(x - badgeRectB.centerX()) ? 1 : 2;
+            } else {
+                draggingHandle = hitA ? 1 : 2;
+            }
             disallowAllParents(true);
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             invalidate();
@@ -350,7 +552,6 @@ public final class AbLoopWaveformOverlay extends View {
             AudioSettingsSnapshot cur = AudioProfileStore.getActiveSettings();
             if (draggingHandle == 1) {
                 if (cur.abPointBMs >= 0L && newMs > cur.abPointBMs) {
-                    // Swap A <-> B cleanly while keeping finger attached to the crossed handle.
                     draggingHandle = 2;
                     AbLoopController.setPoints(cur.abPointBMs, newMs);
                 } else {
@@ -372,6 +573,9 @@ public final class AbLoopWaveformOverlay extends View {
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             draggingHandle = 0;
             disallowAllParents(false);
+            if (s.abLoopOnly) {
+                clampWaveformScrollIfNeeded(AudioProfileStore.getActiveSettings());
+            }
             invalidate();
             return true;
         }
@@ -391,7 +595,20 @@ public final class AbLoopWaveformOverlay extends View {
 
     private long resolveDurationMs() {
         long d = AbLoopController.getDurationMs();
-        return d > 0L ? d : pageDurationMs;
+        if (d > 0L) return d;
+        if (pageDurationMs > 0L) return pageDurationMs;
+        Object base = PlaybackBridge.getActiveBaseExo();
+        if (base != null) {
+            Object exo = PlaybackBridge.getExoPlayerFromBase(base);
+            if (exo != null) {
+                long exoDur = PlaybackBridge.getExoDuration(exo);
+                if (exoDur > 0L) {
+                    AbLoopController.onTrackDurationKnown(exoDur);
+                    return exoDur;
+                }
+            }
+        }
+        return 0L;
     }
 
     private float readEffectiveScrollX() {

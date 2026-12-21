@@ -158,11 +158,12 @@ public final class PlaybackBridge {
         applySpeedAndPitchToBase(baseExoPlayer, true);
     }
 
-    public static void onSeek(Object baseExoPlayer, long posMs) {
+    public static long clampAndNotifySeek(Object baseExoPlayer, long posMs) {
         if (baseExoPlayer != null) {
-            AbLoopController.onSeek(baseExoPlayer, posMs);
             CrossfadeController.onSeek(baseExoPlayer);
+            return AbLoopController.clampAndNotifySeek(baseExoPlayer, posMs);
         }
+        return posMs;
     }
 
     public static void onPause(Object baseExoPlayer) {
@@ -222,13 +223,14 @@ public final class PlaybackBridge {
             Object item = extractTrackItem(playerTrackState);
             boolean isCurrent = extractIsCurrentTrack(playerTrackState);
             long dur = item != null ? extractTrackDuration(item) : 0L;
+            String urn = item != null ? extractTrackUrn(item) : null;
             if (isCurrent && item != null) {
                 String title = extractTrackTitle(item);
                 if (title != null && !title.trim().isEmpty()) {
                     AudioProfileStore.setCurrentTrackTitle(title.trim());
                 }
             }
-            AbLoopWaveformOverlay.attachToPage(pageView, isCurrent, dur);
+            AbLoopWaveformOverlay.attachToPage(pageView, isCurrent, dur, urn);
         } catch (Throwable ignored) {
         }
     }
@@ -500,6 +502,10 @@ public final class PlaybackBridge {
     }
 
     public static void emitPlaybackEnded(Object baseExoPlayer) {
+        if (baseExoPlayer != null) System.identityHashCode(baseExoPlayer);
+    }
+
+    public static void emitPlayerReady(Object baseExoPlayer) {
         if (baseExoPlayer != null) System.identityHashCode(baseExoPlayer);
     }
 
