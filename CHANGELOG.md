@@ -1,3 +1,10 @@
+## [1.12.0-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.11...v1.12.0-dev.12) (2026-12-21)
+
+### 🐛 Bug Fixes
+
+* liqud glass update new gestures ([6c0616f](https://github.com/2kshoka/morphe-patches/commit/6c0616ff5acb4fc5fb4f8c8fb8a1ae287fb8dddc))
+* update liquid glass and new gestures ([06c6fec](https://github.com/2kshoka/morphe-patches/commit/06c6fec94c3075d51881eeb6e1c9a12bae586825))
+
 ## [1.12.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.10...v1.12.0-dev.11) (2026-12-20)
 
 ### 🐛 Bug Fixes

@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-20T23:52:30",
-  "description": "## [1.12.0-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.10...v1.12.0-dev.11) (2026-12-20)\n\n### 🐛 Bug Fixes\n\n* glass 2 ([74c8fcc](https://github.com/2kshoka/morphe-patches/commit/74c8fcc0477333e5d54149b4955608866c25de77))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.11/patches-1.12.0-dev.11.mpp",
+  "created_at": "2026-12-21T11:39:50",
+  "description": "## [1.12.0-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.11...v1.12.0-dev.12) (2026-12-21)\n\n### 🐛 Bug Fixes\n\n* liqud glass update new gestures ([6c0616f](https://github.com/2kshoka/morphe-patches/commit/6c0616ff5acb4fc5fb4f8c8fb8a1ae287fb8dddc))\n* update liquid glass and new gestures ([06c6fec](https://github.com/2kshoka/morphe-patches/commit/06c6fec94c3075d51881eeb6e1c9a12bae586825))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.12/patches-1.12.0-dev.12.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.11",
+  "version": "1.12.0-dev.12",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
