@@ -16,7 +16,6 @@ import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
-import android.graphics.CornerPathEffect;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -100,8 +99,8 @@ public final class LiquidGlassTabBar {
     private static final long INSTALL_BOOST_MS = 900L;
 
     private static final float SWIPE_NEXT_TRIGGER_DP = 46f;
-    private static final float SWIPE_NAV_GUARD_DP = 4f;
-    private static final float SWIPE_MAX_PULL_DP = 11f;
+    private static final float SWIPE_NAV_GUARD_DP = 1.5f;
+    private static final float SWIPE_MAX_PULL_DP = 18f;
     private static final long MINI_LONG_PRESS_MS = 380L;
     private static final long MINI_HOLD_SCALE_DELAY_MS = 95L;
 
@@ -394,86 +393,6 @@ public final class LiquidGlassTabBar {
         return sb.toString();
     }
 
-    /** Floating glass Play Next badge + progress ring shown while pulling the mini-player downward. */
-    private static final class PlayNextBadgeView extends View {
-        private final float density;
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF oval = new RectF();
-        private final Path tri = new Path();
-        private float progress = 0f;
-        private boolean armed = false;
-        private boolean dark = true;
-
-        PlayNextBadgeView(Context ctx, float density) {
-            super(ctx);
-            this.density = density;
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            bgPaint.setStyle(Paint.Style.FILL);
-            rimPaint.setStyle(Paint.Style.STROKE);
-            rimPaint.setStrokeWidth(1.0f * density);
-            trackPaint.setStyle(Paint.Style.STROKE);
-            trackPaint.setStrokeWidth(2.2f * density);
-            arcPaint.setStyle(Paint.Style.STROKE);
-            arcPaint.setStrokeCap(Paint.Cap.ROUND);
-            arcPaint.setStrokeWidth(2.2f * density);
-            iconPaint.setStyle(Paint.Style.STROKE);
-            iconPaint.setStrokeCap(Paint.Cap.ROUND);
-            iconPaint.setStrokeJoin(Paint.Join.ROUND);
-            iconPaint.setStrokeWidth(1.85f * density);
-        }
-
-        void update(float progress, boolean armed, boolean dark) {
-            this.progress = Math.max(0f, Math.min(1f, progress));
-            this.armed = armed;
-            this.dark = dark;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            float w = getWidth();
-            float h = getHeight();
-            if (w <= 0f || h <= 0f) return;
-            float cx = w * 0.5f;
-            float cy = h * 0.5f;
-            float r = Math.min(w, h) * 0.5f - 2.0f * density;
-
-            bgPaint.setColor(armed ? 0xEBFF5500 : (dark ? 0xD41C1C22 : 0xE6F4F6FC));
-            rimPaint.setColor(armed ? 0x99FFFFFF : (dark ? 0x52FFFFFF : 0x26000000));
-            canvas.drawCircle(cx, cy, r, bgPaint);
-            canvas.drawCircle(cx, cy, r, rimPaint);
-
-            float ringR = r - 1.5f * density;
-            oval.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
-            trackPaint.setColor(armed ? 0x44FFFFFF : (dark ? 0x28FFFFFF : 0x1A000000));
-            canvas.drawCircle(cx, cy, ringR, trackPaint);
-            if (progress > 0.01f) {
-                arcPaint.setColor(armed ? 0xFFFFFFFF : 0xFFFF6D26);
-                canvas.drawArc(oval, -90f, 360f * progress, false, arcPaint);
-            }
-
-            int fg = armed ? 0xFFFFFFFF : (dark ? 0xF0FFFFFF : 0xE016181E);
-            iconPaint.setColor(fg);
-            float d = density;
-            // Compact "Play Next" glyph: two queue lines + small forward arrow.
-            canvas.drawLine(cx - 5.2f * d, cy - 3.6f * d, cx + 1.5f * d, cy - 3.6f * d, iconPaint);
-            canvas.drawLine(cx - 5.2f * d, cy + 0.2f * d, cx + 1.0f * d, cy + 0.2f * d, iconPaint);
-            canvas.drawLine(cx - 5.2f * d, cy + 4.0f * d, cx - 1.0f * d, cy + 4.0f * d, iconPaint);
-            tri.reset();
-            tri.moveTo(cx + 2.6f * d, cy + 1.0f * d);
-            tri.lineTo(cx + 6.4f * d, cy + 3.6f * d);
-            tri.lineTo(cx + 2.6f * d, cy + 6.2f * d);
-            tri.close();
-            iconPaint.setStyle(Paint.Style.FILL);
-            canvas.drawPath(tri, iconPaint);
-            iconPaint.setStyle(Paint.Style.STROKE);
-        }
-    }
-
     /** Bold centered "+" glyph inside a clean 54x38dp frosted glass pill. */
     private static final class PlusIconDrawable extends Drawable {
         final boolean dark;
@@ -700,7 +619,7 @@ public final class LiquidGlassTabBar {
         private final Paint discRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint glyphFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF ringRect = new RectF(), barRectA = new RectF(), barRectB = new RectF();
-        private final Path pathA = new Path(), pathB = new Path();
+        private final Path pathA = new Path(), pathB = new Path(), playPath = new Path();
         private float lastCx = -1f, lastCy = -1f, lastRingR = -1f, lastDiscR = -1f, lastGlyphD = -1f;
         private boolean lastDark = true;
 
@@ -727,9 +646,7 @@ public final class LiquidGlassTabBar {
             discFillPaint.setStyle(Paint.Style.FILL);
             discRimPaint.setStyle(Paint.Style.STROKE);
             discRimPaint.setStrokeWidth(0.65f * density);
-            CornerPathEffect cpe = new CornerPathEffect(1.6f * density);
             glyphFillPaint.setStyle(Paint.Style.FILL);
-            glyphFillPaint.setPathEffect(cpe);
         }
 
         void setPlaying(boolean playing, boolean animate) {
@@ -838,32 +755,65 @@ public final class LiquidGlassTabBar {
             float t = morphT;
             canvas.save();
             canvas.translate(cx, cy);
-            if (t >= 0.99f) {
-                float outerX = 5.2f * d, innerX = 1.5f * d, halfH = 6.6f * d, corner = 1.7f * d;
+            float r = 7.8f * d;
+            float h = 6.755f * d;
+            float bx = -3.9f * d;
+            float tx = r;
+            float u = 0.185f;
+            float crL = 2.5f * d;
+            float dxSide = tx - bx;
+
+            float pTopInX = bx + dxSide * u, pTopInY = -h + h * u;
+            float pTipTopX = tx - dxSide * u, pTipTopY = -h * u;
+            float pTipCtrlX = (pTipTopX + tx) * 0.5f, pTipCtrlY = pTipTopY * 0.5f;
+            float pTipMidX = pTipCtrlX;
+            float pTipBotX = pTipTopX, pTipBotY = -pTipTopY;
+            float pTipBotCtrlX = pTipCtrlX, pTipBotCtrlY = -pTipTopY * 0.5f;
+            float pBotInX = pTopInX, pBotInY = -pTopInY;
+
+            if (t <= 0.005f) {
+                playPath.reset();
+                playPath.moveTo(bx, -(h - crL));
+                playPath.quadTo(bx, -h, pTopInX, pTopInY);
+                playPath.lineTo(pTipTopX, pTipTopY);
+                playPath.quadTo(tx, 0f, pTipBotX, pTipBotY);
+                playPath.lineTo(pBotInX, pBotInY);
+                playPath.quadTo(bx, h, bx, h - crL);
+                playPath.close();
+                canvas.drawPath(playPath, glyphFillPaint);
+            } else if (t >= 0.995f) {
+                float outerX = 5.2f * d, innerX = 1.5f * d, halfH = 6.6f * d, c = 1.65f * d;
                 barRectA.set(-outerX, -halfH, -innerX, halfH);
                 barRectB.set(innerX, -halfH, outerX, halfH);
-                canvas.drawRoundRect(barRectA, corner, corner, glyphFillPaint);
-                canvas.drawRoundRect(barRectB, corner, corner, glyphFillPaint);
+                canvas.drawRoundRect(barRectA, c, c, glyphFillPaint);
+                canvas.drawRoundRect(barRectB, c, c, glyphFillPaint);
             } else {
-                float triBack = -4.3f * d, triTip = 6.9f * d, triHalfH = 6.8f * d;
-                float slope = triHalfH / (triTip - triBack), midX = (triBack + triTip) * 0.5f, ov = 1.1f * d;
-                float edgeR = triHalfH - (midX + ov - triBack) * slope;
-                float edgeL = triHalfH - (midX - ov - triBack) * slope;
-                float tipHalf = 0.9f * d, tipX = triBack + (triTip - triBack) * (1f - tipHalf / triHalfH);
-                float outerX = 5.2f * d, innerX = 1.5f * d, halfH = 6.6f * d;
+                float outerX = 5.2f * d, innerX = 1.5f * d, halfH = 6.6f * d, c = 1.65f * d;
+                float midX = (bx + tx) * 0.5f;
+                float ov = 1.2f * d;
+                float xA = midX + ov, yA = h * (tx - xA) / dxSide;
+                float xB = midX - ov, yB = h * (tx - xB) / dxSide;
 
                 pathA.reset();
-                pathA.moveTo(lerp(triBack, -outerX, t), lerp(-triHalfH, -halfH, t));
-                pathA.lineTo(lerp(midX + ov, -innerX, t), lerp(-edgeR, -halfH, t));
-                pathA.lineTo(lerp(midX + ov, -innerX, t), lerp(edgeR, halfH, t));
-                pathA.lineTo(lerp(triBack, -outerX, t), lerp(triHalfH, halfH, t));
+                pathA.moveTo(lerp(bx, -outerX, t), lerp(-(h - crL), -halfH + c, t));
+                pathA.quadTo(lerp(bx, -outerX, t), lerp(-h, -halfH, t), lerp(pTopInX, -outerX + c, t), lerp(pTopInY, -halfH, t));
+                pathA.lineTo(lerp(xA, -innerX - c, t), lerp(-yA, -halfH, t));
+                pathA.quadTo(lerp(xA, -innerX, t), lerp(-yA, -halfH, t), lerp(xA, -innerX, t), lerp(-yA, -halfH + c, t));
+                pathA.lineTo(lerp(xA, -innerX, t), lerp(yA, halfH - c, t));
+                pathA.quadTo(lerp(xA, -innerX, t), lerp(yA, halfH, t), lerp(xA, -innerX - c, t), lerp(yA, halfH, t));
+                pathA.lineTo(lerp(pBotInX, -outerX + c, t), lerp(pBotInY, halfH, t));
+                pathA.quadTo(lerp(bx, -outerX, t), lerp(h, halfH, t), lerp(bx, -outerX, t), lerp(h - crL, halfH - c, t));
                 pathA.close();
 
                 pathB.reset();
-                pathB.moveTo(lerp(midX - ov, innerX, t), lerp(-edgeL, -halfH, t));
-                pathB.lineTo(lerp(tipX, outerX, t), lerp(-tipHalf, -halfH, t));
-                pathB.lineTo(lerp(tipX, outerX, t), lerp(tipHalf, halfH, t));
-                pathB.lineTo(lerp(midX - ov, innerX, t), lerp(edgeL, halfH, t));
+                pathB.moveTo(lerp(xB, innerX, t), lerp(-yB, -halfH + c, t));
+                pathB.quadTo(lerp(xB, innerX, t), lerp(-yB, -halfH, t), lerp(xB, innerX + c, t), lerp(-yB, -halfH, t));
+                pathB.lineTo(lerp(pTipTopX, outerX - c, t), lerp(pTipTopY, -halfH, t));
+                pathB.quadTo(lerp(pTipCtrlX, outerX, t), lerp(pTipCtrlY, -halfH, t), lerp(pTipMidX, outerX, t), lerp(0f, -halfH + c, t));
+                pathB.lineTo(lerp(pTipMidX, outerX, t), lerp(0f, halfH - c, t));
+                pathB.quadTo(lerp(pTipBotCtrlX, outerX, t), lerp(pTipBotCtrlY, halfH, t), lerp(pTipBotX, outerX - c, t), lerp(pTipBotY, halfH, t));
+                pathB.lineTo(lerp(xB, innerX + c, t), lerp(yB, halfH, t));
+                pathB.quadTo(lerp(xB, innerX, t), lerp(yB, halfH, t), lerp(xB, innerX, t), lerp(yB, halfH - c, t));
                 pathB.close();
 
                 canvas.drawPath(pathA, glyphFillPaint);
@@ -1154,7 +1104,6 @@ public final class LiquidGlassTabBar {
         private boolean miniThresholdCrossed = false;
         private boolean miniHoldCompressed = false;
         private ValueAnimator miniBounceAnim;
-        private PlayNextBadgeView playNextBadge;
         private TextView toastPillView;
         private final Runnable toastHideRunnable = this::hideMiniToast;
 
@@ -1306,71 +1255,6 @@ public final class LiquidGlassTabBar {
             return root instanceof ViewGroup ? (ViewGroup) root : null;
         }
 
-        private void ensurePlayNextBadge(View page) {
-            ViewGroup host = getOverlayHost();
-            if (host == null) return;
-            int size = dp(36f);
-            if (playNextBadge == null) {
-                playNextBadge = new PlayNextBadgeView(host.getContext(), density);
-                playNextBadge.setElevation(dpf(60f));
-                playNextBadge.setVisibility(View.GONE);
-                playNextBadge.setAlpha(0f);
-            }
-            if (playNextBadge.getParent() != host) {
-                if (playNextBadge.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) playNextBadge.getParent()).removeView(playNextBadge);
-                }
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
-                host.addView(playNextBadge, lp);
-            }
-            page.getLocationOnScreen(tmpLocMini);
-            host.getLocationOnScreen(tmpLoc2);
-            float cx = (tmpLocMini[0] - tmpLoc2[0]) + page.getWidth() * 0.5f;
-            float topY = (tmpLocMini[1] - tmpLoc2[1]) - page.getTranslationY();
-            playNextBadge.setX(cx - size * 0.5f);
-            playNextBadge.setY(topY - size - dpf(6f));
-        }
-
-        private void updatePlayNextBadge(View page, float progress, boolean armed, boolean justCrossed) {
-            ensurePlayNextBadge(page);
-            if (playNextBadge == null) return;
-            playNextBadge.update(progress, armed, isDarkTheme());
-            if (playNextBadge.getVisibility() != View.VISIBLE) {
-                playNextBadge.setVisibility(View.VISIBLE);
-                playNextBadge.setScaleX(0.6f);
-                playNextBadge.setScaleY(0.6f);
-            }
-            float p = Math.max(0f, Math.min(1f, progress));
-            playNextBadge.setAlpha(Math.min(1f, p * 1.6f));
-            playNextBadge.setTranslationY((1f - p) * dpf(14f));
-            if (justCrossed) {
-                playNextBadge.animate().cancel();
-                playNextBadge.animate().scaleX(1.18f).scaleY(1.18f).setDuration(130L)
-                        .setInterpolator(new OvershootInterpolator(2.8f))
-                        .withEndAction(() -> {
-                            if (playNextBadge != null && miniMode == MINI_MODE_SWIPE_DOWN) {
-                                playNextBadge.animate().scaleX(1.04f).scaleY(1.04f).setDuration(90L).start();
-                            }
-                        }).start();
-            } else if (!armed) {
-                float s = 0.72f + 0.28f * p;
-                playNextBadge.setScaleX(s);
-                playNextBadge.setScaleY(s);
-            }
-        }
-
-        private void hidePlayNextBadge() {
-            if (playNextBadge == null || playNextBadge.getVisibility() != View.VISIBLE) return;
-            playNextBadge.animate().cancel();
-            playNextBadge.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f)
-                    .translationY(dpf(10f)).setDuration(180L)
-                    .withEndAction(() -> {
-                        if (playNextBadge != null && miniMode != MINI_MODE_SWIPE_DOWN) {
-                            playNextBadge.setVisibility(View.GONE);
-                        }
-                    }).start();
-        }
-
         private void showMiniToast(View page) {
             ViewGroup host = getOverlayHost();
             if (host == null) return;
@@ -1451,8 +1335,8 @@ public final class LiquidGlassTabBar {
             final float startSx = page.getScaleX();
             final float startSy = page.getScaleY();
             miniBounceAnim = ValueAnimator.ofFloat(0f, 1f);
-            miniBounceAnim.setDuration(300L);
-            miniBounceAnim.setInterpolator(new OvershootInterpolator(2.6f));
+            miniBounceAnim.setDuration(260L);
+            miniBounceAnim.setInterpolator(new OvershootInterpolator(1.35f));
             miniBounceAnim.addUpdateListener(anim -> {
                 float f = (Float) anim.getAnimatedValue();
                 page.setScaleX(startSx + (1f - startSx) * f);
@@ -1476,10 +1360,12 @@ public final class LiquidGlassTabBar {
             final float startTy = page.getTranslationY();
             final float startSx = page.getScaleX();
             final float startSy = page.getScaleY();
+            final MiniPlayerGlassDrawable md = miniDrawables.get(page);
+            final float startGlow = md != null ? md.pullGlow : 0f;
             miniBounceAnim = ValueAnimator.ofFloat(0f, 1f);
-            miniBounceAnim.setDuration(triggeredSuccess ? 420L : 340L);
-            // Overshoot returns past 0 strictly upward (negative Y), never downward into the navbar.
-            miniBounceAnim.setInterpolator(new OvershootInterpolator(triggeredSuccess ? 2.8f : 2.1f));
+            miniBounceAnim.setDuration(triggeredSuccess ? 320L : 260L);
+            // Мягкий невысокий bounce вверх без провала к навбару.
+            miniBounceAnim.setInterpolator(new OvershootInterpolator(triggeredSuccess ? 1.15f : 0.85f));
             miniBounceAnim.addUpdateListener(anim -> {
                 float f = (Float) anim.getAnimatedValue();
                 float ty = startTy * (1f - f);
@@ -1487,6 +1373,7 @@ public final class LiquidGlassTabBar {
                 page.setTranslationY(ty);
                 page.setScaleX(startSx + (1f - startSx) * f);
                 page.setScaleY(startSy + (1f - startSy) * f);
+                if (md != null) md.pullGlow = startGlow * Math.max(0f, 1f - f);
                 miniBackdropDirty = true;
                 page.invalidate();
             });
@@ -1495,6 +1382,7 @@ public final class LiquidGlassTabBar {
                     page.setTranslationY(0f);
                     page.setScaleX(1f);
                     page.setScaleY(1f);
+                    if (md != null) md.pullGlow = 0f;
                     resetMiniPivotCenter(page);
                     miniBackdropDirty = true;
                     page.invalidate();
@@ -1535,11 +1423,19 @@ public final class LiquidGlassTabBar {
 
         private void detachMiniGestureOverlays() {
             bar.removeCallbacks(toastHideRunnable);
-            if (playNextBadge != null && playNextBadge.getParent() instanceof ViewGroup) {
-                ((ViewGroup) playNextBadge.getParent()).removeView(playNextBadge);
-            }
             if (toastPillView != null && toastPillView.getParent() instanceof ViewGroup) {
                 ((ViewGroup) toastPillView.getParent()).removeView(toastPillView);
+            }
+        }
+
+        private void setMiniPullGlow(View page, float glow) {
+            MiniPlayerGlassDrawable d = miniDrawables.get(page);
+            if (d != null) {
+                float g = Math.max(0f, Math.min(1f, glow));
+                if (Math.abs(d.pullGlow - g) > 0.002f) {
+                    d.pullGlow = g;
+                    page.invalidate();
+                }
             }
         }
 
@@ -1554,6 +1450,7 @@ public final class LiquidGlassTabBar {
                 page.setTranslationX(0f);
                 page.setScaleX(1f);
                 page.setScaleY(1f);
+                setMiniPullGlow(page, 0f);
             }
         }
 
@@ -1627,7 +1524,7 @@ public final class LiquidGlassTabBar {
                     }
                 }
 
-                // Swipe-down active: rubber-band travel strictly clamped above navbar + subtle squish + Play Next badge.
+                // Swipe-down active: rubber-band travel strictly clamped above navbar + subtle squish + glass glow.
                 float pull = Math.max(0f, dy);
                 float rubber = 1f - (float) Math.exp(-pull / dpf(75f));
                 float ty = miniMaxPullPx * rubber;
@@ -1639,10 +1536,8 @@ public final class LiquidGlassTabBar {
 
                 float triggerPx = dpf(SWIPE_NEXT_TRIGGER_DP);
                 float progress = Math.min(1f, pull / triggerPx);
-                boolean justCrossed = false;
                 if (!miniThresholdCrossed && pull >= triggerPx) {
                     miniThresholdCrossed = true;
-                    justCrossed = true;
                     performHaptic(page, Build.VERSION.SDK_INT >= 30
                             ? HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
                             : HapticFeedbackConstants.CLOCK_TICK);
@@ -1652,7 +1547,7 @@ public final class LiquidGlassTabBar {
                         performHaptic(page, HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE);
                     }
                 }
-                updatePlayNextBadge(page, progress, miniThresholdCrossed, justCrossed);
+                setMiniPullGlow(page, progress);
                 return true;
             }
 
@@ -1667,7 +1562,6 @@ public final class LiquidGlassTabBar {
                 miniGesturePage = null;
 
                 if (mode == MINI_MODE_SWIPE_DOWN) {
-                    hidePlayNextBadge();
                     if (action == MotionEvent.ACTION_UP && crossed) {
                         Object qm = QUEUE_MANAGER_REF.get();
                         boolean added = false;
@@ -3238,7 +3132,7 @@ public final class LiquidGlassTabBar {
             for (int i = 0; i < vg.getChildCount(); i++) {
                 View child = vg.getChildAt(i);
                 if (child == bar || child == miniPlayerSheet || child == miniPlayerPill
-                        || child == playNextBadge || child == toastPillView
+                        || child == toastPillView
                         || child.getVisibility() != View.VISIBLE || miniDrawables.containsKey(child) || vg == miniPager) continue;
                 float alpha = child.getAlpha();
                 if (alpha <= 0f || isScrim(child, rootW, rootH)) continue;
@@ -3450,6 +3344,15 @@ public final class LiquidGlassTabBar {
             private int backdropGen = 0, lastRenderedBackdropGen = -1;
             private int lastWinX = Integer.MIN_VALUE, lastWinY = Integer.MIN_VALUE, lastAlphaPct = -1;
             private RenderNode glassNode, backdropNode;
+            private final Paint pullGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private float pullGlow = 0f;
+
+            MiniPlayerGlassDrawable() {
+                pullGlowPaint.setStyle(Paint.Style.FILL);
+                if (Build.VERSION.SDK_INT >= 29) {
+                    pullGlowPaint.setBlendMode(BlendMode.PLUS);
+                }
+            }
 
             @Override public void draw(Canvas canvas) {
                 int saved = canvas.save();
@@ -3503,8 +3406,13 @@ public final class LiquidGlassTabBar {
                 surfacePaint.setColor(dark ? Color.argb(surfAlpha, 18, 18, 22) : Color.argb(surfAlpha, 244, 246, 252));
                 canvas.drawRoundRect(rect, radius, radius, surfacePaint);
                 miniSheen.draw(canvas, rect, radius, dark);
+                if (pullGlow > 0.005f) {
+                    int glowAlpha = Math.round(255f * (dark ? 0.14f : 0.22f) * pullGlow);
+                    pullGlowPaint.setColor(Color.argb(glowAlpha, 255, 255, 255));
+                    canvas.drawRoundRect(rect, radius, radius, pullGlowPaint);
+                }
                 if (!isMiniVisualizerBlocked() && visualizer.draw(canvas, page, rect, radius, density)) page.postInvalidateOnAnimation();
-                miniBloom.draw(canvas, rect, radius, dpf(1f), 0.78f, -45f);
+                miniBloom.draw(canvas, rect, radius, dpf(1f + 0.35f * pullGlow), 0.78f + 0.22f * pullGlow, -45f);
             }
 
             @Override public void setAlpha(int alpha) {}
