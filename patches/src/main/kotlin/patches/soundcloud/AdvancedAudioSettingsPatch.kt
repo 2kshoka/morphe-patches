@@ -558,7 +558,6 @@ private fun BytecodePatchContext.rewriteExoAndPlaybackStubs(bridgeCls: MutableCl
         } else null
     }
 
-    // Dynamically resolve setPlayWhenReady(Z)V from pause(), seekTo(J)V from seek("seek("), getPlaybackState()I from play()
     val pauseMethod = baseDef.methods.single { it.name == "pause" && it.parameterTypes.isEmpty() }
     val setPlayWhenReadyRef = pauseMethod.implementation!!.instructions.firstNotNullOfOrNull { insn ->
         val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
@@ -846,6 +845,24 @@ private fun BytecodePatchContext.rewriteExoAndPlaybackStubs(bridgeCls: MutableCl
     )
 
     bridgeCls.replaceMethodWith(
+        name = "emitPlayerReady",
+        params = listOf(OBJECT),
+        ret = "V",
+        registerCount = 4,
+        smali = """
+            check-cast p0, $baseType
+            iget-object v0, p0, $baseType->${itemField.name}:$playbackItemType
+            if-eqz v0, :skip_emit
+            iget-object v0, p0, $baseType->${listenerField.name}:$eventListenerClsType
+            const/4 v1, 0x1
+            const/4 v2, 0x3
+            invoke-virtual {v0, v1, v2}, $eventListenerClsType->onPlayerStateChanged(ZI)V
+            :skip_emit
+            return-void
+        """.trimIndent(),
+    )
+
+    bridgeCls.replaceMethodWith(
         name = "getBaseFromListener",
         params = listOf(OBJECT),
         ret = OBJECT,
@@ -1043,7 +1060,6 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
     } ?: throw PatchException("DataSourceFactoryProvider.createFactory(MediaItem) not found")
     val dspCreateInsns = dspCreateFactoryMethod.implementation!!.instructions.toList()
 
-    // Resolve offline factory method directly from DataSourceFactoryProvider.a(MediaItem)
     val dspCreateOfflineFactoryRef = dspCreateInsns.firstNotNullOfOrNull { insn ->
         val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
         if (mr != null && mr.definingClass == dsProviderType &&
@@ -1075,8 +1091,6 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
 
     val hlsExtsDef = mutableClassDefBy(hlsCacheExtsType)
 
-    // CacheDataSource$Factory has both createDataSource() and createDataSourceForDownloading().
-    // Resolve the exact createDataSource() call used by HlsCacheExtsKt instead of calling .single().
     val buildCacheDsRef: MethodReference = hlsExtsDef.methods.firstNotNullOfOrNull { m ->
         m.implementation?.instructions?.firstNotNullOfOrNull { insn ->
             val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
@@ -1088,7 +1102,6 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
         it.returnType == cacheDsType && it.parameterTypes.isEmpty() && !AccessFlags.STATIC.isSet(it.accessFlags)
     } ?: throw PatchException("CacheDataSource\$Factory.createDataSource() not found")
 
-    // Match the exact cache-info helper in HlsCacheExtsKt that calls SimpleCache.getCachedBytes(JJString)J.
     val cacheInfoMethod = hlsExtsDef.methods.firstOrNull { m ->
         AccessFlags.STATIC.isSet(m.accessFlags) &&
             m.parameterTypes.map(CharSequence::toString) == listOf(simpleCacheType, STRING) &&
@@ -1124,8 +1137,6 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
         ) mr else null
     } ?: throw PatchException("SimpleCache.getCachedBytes(JJString)J not found")
 
-    // Resolve MediaItem.localConfiguration directly from DataSourceFactoryProvider.a(MediaItem)
-    // to avoid colliding with deprecated playbackProperties if kept by R8.
     val localCfgField = dspCreateInsns.firstNotNullOfOrNull { insn ->
         val fr = (insn as? ReferenceInstruction)?.reference as? FieldReference
         if (insn.opcode == Opcode.IGET_OBJECT && fr != null &&
@@ -1797,7 +1808,13 @@ private fun BytecodePatchContext.hookBaseExoPlayer() {
 
     baseCls.methods.singleOrNull {
         it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf("J")
-    }?.addInstruction(0, "invoke-static/range { p0 .. p2 }, $BRIDGE->onSeek(${OBJECT}J)V")
+    }?.addInstructions(
+        0,
+        """
+            invoke-static/range { p0 .. p2 }, $BRIDGE->clampAndNotifySeek(${OBJECT}J)J
+            move-result-wide p1
+        """.trimIndent(),
+    )
 
     baseCls.methods.singleOrNull { it.name == "pause" && it.parameterTypes.isEmpty() }?.addInstruction(
         0, "invoke-static/range { p0 .. p0 }, $BRIDGE->onPause($OBJECT)V",
