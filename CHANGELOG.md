@@ -1,3 +1,9 @@
+## [1.12.0-dev.18](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.17...v1.12.0-dev.18) (2026-12-21)
+
+### 🐛 Bug Fixes
+
+* morphe ([35e25de](https://github.com/2kshoka/morphe-patches/commit/35e25de6dcface25e98a6fe869de9dc83f7383da))
+
 ## [1.12.0-dev.17](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.16...v1.12.0-dev.17) (2026-12-21)
 
 ### 🐛 Bug Fixes
