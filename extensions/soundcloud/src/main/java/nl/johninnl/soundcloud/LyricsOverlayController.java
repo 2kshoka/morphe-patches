@@ -90,6 +90,11 @@ public final class LyricsOverlayController {
     private ImageView blurFallbackView;
     private View dimScrimView;
     private FrameLayout overlayRoot;
+    private FrameLayout bodyBox;
+    private int lastRootW = -1;
+    private int lastRootH = -1;
+    private final int[] tmpLoc = new int[2];
+    private final int[] sideDockBounds = new int[4]; // [leftRight, leftTop, rightLeft, rightBottom]
     private LinearLayout headerBar;
     private LinearLayout titleCol;
     private LinearLayout toolsRow;
@@ -500,7 +505,7 @@ public final class LyricsOverlayController {
         edLp.leftMargin = dp(5);
         toolsRow.addView(editBtn, edLp);
 
-        FrameLayout bodyBox = new FrameLayout(ctx);
+        bodyBox = new FrameLayout(ctx);
         column.addView(bodyBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -608,6 +613,19 @@ public final class LyricsOverlayController {
         fabLp.rightMargin = dp(18);
         fabLp.bottomMargin = dp(10);
         bodyBox.addView(returnFab, fabLp);
+
+        rootView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int nw = r - l;
+            int nh = b - t;
+            if (nw > 0 && nh > 0 && (nw != lastRootW || nh != lastRootH)) {
+                lastRootW = nw;
+                lastRootH = nh;
+                cachedWaveDeltaY = Float.NaN;
+                if (isOpen()) {
+                    overlayRoot.post(this::updateOverlayMargins);
+                }
+            }
+        });
     }
 
     private LinearLayout createCombinedOffsetPill() {
@@ -1480,8 +1498,10 @@ public final class LyricsOverlayController {
     }
 
     private void updateOverlayMargins() {
-        if (overlayRoot == null || rootView.getHeight() <= 0) return;
+        if (overlayRoot == null || rootView.getHeight() <= 0 || rootView.getWidth() <= 0) return;
 
+        int rootW = rootView.getWidth();
+        int rootH = rootView.getHeight();
         int[] rootLoc = new int[2];
         rootView.getLocationInWindow(rootLoc);
 
@@ -1499,12 +1519,50 @@ public final class LyricsOverlayController {
 
             int closeLeft = closeLoc[0] - rootLoc[0];
             if (closeLeft > 0) {
-                rightSafe = Math.max(rightSafe, rootView.getWidth() - closeLeft + dp(10));
+                rightSafe = Math.max(rightSafe, rootW - closeLeft + dp(10));
             }
         }
 
+        // Detect floating tablet vertical docks (left action pill / right button stack).
+        sideDockBounds[0] = 0;               // leftDockRight
+        sideDockBounds[1] = Integer.MAX_VALUE; // leftDockTop
+        sideDockBounds[2] = rootW;           // rightDockLeft
+        sideDockBounds[3] = 0;               // rightDockBottom
+
+        View scanRoot = overlayRoot.getRootView();
+        if (scanRoot != null) {
+            scanVerticalSideDocks(scanRoot, rootLoc, rootW, rootH, sideDockBounds);
+        }
+        int leftDockRight = sideDockBounds[0];
+        int leftDockTop = sideDockBounds[1];
+        int rightDockLeft = sideDockBounds[2];
+        int rightDockBottom = sideDockBounds[3];
+
+        // Fallback: if player_bottom_bar itself is rendered vertically on the left/right edge.
+        if (bottomBar != null && bottomBar.getVisibility() == View.VISIBLE
+                && bottomBar.getHeight() > bottomBar.getWidth() * 1.5f
+                && bottomBar.getWidth() > 0) {
+            bottomBar.getLocationInWindow(tmpLoc);
+            int l = tmpLoc[0] - rootLoc[0];
+            int t = tmpLoc[1] - rootLoc[1];
+            int r = l + bottomBar.getWidth();
+            int b = t + bottomBar.getHeight();
+            if (r <= rootW * 0.28f) {
+                leftDockRight = Math.max(leftDockRight, r);
+                leftDockTop = Math.min(leftDockTop, t);
+            } else if (l >= rootW * 0.72f) {
+                rightDockLeft = Math.min(rightDockLeft, l);
+                rightDockBottom = Math.max(rightDockBottom, b);
+            }
+        }
+
+        int titleH = titleCol.getHeight() > 0 ? titleCol.getHeight() : dp(44);
+        int headerLeftPad = dp(16);
+        if (leftDockRight > 0 && leftDockTop < topPadding + titleH) {
+            headerLeftPad = Math.max(headerLeftPad, leftDockRight + dp(12));
+        }
         if (headerBar != null) {
-            headerBar.setPadding(dp(16), topPadding, dp(16), dp(4));
+            headerBar.setPadding(headerLeftPad, topPadding, dp(16), dp(4));
         }
         if (titleCol != null) {
             titleCol.setPadding(0, 0, rightSafe, 0);
@@ -1515,22 +1573,42 @@ public final class LyricsOverlayController {
             int[] followLoc = new int[2];
             followTopBtn.getLocationInWindow(followLoc);
             int followCenterY = (followLoc[1] - rootLoc[1]) + followTopBtn.getHeight() / 2;
-            int titleH = titleCol.getHeight() > 0 ? titleCol.getHeight() : dp(44);
             int toolsH = toolsRow.getHeight() > 0 ? toolsRow.getHeight() : dp(32);
             toolsTopMargin = Math.max(dp(4), (followCenterY - toolsH / 2) - (topPadding + titleH));
         }
+        int toolsH = toolsRow != null && toolsRow.getHeight() > 0 ? toolsRow.getHeight() : dp(32);
+        int toolsBottom = topPadding + titleH + toolsTopMargin + toolsH;
         if (toolsRow != null) {
             LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) toolsRow.getLayoutParams();
             if (tlp.topMargin != toolsTopMargin) {
                 tlp.topMargin = toolsTopMargin;
                 toolsRow.setLayoutParams(tlp);
             }
-            toolsRow.setPadding(0, 0, rightSafe, dp(2));
+            int toolsLeftPad = (leftDockRight > 0 && leftDockTop < toolsBottom)
+                    ? Math.max(0, leftDockRight + dp(12) - headerLeftPad)
+                    : 0;
+            toolsRow.setPadding(toolsLeftPad, 0, rightSafe, dp(2));
         }
 
-        int bottomLimit = computeShrunkenWaveformVisualTop();
+        // Shift lyrics bodyBox (ScrollView + statusBox + centerGuideLine + FAB) clear of vertical side docks.
+        if (bodyBox != null && bodyBox.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            // linesContainer already has 20dp inner horizontal padding -> leave a balanced ~16dp gap past dock.
+            int bodyLeftMargin = leftDockRight > 0 ? Math.max(0, leftDockRight - dp(4)) : 0;
+            int bodyRightMargin = 0;
+            if (rightDockLeft < rootW && rightDockBottom > toolsBottom && rootW > dp(560)) {
+                bodyRightMargin = Math.max(0, (rootW - rightDockLeft) - dp(4));
+            }
+            ViewGroup.MarginLayoutParams blp = (ViewGroup.MarginLayoutParams) bodyBox.getLayoutParams();
+            if (blp.leftMargin != bodyLeftMargin || blp.rightMargin != bodyRightMargin) {
+                blp.leftMargin = bodyLeftMargin;
+                blp.rightMargin = bodyRightMargin;
+                bodyBox.setLayoutParams(blp);
+            }
+        }
+
+        int bottomLimit = computeShrunkenWaveformVisualTop(rootLoc, rootH);
         int bottomMargin = bottomLimit > 0
-                ? Math.max(dp(80), rootView.getHeight() - bottomLimit + dp(8))
+                ? Math.max(dp(80), rootH - bottomLimit + dp(10))
                 : dp(140);
 
         ViewGroup.LayoutParams lp = overlayRoot.getLayoutParams();
@@ -1544,24 +1622,79 @@ public final class LyricsOverlayController {
         }
     }
 
-    private int computeShrunkenWaveformVisualTop() {
-        if (rootView.getHeight() <= 0) return 0;
-        int[] rootLoc = new int[2];
-        rootView.getLocationInWindow(rootLoc);
-
-        int bottomBarTop;
-        if (bottomBar != null && bottomBar.getVisibility() == View.VISIBLE && bottomBar.getHeight() > 0) {
-            int[] barLoc = new int[2];
-            bottomBar.getLocationInWindow(barLoc);
-            bottomBarTop = (barLoc[1] - rootLoc[1]) - dp(10);
-        } else {
-            bottomBarTop = rootView.getHeight() - dp(68);
+    private void scanVerticalSideDocks(View node, int[] rootLoc, int rootW, int rootH, int[] outBounds) {
+        if (node == null || node.getVisibility() != View.VISIBLE || node.getAlpha() < 0.2f) return;
+        if (node == blurFallbackView || node == dimScrimView || node == overlayRoot
+                || node == artworkView || node == artworkOverlayDark || node == trackPageBackground
+                || node == waveformContainer || node == waveformVisibleView
+                || node == scrollView || node == statusBox || node == linesContainer
+                || node == headerBar || node == toolsRow) {
+            return;
         }
+        int w = node.getWidth();
+        int h = node.getHeight();
+        if (w <= 0 || h <= 0) return;
 
-        int visH = waveformVisibleView != null && waveformVisibleView.getHeight() > 0
-                ? Math.round(waveformVisibleView.getHeight() * WAVEFORM_SCALE_Y)
-                : dp(76);
-        return bottomBarTop - visH;
+        if (node instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) node;
+            if (vg.getChildCount() >= 2
+                    && w >= dp(28) && w <= dp(130)
+                    && h >= Math.round(w * 1.8f)
+                    && h >= dp(120) && h < rootH * 0.85f) {
+                node.getLocationInWindow(tmpLoc);
+                int l = tmpLoc[0] - rootLoc[0];
+                int t = tmpLoc[1] - rootLoc[1];
+                int r = l + w;
+                int b = t + h;
+                if (b > rootH * 0.22f && t < rootH * 0.88f) {
+                    if (l >= -dp(4) && r <= rootW * 0.28f) {
+                        if (r > outBounds[0]) outBounds[0] = r;
+                        if (t < outBounds[1]) outBounds[1] = t;
+                        return;
+                    } else if (l >= rootW * 0.72f && l < rootW + dp(4)) {
+                        if (l < outBounds[2]) outBounds[2] = l;
+                        if (b > outBounds[3]) outBounds[3] = b;
+                        return;
+                    }
+                }
+            }
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                scanVerticalSideDocks(vg.getChildAt(i), rootLoc, rootW, rootH, outBounds);
+            }
+        }
+    }
+
+    private boolean isHorizontalBottomBar(View bar, int[] rootLoc, int rootH) {
+        if (bar == null || bar.getVisibility() != View.VISIBLE || bar.getWidth() <= 0 || bar.getHeight() <= 0) {
+            return false;
+        }
+        bar.getLocationInWindow(tmpLoc);
+        int top = tmpLoc[1] - rootLoc[1];
+        return bar.getWidth() > bar.getHeight() * 1.3f && top > rootH * 0.65f;
+    }
+
+    private int resolveBottomLimit(int[] rootLoc, int rootH) {
+        if (isHorizontalBottomBar(bottomBar, rootLoc, rootH)) {
+            bottomBar.getLocationInWindow(tmpLoc);
+            return (tmpLoc[1] - rootLoc[1]) - dp(10);
+        }
+        return rootH - Math.max(dp(36), getNavigationBarHeightFallback() + dp(16));
+    }
+
+    private int getNavigationBarHeightFallback() {
+        int resId = ctx.getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        return resId > 0 ? ctx.getResources().getDimensionPixelSize(resId) : dp(24);
+    }
+
+    private int computeShrunkenWaveformVisualTop(int[] rootLoc, int rootH) {
+        if (rootH <= 0) return 0;
+        int bottomLimit = resolveBottomLimit(rootLoc, rootH);
+        int rawWfH = (waveformVisibleView != null && waveformVisibleView.getHeight() > 0)
+                ? waveformVisibleView.getHeight() : dp(120);
+        // Guard against MATCH_PARENT height on WaveformView.
+        int visualBandH = Math.min(rawWfH, dp(124));
+        int visH = Math.round(visualBandH * WAVEFORM_SCALE_Y);
+        return bottomLimit - visH;
     }
 
     private int getStatusBarHeightFallback() {
@@ -1579,19 +1712,16 @@ public final class LyricsOverlayController {
         waveformContainer.getLocationInWindow(waveLoc);
         rootView.getLocationInWindow(rootLoc);
 
-        float origCenterY = (waveLoc[1] - waveformContainer.getTranslationY() - rootLoc[1])
-                + waveformContainer.getHeight() * 0.5f;
+        int waveH = waveformContainer.getHeight();
+        int rootH = rootView.getHeight();
+        int visualBandH = Math.min(waveH, dp(124));
+        float origTop = waveLoc[1] - waveformContainer.getTranslationY() - rootLoc[1];
+        float origCenterY = waveH > rootH * 0.45f
+                ? (origTop + waveH - visualBandH * 0.5f)
+                : (origTop + waveH * 0.5f);
 
-        float bottomLimit;
-        if (bottomBar != null && bottomBar.getVisibility() == View.VISIBLE && bottomBar.getHeight() > 0) {
-            int[] barLoc = new int[2];
-            bottomBar.getLocationInWindow(barLoc);
-            bottomLimit = (barLoc[1] - rootLoc[1]) - dp(10);
-        } else {
-            bottomLimit = rootView.getHeight() - dp(68);
-        }
-
-        float scaledHalf = (waveformContainer.getHeight() * WAVEFORM_SCALE_Y) * 0.5f;
+        float bottomLimit = resolveBottomLimit(rootLoc, rootH);
+        float scaledHalf = (visualBandH * WAVEFORM_SCALE_Y) * 0.5f;
         float targetCenterY = bottomLimit - scaledHalf;
         return Math.max(0f, targetCenterY - origCenterY);
     }
@@ -1646,7 +1776,12 @@ public final class LyricsOverlayController {
             float deltaY = Float.isNaN(cachedWaveDeltaY) ? 0f : cachedWaveDeltaY;
             float scaleY = 1f - (1f - WAVEFORM_SCALE_Y) * openProgress;
             waveformContainer.setPivotX(waveformContainer.getWidth() * 0.5f);
-            waveformContainer.setPivotY(waveformContainer.getHeight() * 0.5f);
+            int wh = waveformContainer.getHeight();
+            int rh = rootView.getHeight();
+            float pivotY = (rh > 0 && wh > rh * 0.45f)
+                    ? (wh - Math.min(wh, dp(124)) * 0.5f)
+                    : (wh * 0.5f);
+            waveformContainer.setPivotY(pivotY);
             waveformContainer.setScaleY(scaleY);
             waveformContainer.setTranslationY(deltaY * openProgress);
         }
