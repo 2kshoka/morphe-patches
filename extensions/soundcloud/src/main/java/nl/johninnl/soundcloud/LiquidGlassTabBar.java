@@ -1034,6 +1034,10 @@ public final class LiquidGlassTabBar {
         private final ArrayList<View> visibleTabs = new ArrayList<>();
         private final ArrayList<RectF> tabRects = new ArrayList<>(), rectPool = new ArrayList<>();
         private float tabsTop = 0f, tabsBottom = 0f, tabsCenterY = 0f;
+        private final boolean isRailClass;
+        private float tabsLeft = 0f, tabsRight = 0f, tabsCenterX = 0f;
+        private float capFrozenW = -1f;
+        private final float[] tmpCY = new float[1], tmpH = new float[1];
         private View plusTabView;
         private long lastPlusScanMs = 0L, lastTabScanMs = 0L;
         private int lastTabCount = -1;
@@ -1153,6 +1157,7 @@ public final class LiquidGlassTabBar {
 
         private boolean directBarCapture = false, trackingTouch = false, isDragging = false;
         private float downX, downY, lastTouchX;
+        private float lastTouchY;
         private int touchStartIndex = 0, touchDownTargetIndex = 0;
 
         private static final class MiniPageViews {
@@ -1164,6 +1169,8 @@ public final class LiquidGlassTabBar {
 
         Controller(ViewGroup bar) {
             this.bar = bar;
+            this.isRailClass = bar.getClass().getName().endsWith(".RailTabBar")
+                    || bar.getClass().getName().contains("NavigationRail");
             this.density = bar.getResources().getDisplayMetrics().density;
             this.touchSlop = ViewConfiguration.get(bar.getContext()).getScaledTouchSlop();
             this.touchSlopSq = touchSlop * touchSlop;
@@ -1236,13 +1243,24 @@ public final class LiquidGlassTabBar {
             }
         }
 
+        private boolean isVerticalLayout() {
+            return isRailClass || (bar.getWidth() > 0 && bar.getHeight() > bar.getWidth() * 1.4f);
+        }
+
         private float computeMiniMaxDownTravelPx(View page) {
             updateGeometry();
             page.getLocationOnScreen(tmpLocMini);
             float miniRestBottom = tmpLocMini[1] + page.getHeight() - page.getTranslationY();
-            bar.getLocationOnScreen(tmpLoc);
-            float navTop = tmpLoc[1] + outerRect.top;
-            float avail = navTop - miniRestBottom - dpf(SWIPE_NAV_GUARD_DP);
+            float avail;
+            if (isVerticalLayout()) {
+                View root = bar.getRootView();
+                int rootH = root != null ? root.getHeight() : 0;
+                avail = rootH > 0 ? (rootH - miniRestBottom - dpf(8f)) : dpf(SWIPE_MAX_PULL_DP);
+            } else {
+                bar.getLocationOnScreen(tmpLoc);
+                float navTop = tmpLoc[1] + outerRect.top;
+                avail = navTop - miniRestBottom - dpf(SWIPE_NAV_GUARD_DP);
+            }
             if (avail <= dpf(1f)) return 0f;
             return Math.min(avail, dpf(SWIPE_MAX_PULL_DP));
         }
@@ -1894,10 +1912,22 @@ public final class LiquidGlassTabBar {
         public void onLayoutChange(View v, int left, int top, int right, int bottom,
                                    int oldLeft, int oldTop, int oldRight, int oldBottom) {
             try {
+                int nw = right - left, nh = bottom - top;
+                if (nw != (oldRight - oldLeft) || nh != (oldBottom - oldTop)) {
+                    capFrozenH = -1f;
+                    capFrozenW = -1f;
+                    backdropNode = null;
+                    barGlassNode = null;
+                    pillCombinedNode = null;
+                    pillGlassNode = null;
+                    barValid = false;
+                    barCaptured = false;
+                }
                 ensureBarDecorationsAttached(false);
-                fgDrawable.setBounds(0, 0, right - left, bottom - top);
+                fgDrawable.setBounds(0, 0, nw, nh);
                 tabsDirty = true;
                 barBackdropDirty = true;
+                miniBackdropDirty = true;
                 syncTabState(false);
             } catch (Throwable t) { logOnce(t); }
         }
@@ -2003,14 +2033,15 @@ public final class LiquidGlassTabBar {
             syncTabState(false);
             int count = visibleTabs.size();
             if (count <= 0) return;
+            boolean vertical = isVerticalLayout();
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
                     setLensOverflow(true);
                     trackingTouch = true;
                     isDragging = false;
-                    downX = x; downY = y; lastTouchX = x;
+                    downX = x; downY = y; lastTouchX = x; lastTouchY = y;
                     touchStartIndex = currentIndex;
-                    touchDownTargetIndex = indexAt(x);
+                    touchDownTargetIndex = indexAt(x, y);
                     springTarget = touchDownTargetIndex;
                     pressTarget = 1f;
                     scaleXTarget = 78f / 56f;
@@ -2022,14 +2053,19 @@ public final class LiquidGlassTabBar {
                     float dx = x - downX, dy = y - downY;
                     if (!isDragging && (dx * dx + dy * dy) > touchSlopSq) isDragging = true;
                     if (isDragging) {
-                        float stepDx = x - lastTouchX;
-                        boolean isLtr = bar.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR;
-                        float deltaIdx = (stepDx / avgTabWidth()) * (isLtr ? 1f : -1f);
+                        float deltaIdx;
+                        if (vertical) {
+                            deltaIdx = (y - lastTouchY) / avgTabHeight();
+                        } else {
+                            float stepDx = x - lastTouchX;
+                            boolean isLtr = bar.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR;
+                            deltaIdx = (stepDx / avgTabWidth()) * (isLtr ? 1f : -1f);
+                        }
                         springTarget = Math.max(0f, Math.min(count - 1f, springTarget + deltaIdx));
                         dragVelocity = deltaIdx * 12f;
                         scheduleFrame();
                     }
-                    lastTouchX = x;
+                    lastTouchX = x; lastTouchY = y;
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
@@ -2227,16 +2263,23 @@ public final class LiquidGlassTabBar {
             }
         }
 
-        private int indexAt(float x) {
+        private int indexAt(float x, float y) {
             int count = tabRects.size();
             if (count <= 0) return 0;
+            boolean vertical = isVerticalLayout();
             int bestIdx = 0;
             float bestDist = Float.MAX_VALUE;
             for (int i = 0; i < count; i++) {
                 RectF r = tabRects.get(i);
-                if (x >= r.left && x <= r.right) return i;
-                float dist = Math.abs(x - r.centerX());
-                if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+                if (vertical) {
+                    if (y >= r.top && y <= r.bottom) return i;
+                    float dist = Math.abs(y - r.centerY());
+                    if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+                } else {
+                    if (x >= r.left && x <= r.right) return i;
+                    float dist = Math.abs(x - r.centerX());
+                    if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+                }
             }
             return bestIdx;
         }
@@ -2246,6 +2289,14 @@ public final class LiquidGlassTabBar {
             if (tabRects.isEmpty()) return Math.max(1f, bar.getWidth() / (float) div);
             float sum = 0f;
             for (RectF r : tabRects) sum += r.width();
+            return Math.max(1f, sum / tabRects.size());
+        }
+
+        private float avgTabHeight() {
+            int div = Math.max(1, visibleTabs.size());
+            if (tabRects.isEmpty()) return Math.max(1f, bar.getHeight() / (float) div);
+            float sum = 0f;
+            for (RectF r : tabRects) sum += r.height();
             return Math.max(1f, sum / tabRects.size());
         }
 
@@ -2424,6 +2475,12 @@ public final class LiquidGlassTabBar {
         private void ensureMenuBounds(ViewGroup menu) {
             int barW = bar.getWidth();
             if (barW <= 0) return;
+            if (isVerticalLayout()) {
+                if (menu.getPaddingTop() != 0 || menu.getPaddingBottom() != 0) {
+                    menu.setPadding(menu.getPaddingLeft(), 0, menu.getPaddingRight(), 0);
+                }
+                return;
+            }
             if (menu.getPaddingLeft() != 0 || menu.getPaddingRight() != 0) menu.setPadding(0, menu.getPaddingTop(), 0, menu.getPaddingBottom());
             int availW = Math.max(dp(120f), barW - bar.getPaddingLeft() - bar.getPaddingRight());
             int menuMargin = dp(CAPSULE_MARGIN_DP) + dp(CAPSULE_INNER_PAD_DP);
@@ -2469,6 +2526,7 @@ public final class LiquidGlassTabBar {
             int selected = -1;
             float menuLeft = menu.getLeft(), menuTop = menu.getTop();
             float minTop = Float.MAX_VALUE, maxBottom = -Float.MAX_VALUE;
+            float minLeft = Float.MAX_VALUE, maxRight = -Float.MAX_VALUE;
 
             for (int i = 0; i < rawCount; i++) {
                 View child = menu.getChildAt(i);
@@ -2488,6 +2546,8 @@ public final class LiquidGlassTabBar {
                     tabRects.add(r);
                     if (r.top < minTop) minTop = r.top;
                     if (r.bottom > maxBottom) maxBottom = r.bottom;
+                    if (r.left < minLeft) minLeft = r.left;
+                    if (r.right > maxRight) maxRight = r.right;
                     if (isTabViewSelected(child)) selected = visIdx;
                 }
             }
@@ -2499,6 +2559,11 @@ public final class LiquidGlassTabBar {
             float sum = 0f;
             for (int i = 0; i < tabRects.size(); i++) sum += tabRects.get(i).centerY();
             tabsCenterY = sum / tabRects.size();
+            tabsLeft = minLeft;
+            tabsRight = maxRight;
+            float sumX = 0f;
+            for (int i = 0; i < tabRects.size(); i++) sumX += tabRects.get(i).centerX();
+            tabsCenterX = sumX / tabRects.size();
 
             boolean countChanged = count != lastTabCount;
             lastTabCount = count;
@@ -2571,7 +2636,23 @@ public final class LiquidGlassTabBar {
             spX = x + spV * dt;
         }
 
+        private boolean hasVisibleMiniPill() {
+            for (int i = 0; i < miniPagesList.size(); i++) {
+                View v = miniPagesList.get(i);
+                if (v != null && v.isAttachedToWindow() && v.isShown()
+                        && v.getAlpha() > 0.08f && v.getWidth() > 0 && v.getHeight() > 0
+                        && v.getGlobalVisibleRect(tmpVisRect)) {
+                    return true;
+                }
+            }
+            return miniPlayerPill != null && miniPlayerPill.isAttachedToWindow()
+                    && miniPlayerPill.isShown() && miniPlayerPill.getAlpha() > 0.08f
+                    && miniPlayerPill.getWidth() > 0 && miniPlayerPill.getHeight() > 0
+                    && miniPlayerPill.getGlobalVisibleRect(tmpVisRect);
+        }
+
         private boolean isPlayerExpanded() {
+            if (hasVisibleMiniPill()) return false;
             if (miniPlayerSheet == null || !miniPlayerSheet.isShown()) return false;
             View root = bar.getRootView();
             int rootH = root != null ? root.getHeight() : 0;
@@ -2579,10 +2660,7 @@ public final class LiquidGlassTabBar {
         }
 
         private boolean isMiniVisualizerBlocked() {
-            if (miniPlayerSheet == null || !miniPlayerSheet.isShown()) return true;
-            View root = bar.getRootView();
-            int rootH = root != null ? root.getHeight() : 0;
-            return rootH > 0 && miniPlayerSheet.getTop() < rootH * 0.45f;
+            return !hasVisibleMiniPill();
         }
 
         private boolean isMiniPlayerCollapsedAndVisible() {
@@ -2981,7 +3059,7 @@ public final class LiquidGlassTabBar {
                 v.getLocationOnScreen(tmpLoc);
                 View root = bar.getRootView();
                 int rootH = root != null ? root.getHeight() : 0;
-                if (rootH > 0 && tmpLoc[1] > rootH * 0.65f) return v;
+                if (rootH > 0 && tmpLoc[1] > rootH * 0.45f) return v;
             }
             int id = v.getId();
             if (id != View.NO_ID) {
@@ -3181,8 +3259,11 @@ public final class LiquidGlassTabBar {
             bar.getLocationInWindow(tmpLoc);
             if (rootH > 0 && tmpLoc[1] >= rootH) return;
             if (backdropNode == null) backdropNode = new RenderNode("sc_liquid_backdrop");
-            int pad = lensPad();
-            captureBackdrop(backdropNode, tmpLoc[0], tmpLoc[1] - pad, bar.getWidth(), bar.getHeight() + pad, root, rootW, rootH);
+            int padTop = lensPad();
+            int padRight = isVerticalLayout() ? lensPad() : 0;
+            int padBottom = isVerticalLayout() ? lensPad() : 0;
+            captureBackdrop(backdropNode, tmpLoc[0], tmpLoc[1] - padTop,
+                    bar.getWidth() + padRight, bar.getHeight() + padTop + padBottom, root, rootW, rootH);
             barCaptured = true;
         }
 
@@ -3270,6 +3351,34 @@ public final class LiquidGlassTabBar {
         private void updateGeometry() {
             float barW = bar.getWidth(), barH = bar.getHeight();
             if (barW <= 0f || barH <= 0f) return;
+            if (isVerticalLayout()) {
+                float margin = dpf(CAPSULE_MARGIN_DP), innerPad = dpf(CAPSULE_INNER_PAD_DP);
+                boolean haveTabs = !tabRects.isEmpty();
+                if (haveTabs && (capFrozenW < 0f || barW != capFrozenBarW || barH != capFrozenBarH)) {
+                    capFrozenW = Math.min(Math.min(dpf(68f), barW - dpf(8f)),
+                            Math.max(tabsRight - tabsLeft + dpf(8f), dpf(52f)));
+                    capFrozenBarW = barW; capFrozenBarH = barH;
+                }
+                float capW = capFrozenW > 0f ? capFrozenW : Math.min(dpf(64f), barW - dpf(8f));
+                float cx = haveTabs ? tabsCenterX : barW * 0.5f;
+                float left = cx - capW * 0.5f, right = left + capW;
+                if (left < dpf(4f)) { right += (dpf(4f) - left); left = dpf(4f); }
+                if (right > barW - dpf(4f)) { left = Math.max(dpf(4f), left - (right - (barW - dpf(4f)))); right = barW - dpf(4f); }
+
+                float top = haveTabs ? Math.max(dpf(6f), tabsTop - innerPad) : margin;
+                float bottom = haveTabs ? Math.min(barH - dpf(6f), tabsBottom + innerPad) : Math.max(top + 1f, barH - margin);
+                if (bottom <= top) { top = margin; bottom = Math.max(top + 1f, barH - margin); }
+
+                if (outerRect.left != left || outerRect.top != top || outerRect.right != right || outerRect.bottom != bottom) {
+                    outerRect.set(left, top, right, bottom);
+                    capsuleRadius = Math.min(outerRect.width(), outerRect.height()) * 0.5f;
+                    capsuleRadii[0] = capsuleRadii[1] = capsuleRadii[2] = capsuleRadii[3] = capsuleRadius;
+                    capsulePath.reset();
+                    capsulePath.addRoundRect(outerRect, capsuleRadius, capsuleRadius, Path.Direction.CW);
+                }
+                return;
+            }
+
             ViewGroup menu = getMenuView();
             float margin = dpf(CAPSULE_MARGIN_DP), innerPad = dpf(CAPSULE_INNER_PAD_DP);
             float left = bar.getPaddingLeft() + margin, right = barW - bar.getPaddingRight() - margin;
@@ -3298,15 +3407,21 @@ public final class LiquidGlassTabBar {
             }
         }
 
-        private void computeInterpolatedPillBounds(float indexFloat, float[] outCX, float[] outW) {
+        private void computeInterpolatedPillBounds(float indexFloat, float[] outCX, float[] outW, float[] outCY, float[] outH) {
             int count = tabRects.size();
-            if (count <= 0) { outCX[0] = outerRect.centerX(); outW[0] = outerRect.width(); return; }
+            if (count <= 0) {
+                outCX[0] = outerRect.centerX(); outW[0] = outerRect.width();
+                outCY[0] = outerRect.centerY(); outH[0] = outerRect.height();
+                return;
+            }
             float clamped = Math.max(0f, Math.min(count - 1f, indexFloat));
             int i0 = (int) Math.floor(clamped), i1 = Math.min(count - 1, i0 + 1);
             float t = clamped - i0;
             RectF r0 = tabRects.get(i0), r1 = tabRects.get(i1);
             outCX[0] = r0.centerX() + (r1.centerX() - r0.centerX()) * t;
             outW[0] = r0.width() + (r1.width() - r0.width()) * t;
+            outCY[0] = r0.centerY() + (r1.centerY() - r0.centerY()) * t;
+            outH[0] = r0.height() + (r1.height() - r0.height()) * t;
         }
 
         private int computeSurfaceTintAlpha(boolean dark) {
@@ -3439,17 +3554,19 @@ public final class LiquidGlassTabBar {
 
                 if (Build.VERSION.SDK_INT >= 33 && barShader != null && canvas.isHardwareAccelerated()) {
                     if (backdropNode == null) backdropNode = new RenderNode("sc_liquid_backdrop");
-                    final int pad = lensPad();
-                    ensureRecorded(backdropNode, w, h + pad);
+                    final int padTop = lensPad();
+                    final int padRight = isVerticalLayout() ? lensPad() : 0;
+                    final int padBottom = isVerticalLayout() ? lensPad() : 0;
+                    ensureRecorded(backdropNode, w + padRight, h + padTop + padBottom);
                     float refPx = dpf(REFRACTION_DP);
                     float[] k = barKey;
                     k[0] = w; k[1] = h; k[2] = refPx; k[3] = density;
                     k[4] = outerRect.left; k[5] = outerRect.top; k[6] = outerRect.width(); k[7] = outerRect.height();
                     if (!barValid || !Arrays.equals(k, barKeyLast) || barGlassNode == null || !barGlassNode.hasDisplayList()) {
                         if (barGlassNode == null) barGlassNode = new RenderNode("sc_bar_glass");
-                        barGlassNode.setPosition(0, -pad, w, h);
+                        barGlassNode.setPosition(0, -padTop, w + padRight, h + padBottom);
                         barShader.setFloatUniform("size", outerRect.width(), outerRect.height());
-                        barShader.setFloatUniform("offset", -outerRect.left, -(outerRect.top + pad));
+                        barShader.setFloatUniform("offset", -outerRect.left, -(outerRect.top + padTop));
                         barShader.setFloatUniform("cornerRadii", capsuleRadii);
                         barShader.setFloatUniform("refractionHeight", refPx);
                         barShader.setFloatUniform("refractionAmount", -refPx);
@@ -3457,7 +3574,7 @@ public final class LiquidGlassTabBar {
                         barShader.setFloatUniform("chromaticAberration", DISPERSION * 0.45f);
                         barGlassNode.setRenderEffect(RenderEffect.createChainEffect(
                                 RenderEffect.createRuntimeShaderEffect(barShader, "content"), getBaseEffect()));
-                        Canvas gc = barGlassNode.beginRecording(w, h + pad);
+                        Canvas gc = barGlassNode.beginRecording(w + padRight, h + padTop + padBottom);
                         try { gc.drawRenderNode(backdropNode); } finally { barGlassNode.endRecording(); }
                         System.arraycopy(k, 0, barKeyLast, 0, k.length);
                         barValid = true;
@@ -3519,10 +3636,15 @@ public final class LiquidGlassTabBar {
                     accentMatrixPaint.setColorFilter(dark ? whiteFilterDark : whiteFilterLight);
                 }
 
-                final int pad = lensPad();
-                canvas.clipRect(0f, -pad, w, h);
-                computeInterpolatedPillBounds(springValue, tmpCX, tmpW);
-                float centerX = tmpCX[0], centerY = outerRect.centerY(), tabW = tmpW[0];
+                final boolean vertical = isVerticalLayout();
+                final int padTop = lensPad();
+                final int padRight = vertical ? lensPad() : 0;
+                final int padBottom = vertical ? lensPad() : 0;
+                canvas.clipRect(0f, -padTop, w + padRight, h + padBottom);
+                computeInterpolatedPillBounds(springValue, tmpCX, tmpW, tmpCY, tmpH);
+                float centerX = vertical ? outerRect.centerX() : tmpCX[0];
+                float centerY = vertical ? tmpCY[0] : outerRect.centerY();
+                float tabW = tmpW[0], tabH = tmpH[0];
 
                 if (Build.VERSION.SDK_INT >= 33 && pressProgress > 0.005f && highlightShader != null) {
                     canvas.save();
@@ -3542,26 +3664,40 @@ public final class LiquidGlassTabBar {
                     canvas.restore();
                 }
 
-                float innerLeft = outerRect.left + dpf(CAPSULE_INNER_PAD_DP);
-                float innerRight = outerRect.right - dpf(CAPSULE_INNER_PAD_DP);
-                float maxBaseW = (innerRight - innerLeft) / Math.max(1, tabRects.size());
-                float baseW = Math.min(tabW, Math.min(maxBaseW, dpf(MAX_LENS_WIDTH_DP)));
-                float pillH = Math.min(dpf(52f), Math.max(dpf(36f), outerRect.height() - dpf(8f)));
-
                 float velNorm = dragVelocity / 10f;
-                float dynScaleX = scaleX / (1f - Math.max(-0.2f, Math.min(0.2f, velNorm * 0.75f)));
-                float dynScaleY = scaleY * (1f - Math.max(-0.2f, Math.min(0.2f, velNorm * 0.25f)));
-
-                float pw = baseW * dynScaleX;
-                float ph = pillH * dynScaleY;
-
-                if (pressProgress <= 0.01f) {
-                    float halfPw = pw * 0.5f;
-                    centerX = Math.max(innerLeft + halfPw, Math.min(innerRight - halfPw, centerX));
+                float pw, ph;
+                if (vertical) {
+                    float innerTop = outerRect.top + dpf(CAPSULE_INNER_PAD_DP);
+                    float innerBottom = outerRect.bottom - dpf(CAPSULE_INNER_PAD_DP);
+                    float maxBaseH = (innerBottom - innerTop) / Math.max(1, tabRects.size());
+                    float baseH = Math.min(tabH, Math.min(maxBaseH, dpf(MAX_LENS_WIDTH_DP)));
+                    float baseW = Math.min(dpf(52f), Math.max(dpf(36f), outerRect.width() - dpf(8f)));
+                    float dynScaleY = scaleY / (1f - Math.max(-0.2f, Math.min(0.2f, velNorm * 0.75f)));
+                    float dynScaleX = scaleX * (1f - Math.max(-0.2f, Math.min(0.2f, velNorm * 0.25f)));
+                    pw = baseW * dynScaleX;
+                    ph = baseH * dynScaleY;
+                    if (pressProgress <= 0.01f) {
+                        float halfPh = ph * 0.5f;
+                        centerY = Math.max(innerTop + halfPh, Math.min(innerBottom - halfPh, centerY));
+                    }
+                } else {
+                    float innerLeft = outerRect.left + dpf(CAPSULE_INNER_PAD_DP);
+                    float innerRight = outerRect.right - dpf(CAPSULE_INNER_PAD_DP);
+                    float maxBaseW = (innerRight - innerLeft) / Math.max(1, tabRects.size());
+                    float baseW = Math.min(tabW, Math.min(maxBaseW, dpf(MAX_LENS_WIDTH_DP)));
+                    float pillH = Math.min(dpf(52f), Math.max(dpf(36f), outerRect.height() - dpf(8f)));
+                    float dynScaleX = scaleX / (1f - Math.max(-0.2f, Math.min(0.2f, velNorm * 0.75f)));
+                    float dynScaleY = scaleY * (1f - Math.max(-0.2f, Math.min(0.2f, velNorm * 0.25f)));
+                    pw = baseW * dynScaleX;
+                    ph = pillH * dynScaleY;
+                    if (pressProgress <= 0.01f) {
+                        float halfPw = pw * 0.5f;
+                        centerX = Math.max(innerLeft + halfPw, Math.min(innerRight - halfPw, centerX));
+                    }
                 }
 
                 pillRect.set(centerX - pw * 0.5f, centerY - ph * 0.5f, centerX + pw * 0.5f, centerY + ph * 0.5f);
-                float pillRadius = ph * 0.5f;
+                float pillRadius = Math.min(pw, ph) * 0.5f;
 
                 canvas.save();
                 clipPath.reset();
@@ -3574,12 +3710,12 @@ public final class LiquidGlassTabBar {
                     if (pillCombinedNode == null) pillCombinedNode = new RenderNode("sc_pill_combined");
                     if (pillGlassNode == null) pillGlassNode = new RenderNode("sc_pill_glass");
 
-                    pillCombinedNode.setPosition(0, -pad, w, h);
-                    pillGlassNode.setPosition(0, -pad, w, h);
+                    pillCombinedNode.setPosition(0, -padTop, w + padRight, h + padBottom);
+                    pillGlassNode.setPosition(0, -padTop, w + padRight, h + padBottom);
 
-                    Canvas cc = pillCombinedNode.beginRecording(w, h + pad);
+                    Canvas cc = pillCombinedNode.beginRecording(w + padRight, h + padTop + padBottom);
                     try {
-                        cc.translate(0f, pad);
+                        cc.translate(0f, padTop);
                         cc.drawRenderNode(barGlassNode);
                         if (menu != null) {
                             float tabScale = 1f + 0.14f * pressProgress;
@@ -3600,7 +3736,7 @@ public final class LiquidGlassTabBar {
                         float pRefA = dpf(REFRACTION_DP * 0.62f) * pressProgress;
                         pillRadii[0] = pillRadii[1] = pillRadii[2] = pillRadii[3] = pillRadius;
                         pillDispersionShader.setFloatUniform("size", pillRect.width(), pillRect.height());
-                        pillDispersionShader.setFloatUniform("offset", -pillRect.left, -(pillRect.top + pad));
+                        pillDispersionShader.setFloatUniform("offset", -pillRect.left, -(pillRect.top + padTop));
                         pillDispersionShader.setFloatUniform("cornerRadii", pillRadii);
                         pillDispersionShader.setFloatUniform("refractionHeight", Math.max(1f, pRefH));
                         pillDispersionShader.setFloatUniform("refractionAmount", -Math.max(1f, pRefA));
@@ -3611,9 +3747,9 @@ public final class LiquidGlassTabBar {
                         pillGlassNode.setRenderEffect(null);
                     }
 
-                    Canvas pg = pillGlassNode.beginRecording(w, h + pad);
+                    Canvas pg = pillGlassNode.beginRecording(w + padRight, h + padTop + padBottom);
                     try {
-                        pg.translate(0f, pad);
+                        pg.translate(0f, padTop);
                         pg.drawRenderNode(pillCombinedNode);
                     } finally {
                         pillGlassNode.endRecording();
