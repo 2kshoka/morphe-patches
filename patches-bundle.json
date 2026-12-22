@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-21T21:50:48",
-  "description": "## [1.12.0-dev.18](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.17...v1.12.0-dev.18) (2026-12-21)\n\n### 🐛 Bug Fixes\n\n* morphe ([35e25de](https://github.com/2kshoka/morphe-patches/commit/35e25de6dcface25e98a6fe869de9dc83f7383da))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.18/patches-1.12.0-dev.18.mpp",
+  "created_at": "2026-12-22T14:03:47",
+  "description": "## [1.12.0-dev.19](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.18...v1.12.0-dev.19) (2026-12-22)\n\n### 🐛 Bug Fixes\n\n* export, ab loop bug, tablet lyrics overlay ([39ad9d9](https://github.com/2kshoka/morphe-patches/commit/39ad9d9814371035892a36e3b4804a0fdb513f3c))\n* tablet layout, ab loop and export ([b0fedd6](https://github.com/2kshoka/morphe-patches/commit/b0fedd62c038e92679138b3c73290c4a06eff9ed))\n* tablet layout, ab loop and export ([ae3be5d](https://github.com/2kshoka/morphe-patches/commit/ae3be5db1502f942bc9a1f416182f0944f9fff69))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.19/patches-1.12.0-dev.19.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.18",
+  "version": "1.12.0-dev.19",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

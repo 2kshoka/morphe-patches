@@ -1,3 +1,11 @@
+## [1.12.0-dev.19](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.18...v1.12.0-dev.19) (2026-12-22)
+
+### 🐛 Bug Fixes
+
+* export, ab loop bug, tablet lyrics overlay ([39ad9d9](https://github.com/2kshoka/morphe-patches/commit/39ad9d9814371035892a36e3b4804a0fdb513f3c))
+* tablet layout, ab loop and export ([b0fedd6](https://github.com/2kshoka/morphe-patches/commit/b0fedd62c038e92679138b3c73290c4a06eff9ed))
+* tablet layout, ab loop and export ([ae3be5d](https://github.com/2kshoka/morphe-patches/commit/ae3be5db1502f942bc9a1f416182f0944f9fff69))
+
 ## [1.12.0-dev.18](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.17...v1.12.0-dev.18) (2026-12-21)
 
 ### 🐛 Bug Fixes
