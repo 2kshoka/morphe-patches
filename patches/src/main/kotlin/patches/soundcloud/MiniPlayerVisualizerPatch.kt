@@ -106,7 +106,8 @@ val miniPlayerVisualizerPatch = bytecodePatch(
             }
 
             val isBottomBar = type == "Lcom/soundcloud/android/ui/components/navigations/BottomTabBarRestyle;" ||
-                type == "Lcom/soundcloud/android/ui/components/navigations/BottomTabBar;"
+                type == "Lcom/soundcloud/android/ui/components/navigations/BottomTabBar;" ||
+                type == "Lcom/soundcloud/android/ui/components/navigations/RailTabBar;"
 
             val isMediaPlaybackPkg = type.startsWith("Lcom/soundcloud/android/playback/")
             val hasMetadataMethod = isMediaPlaybackPkg && cls.methods.any { m ->

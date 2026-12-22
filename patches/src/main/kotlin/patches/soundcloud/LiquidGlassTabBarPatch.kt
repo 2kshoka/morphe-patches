@@ -51,6 +51,7 @@ val liquidGlassTabBarPatch = bytecodePatch(
         listOf(
             "Lcom/soundcloud/android/ui/components/navigations/BottomTabBarRestyle;",
             "Lcom/soundcloud/android/ui/components/navigations/BottomTabBar;",
+            "Lcom/soundcloud/android/ui/components/navigations/RailTabBar;",
         ).forEach { targetClass ->
             Fingerprint(
                 definingClass = targetClass,
