@@ -2015,6 +2015,11 @@ public final class LiquidGlassTabBar {
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && !isPlayerExpanded()) {
                 bar.getLocationOnScreen(tmpLoc);
                 float localX = rawX - tmpLoc[0], localY = rawY - tmpLoc[1];
+                if (isVerticalLayout()) {
+                    tabsDirty = true;
+                    syncTabState(false);
+                    if (visibleTabs.isEmpty()) return false;
+                }
                 updateGeometry();
                 if (outerRect.width() > 0f
                         && localX >= outerRect.left - dpf(6f) && localX <= outerRect.right + dpf(6f)
@@ -2091,8 +2096,32 @@ public final class LiquidGlassTabBar {
         }
 
         private ViewGroup getMenuView() {
-            return (bar.getChildCount() > 0 && bar.getChildAt(0) instanceof ViewGroup)
+            ViewGroup first = (bar.getChildCount() > 0 && bar.getChildAt(0) instanceof ViewGroup)
                     ? (ViewGroup) bar.getChildAt(0) : null;
+            if (!isVerticalLayout()) return first;
+            // в рейле первым потомком может быть не меню (header, обёртка): ищем контейнер с вкладками
+            ViewGroup found = findTabContainer(bar, true, 0);
+            if (found == null) found = findTabContainer(bar, false, 0);
+            return found != null ? found : first;
+        }
+
+        private ViewGroup findTabContainer(ViewGroup group, boolean byItemData, int depth) {
+            int tabs = 0;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE) continue;
+                if (byItemData ? invokeItemData(child) != null : child.isClickable()) tabs++;
+            }
+            if (tabs >= (byItemData ? 2 : 3)) return group;
+            if (depth >= 4) return null;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child instanceof ViewGroup) {
+                    ViewGroup found = findTabContainer((ViewGroup) child, byItemData, depth + 1);
+                    if (found != null) return found;
+                }
+            }
+            return null;
         }
 
         private Object invokeItemData(View child) {
@@ -2524,7 +2553,11 @@ public final class LiquidGlassTabBar {
 
             boolean dark = isDarkTheme();
             int selected = -1;
-            float menuLeft = menu.getLeft(), menuTop = menu.getTop();
+            float menuLeft = 0f, menuTop = 0f;
+            for (View p = menu; p != null && p != bar; p = p.getParent() instanceof View ? (View) p.getParent() : null) {
+                menuLeft += p.getLeft();
+                menuTop += p.getTop();
+            }
             float minTop = Float.MAX_VALUE, maxBottom = -Float.MAX_VALUE;
             float minLeft = Float.MAX_VALUE, maxRight = -Float.MAX_VALUE;
 
@@ -2651,8 +2684,13 @@ public final class LiquidGlassTabBar {
                     && miniPlayerPill.getGlobalVisibleRect(tmpVisRect);
         }
 
+        private boolean isLandscapeWindow() {
+            return bar.getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        }
+
         private boolean isPlayerExpanded() {
-            if (hasVisibleMiniPill()) return false;
+            if (isLandscapeWindow() && hasVisibleMiniPill()) return false;
             if (miniPlayerSheet == null || !miniPlayerSheet.isShown()) return false;
             View root = bar.getRootView();
             int rootH = root != null ? root.getHeight() : 0;
@@ -2660,7 +2698,11 @@ public final class LiquidGlassTabBar {
         }
 
         private boolean isMiniVisualizerBlocked() {
-            return !hasVisibleMiniPill();
+            if (isLandscapeWindow()) return !hasVisibleMiniPill();
+            if (miniPlayerSheet == null || !miniPlayerSheet.isShown()) return true;
+            View root = bar.getRootView();
+            int rootH = root != null ? root.getHeight() : 0;
+            return rootH > 0 && miniPlayerSheet.getTop() < rootH * 0.45f;
         }
 
         private boolean isMiniPlayerCollapsedAndVisible() {
@@ -3059,7 +3101,7 @@ public final class LiquidGlassTabBar {
                 v.getLocationOnScreen(tmpLoc);
                 View root = bar.getRootView();
                 int rootH = root != null ? root.getHeight() : 0;
-                if (rootH > 0 && tmpLoc[1] > rootH * 0.45f) return v;
+                if (rootH > 0 && tmpLoc[1] > rootH * (isLandscapeWindow() ? 0.45f : 0.65f)) return v;
             }
             int id = v.getId();
             if (id != View.NO_ID) {
@@ -3355,8 +3397,7 @@ public final class LiquidGlassTabBar {
                 float margin = dpf(CAPSULE_MARGIN_DP), innerPad = dpf(CAPSULE_INNER_PAD_DP);
                 boolean haveTabs = !tabRects.isEmpty();
                 if (haveTabs && (capFrozenW < 0f || barW != capFrozenBarW || barH != capFrozenBarH)) {
-                    capFrozenW = Math.min(Math.min(dpf(68f), barW - dpf(8f)),
-                            Math.max(tabsRight - tabsLeft + dpf(8f), dpf(52f)));
+                    capFrozenW = Math.min(barW - dpf(8f), Math.max(tabsRight - tabsLeft, dpf(52f)));
                     capFrozenBarW = barW; capFrozenBarH = barH;
                 }
                 float capW = capFrozenW > 0f ? capFrozenW : Math.min(dpf(64f), barW - dpf(8f));
@@ -3670,11 +3711,12 @@ public final class LiquidGlassTabBar {
                     float innerTop = outerRect.top + dpf(CAPSULE_INNER_PAD_DP);
                     float innerBottom = outerRect.bottom - dpf(CAPSULE_INNER_PAD_DP);
                     float maxBaseH = (innerBottom - innerTop) / Math.max(1, tabRects.size());
-                    float baseH = Math.min(tabH, Math.min(maxBaseH, dpf(MAX_LENS_WIDTH_DP)));
-                    float baseW = Math.min(dpf(52f), Math.max(dpf(36f), outerRect.width() - dpf(8f)));
+                    float baseH = Math.min(tabH, maxBaseH);
+                    float baseW = Math.max(dpf(36f), outerRect.width() - dpf(8f));
                     float dynScaleY = scaleY / (1f - Math.max(-0.2f, Math.min(0.2f, velNorm * 0.75f)));
                     float dynScaleX = scaleX * (1f - Math.max(-0.2f, Math.min(0.2f, velNorm * 0.25f)));
-                    pw = baseW * dynScaleX;
+                    // слева от панели ничего не рисуется, поэтому нажатая линза не должна выходить за край
+                    pw = Math.min(baseW * dynScaleX, 2f * Math.min(centerX, w - centerX));
                     ph = baseH * dynScaleY;
                     if (pressProgress <= 0.01f) {
                         float halfPh = ph * 0.5f;
@@ -3697,7 +3739,7 @@ public final class LiquidGlassTabBar {
                 }
 
                 pillRect.set(centerX - pw * 0.5f, centerY - ph * 0.5f, centerX + pw * 0.5f, centerY + ph * 0.5f);
-                float pillRadius = Math.min(pw, ph) * 0.5f;
+                float pillRadius = (vertical ? Math.min(pw, ph) : ph) * 0.5f;
 
                 canvas.save();
                 clipPath.reset();
