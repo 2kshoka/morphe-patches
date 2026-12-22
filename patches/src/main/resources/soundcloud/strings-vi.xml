@@ -143,6 +143,45 @@
     <string name="morphe_audio_btn_cancel">Huỷ</string>
     <string name="morphe_audio_btn_save">Lưu</string>
     <string name="morphe_audio_btn_confirm">Xác nhận</string>
+
+    <!-- A-B Loop -->
+    <string name="morphe_audio_ab_loop">Lặp A-B</string>
+    <string name="morphe_audio_ab_loop_sub">Chỉ lưu riêng cho bài này (không lưu chung)</string>
+    <string name="morphe_audio_ab_only">Chỉ phát đoạn A–B</string>
+    <string name="morphe_audio_ab_only_sub">Bỏ qua phần còn lại và làm mờ xám ngoài đoạn A–B</string>
+    <string name="morphe_audio_ab_crossfade">Chuyển tiếp mượt (crossfade)</string>
+    <string name="morphe_audio_ab_passes">Số lần phát</string>
+    <string name="morphe_audio_ab_skip">Bỏ qua</string>
+    <string name="morphe_audio_ab_set_now">Lấy vị trí hiện tại</string>
+    <string name="morphe_audio_ab_edit_a">Điểm A (mm:ss.cc)</string>
+    <string name="morphe_audio_ab_edit_b">Điểm B (mm:ss.cc)</string>
+    <string name="morphe_audio_ab_clear">Xóa</string>
+    <string name="morphe_audio_ab_invalid_time">Định dạng thời gian không hợp lệ (dùng mm:ss.cc)</string>
+
+    <!-- Track Export -->
+    <string name="morphe_audio_export_title">Xuất bài hát</string>
+    <string name="morphe_audio_export_original">Bản gốc</string>
+    <string name="morphe_audio_export_processed">Đã xử lý</string>
+    <string name="morphe_audio_export_dialog_title">Xuất âm thanh đã xử lý</string>
+    <string name="morphe_audio_export_format">Định dạng</string>
+    <string name="morphe_audio_export_bit_depth">Độ sâu bit</string>
+    <string name="morphe_audio_export_bitrate">Bitrate MP3</string>
+    <string name="morphe_audio_export_source_sr_fmt">Tần số lấy mẫu gốc: %1$.1f kHz</string>
+    <string name="morphe_audio_export_ab_inf_note">Lặp A–B đang đặt ∞ — chỉ xuất 1 lượt.</string>
+    <string name="morphe_audio_export_btn_save">Xuất</string>
+    <string name="morphe_audio_exporting_original">Đang lưu bản gốc…</string>
+    <string name="morphe_audio_exporting_processed">Đang xuất âm thanh đã xử lý…</string>
+    <string name="morphe_audio_export_saved_fmt">Đã lưu: %1$s</string>
+    <string name="morphe_audio_export_cancelled">Đã hủy xuất tệp</string>
+    <string name="morphe_audio_export_err_fmt">Lỗi xuất tệp: %1$s</string>
+    <string name="morphe_audio_export_dir_err">Không thể tạo tệp trong thư mục đã chọn.</string>
+    <string name="morphe_audio_export_no_track">Hãy phát một bài hát trước.</string>
+    <string name="morphe_audio_export_drm">Bài hát này được bảo vệ/mã hóa và không thể xuất.</string>
+    <string name="morphe_audio_export_file_missing">Không tìm thấy tệp âm thanh cục bộ.</string>
+    <string name="morphe_audio_export_not_cached">Bài hát chưa được tải hết. Vui lòng đợi tải xong.</string>
+    <string name="morphe_audio_export_incomplete_hls">Bài hát chưa tải xong (%1$d%%, %2$d/%3$d). Hãy nghe hết hoặc đợi tải hoàn tất.</string>
+    <string name="morphe_audio_export_incomplete_prog">Bài hát chưa tải xong (%1$d%%). Vui lòng đợi tải hoàn tất.</string>
+    
     <string name="abc_action_bar_up_description">Quay lại</string>
     <string name="abc_action_mode_done">Xong</string>
     <string name="abc_activity_chooser_view_see_all">Xem tất cả</string>
