@@ -1,10 +1,10 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.12.0-dev.19",
+  "version": "1.12.0-dev.20",
   "patches": [
     {
       "name": "AMOLED dark theme",
-      "description": "Changes dark theme surfaces, the bottom navigation bar, and the mini-player footer to true black (#000000) for AMOLED screens while preserving SoundCloud orange accents.",
+      "description": "Changes dark theme surfaces, the bottom navigation bar, and the mini-player footer to true black (#000000) or a chosen hex color while preserving SoundCloud orange accents.",
       "default": true,
       "category": "Interface",
       "compatiblePackages": [
@@ -34,7 +34,24 @@
           ]
         }
       ],
-      "options": []
+      "options": [
+        {
+          "key": "darkBackgroundColor",
+          "title": "Dark theme background color",
+          "description": "Hex color (#RRGGBB or #AARRGGBB) for dark theme surfaces, dialogs, bottom navigation bar, and mini-player footer.",
+          "required": true,
+          "type": "kotlin.String",
+          "default": "#000000",
+          "values": {
+            "Pure black (AMOLED)": "#000000",
+            "Charcoal": "#121212",
+            "Midnight blue": "#0B1020",
+            "Deep violet": "#130D1F",
+            "Dark emerald": "#0A1714",
+            "Warm espresso": "#18110E"
+          }
+        }
+      ]
     },
     {
       "name": "Advanced audio settings",
@@ -171,6 +188,85 @@
         }
       ],
       "options": []
+    },
+    {
+      "name": "Dynamic cover theme",
+      "description": "Dynamically tints the app background, bars, and player surfaces with a smooth animated gradient extracted from the currently playing track's cover art.",
+      "default": false,
+      "category": "Interface",
+      "compatiblePackages": [
+        {
+          "packageName": "com.soundcloud.android",
+          "name": "SoundCloud",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": null,
+          "signatures": [
+            "aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2"
+          ],
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "2026.12.04-release",
+              "versionCodes": {
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
+              },
+              "isExperimental": false,
+              "minSdk": 29,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": [
+        {
+          "key": "gradientStyle",
+          "title": "Gradient style",
+          "description": "Controls how strongly the cover art gradient blends into dark theme backgrounds.",
+          "required": true,
+          "type": "kotlin.String",
+          "default": "full",
+          "values": {
+            "Full gradient": "full",
+            "AMOLED fade (black bottom)": "amoled",
+            "Subtle tint": "subtle"
+          }
+        },
+        {
+          "key": "transitionSpeed",
+          "title": "Transition speed",
+          "description": "Duration of the smooth color crossfade when switching tracks.",
+          "required": true,
+          "type": "kotlin.String",
+          "default": "650",
+          "values": {
+            "Fast (350 ms)": "350",
+            "Smooth (650 ms)": "650",
+            "Slow (1100 ms)": "1100"
+          }
+        },
+        {
+          "key": "tintLightMode",
+          "title": "Tint light theme",
+          "description": "Apply soft pastel cover gradients when SoundCloud uses the light theme.",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": true,
+          "values": null
+        },
+        {
+          "key": "waitForPlayback",
+          "title": "Keep default theme until playback",
+          "description": "Wait until the first track plays before fading from the default or AMOLED background into the cover gradient.",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": true,
+          "values": null
+        }
+      ]
     },
     {
       "name": "Enable SoundCloud Go",

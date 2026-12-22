@@ -160,9 +160,9 @@ Official SoundCloud APKM builds matching this version, build number, and signing
 ## Patch Index
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.12.0-dev.19](https://github.com/2kshoka/morphe-patches/releases/tag/v1.12.0-dev.19)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;20 patches total
+> **[v1.12.0-dev.20](https://github.com/2kshoka/morphe-patches/releases/tag/v1.12.0-dev.20)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;21 patches total
 <details open>
-<summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;20 patches</summary>
+<summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;21 patches</summary>
 <br>
 
 **🎯 Supported versions:**
@@ -173,10 +173,11 @@ Official SoundCloud APKM builds matching this version, build number, and signing
 | 💊&nbsp;Patch | 📜&nbsp;Description | ✅&nbsp;Default | ⚙️&nbsp;Options |
 |----------|----------------| :---: |-----------|
 | [Advanced audio settings](#advanced-audio-settings) | Adds a studio audio panel to track menus with a 10-band EQ, real-time logarithmic FFT spectrum, preset carousel, independent Speed & Pitch, stereo/reverb DSP, overlapping crossfade, A-B loop with waveform handles, lossless/MP3 export, loudness normalization, enhancement chain, and A/B comparison. | ON |  |
-| [AMOLED dark theme](#amoled-dark-theme) | Changes dark theme surfaces, the bottom navigation bar, and the mini-player footer to true black (#000000) for AMOLED screens while preserving SoundCloud orange accents. | ON |  |
+| [AMOLED dark theme](#amoled-dark-theme) | Changes dark theme surfaces, the bottom navigation bar, and the mini-player footer to true black (#000000) or a chosen hex color while preserving SoundCloud orange accents. | ON | • Dark theme background color |
 | [Disable analytics](#disable-analytics) | Stops SoundCloud's TrackingHandler from storing and dispatching analytics events. Other tracking SDKs and online services remain active. | ON |  |
 | [Disable consent popup](#disable-consent-popup) | Uses SoundCloud's no-op consent controller to skip the OneTrust popup. Does not grant consent or disable tracking; select Disable analytics separately. | ON |  |
 | [Download tracks from anywhere](#download-tracks-from-anywhere) | Adds native offline download buttons to Artist Top Tracks, User Likes/Reposts, and Artist All Tracks. | ON |  |
+| [Dynamic cover theme](#dynamic-cover-theme) | Dynamically tints the app background, bars, and player surfaces with a smooth animated gradient extracted from the currently playing track's cover art. | OFF | • Gradient style<br>• Transition speed<br>• Tint light theme<br>• Keep default theme until playback |
 | [Enable SoundCloud Go](#enable-soundcloud-go) | Enables client-side Go+ UI flags and standard-quality (SQ) offline track/playlist caching. High-quality audio streaming (HQ / 256kbps AAC) and high-quality downloads do NOT work because stream quality entitlements are enforced server-side. | ON |  |
 | [Glass player widget](#glass-player-widget) | Redesigns SoundCloud's home screen player widget with dark glassmorphism, rounded artwork, minimalist controls, and adaptive colors extracted from the current track cover. | ON |  |
 | [Hide Cast icon](#hide-cast-icon) | Hides SoundCloud's Cast button in both the toolbar menu and standalone media route views. | OFF |  |

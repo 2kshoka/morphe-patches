@@ -1,3 +1,9 @@
+## [1.12.0-dev.20](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.19...v1.12.0-dev.20) (2026-12-22)
+
+### 🐛 Bug Fixes
+
+* add "Dynamic cover theme", ([146f7bb](https://github.com/2kshoka/morphe-patches/commit/146f7bbdbd67c0aa06e19d835395976a7d62d667))
+
 ## [1.12.0-dev.19](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.18...v1.12.0-dev.19) (2026-12-22)
 
 ### 🐛 Bug Fixes
