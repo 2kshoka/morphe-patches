@@ -598,6 +598,7 @@ public final class AbLoopController {
             PlaybackBridge.setExoPlayWhenReady(newExo, true);
             // Immediately notify SoundCloud's ProgressController / WaveformViewController of the jump to A.
             PlaybackBridge.emitPlayerReady(base);
+            AbLoopWaveformOverlay.notifyLoopJumpedTo(pointAMs);
             startFadeOutWatchdog(oldExo, oldDsp, fadeWallMs);
             return true;
         } finally {
@@ -612,6 +613,7 @@ public final class AbLoopController {
         if (exo == null) return;
         PlaybackBridge.seekExo(exo, Math.max(0L, targetMs));
         PlaybackBridge.emitPlayerReady(base);
+        AbLoopWaveformOverlay.notifyLoopJumpedTo(Math.max(0L, targetMs));
     }
 
     private static void startFadeOutWatchdog(final Object exoToRelease, final AudioDspProcessor oldDsp, final long fadeMs) {

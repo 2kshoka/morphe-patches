@@ -69,8 +69,9 @@ final class AudioExportEngine {
         final boolean isDrm;
         final String title;
         final long durationMs;
+        final Object playbackItem;
         final Object directDsFactory;       // OkHttpDataSourceFactory (direct online stream, skips offline cache)
-        final Object cacheDsFactory;        // fallback streaming CacheDataSource$Factory
+        final Object cacheDsFactory;     // fallback streaming CacheDataSource$Factory
         final AudioSettingsSnapshot settings;
 
         TrackSnapshot(
@@ -175,6 +176,7 @@ final class AudioExportEngine {
         }
         return new TrackSnapshot(url, kind, drm || streamDrm, title.trim(), dur,
                 directDf, cdf, AudioProfileStore.getActiveSettings());
+        return new TrackSnapshot(url, kind, drm || streamDrm, title.trim(), dur, item, directDf, cdf, AudioProfileStore.getActiveSettings());
     }
 
     /** Verifies no DRM/encryption and resolves direct online segments/URL with auto-loading. */
@@ -191,7 +193,6 @@ final class AudioExportEngine {
         if ("file_enc".equals(snap.kind)) {
             cb.onError(str(activity, "morphe_audio_export_drm",
                     "This track is stored in encrypted offline cache and has no remote stream URL.") + " [FILE_ENC]");
-            return;
         }
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -199,10 +200,27 @@ final class AudioExportEngine {
 
         new Thread(() -> {
             try {
-                PreparedSource src = resolveDirectSource(activity, snap, cancelled);
+                TrackSnapshot effectiveSnap = snap;
+                if ("file_enc".equals(snap.kind)) {
+                    String[] online = PlaybackBridge.resolveOnlineWebStream(snap.playbackItem);
+                    if (online == null || online.length < 3 || online[0] == null || online[0].isEmpty()) {
+                        throw new IOException(str(activity, "morphe_audio_export_drm",
+                                "This track is stored in encrypted offline cache and its online stream could not be resolved.")
+                                + " [FILE_ENC]");
+                    }
+                    if ("1".equals(online[2])) {
+                        throw new IOException(str(activity, "morphe_audio_export_drm",
+                                "This track is protected/encrypted and cannot be exported.") + " [DRM]");
+                    }
+                    effectiveSnap = new TrackSnapshot(
+                            online[0], "web", false, snap.title, snap.durationMs,
+                            snap.playbackItem, snap.directDsFactory, snap.cacheDsFactory, snap.settings);
+                }
+                final TrackSnapshot readySnap = effectiveSnap;
+                PreparedSource src = resolveDirectSource(activity, readySnap, cancelled);
                 MAIN.post(() -> {
                     dismissQuietly(checkingDlg);
-                    if (!cancelled.get()) cb.onReady(snap, src);
+                    if (!cancelled.get()) cb.onReady(readySnap, src);
                 });
             } catch (CancelledException ce) {
                 MAIN.post(() -> dismissQuietly(checkingDlg));
@@ -214,7 +232,6 @@ final class AudioExportEngine {
                 });
             }
         }, "morphe-export-prepare").start();
-    }
 
     private static PreparedSource resolveDirectSource(
             Context ctx, TrackSnapshot snap, AtomicBoolean cancelled

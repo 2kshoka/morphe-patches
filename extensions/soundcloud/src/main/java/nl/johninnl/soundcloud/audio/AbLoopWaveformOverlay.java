@@ -228,6 +228,28 @@ public final class AbLoopWaveformOverlay extends View {
         }
     }
 
+    public static void notifyLoopJumpedTo(long targetMs) {
+        for (AbLoopWaveformOverlay ov : OVERLAYS.values()) {
+            if (ov == null || !ov.isActiveForCurrentTrack()) continue;
+            ov.lastRawScrollX = Integer.MIN_VALUE;
+            ov.lastRawTx = 0f;
+            ov.lastScrollKey = Float.NaN;
+
+            long dur = ov.resolveDurationMs();
+            float playable = ov.resolvePlayableWidth();
+            if (idDragViewHolder != 0 && dur > 0L && playable > 0f) {
+                View sv = ov.waveformView.findViewById(idDragViewHolder);
+                if (sv != null) {
+                    int targetScroll = (int) Math.round((Math.max(0L, Math.min(dur, targetMs)) / (double) dur) * playable);
+                    sv.setTranslationX(0f);
+                    sv.scrollTo(targetScroll, 0);
+                }
+            }
+            ov.invalidate();
+            ov.waveformView.invalidate();
+        }
+    }
+
     public static void refreshAll() {
         for (AbLoopWaveformOverlay ov : OVERLAYS.values()) {
             if (ov != null) {

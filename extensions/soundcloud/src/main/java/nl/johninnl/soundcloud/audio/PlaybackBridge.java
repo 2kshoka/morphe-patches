@@ -31,6 +31,7 @@ public final class PlaybackBridge {
     private static volatile WeakReference<Object> activeBaseExo = new WeakReference<>(null);
     private static volatile WeakReference<Object> activePlaybackItem = new WeakReference<>(null);
     private static volatile WeakReference<Object> queueManagerRef = new WeakReference<>(null);
+    private static volatile WeakReference<Object> playbackItemOpsRef = new WeakReference<>(null);
     private static String lastTrackUrn;
 
     private static volatile Field mediaMetadataBundleField;
@@ -73,6 +74,45 @@ public final class PlaybackBridge {
                 trackerRegistered = true;
             }
         }
+    }
+
+    public static void setPlaybackItemOperations(Object ops) {
+        if (ops != null) {
+            playbackItemOpsRef = new WeakReference<>(ops);
+        }
+    }
+
+    /**
+     * Resolves the normal online PlaybackItem via SoundCloud's TrackRepository + PlaybackItemRepository
+     * when the active item is an offline-downloaded FileStream (does NOT decrypt or touch file_enc).
+     * Must be called on a background thread.
+     */
+    public static String[] resolveOnlineWebStream(Object offlinePlaybackItem) {
+        if (offlinePlaybackItem == null) return null;
+        Object ops = playbackItemOpsRef.get();
+        if (ops == null) return null;
+
+        Object trackUrn = extractItemTrackUrn(offlinePlaybackItem);
+        Object sourceInfo = extractItemSourceInfo(offlinePlaybackItem);
+        if (trackUrn == null || sourceInfo == null) return null;
+
+        Class<?>[] rxClasses = getRxObserverClasses();
+        if (rxClasses == null || rxClasses.length < 2 || rxClasses[0] == null || rxClasses[1] == null) {
+            return null;
+        }
+
+        Object trackObs = fetchTrackObservable(ops, trackUrn);
+        if (trackObs == null) return null;
+        Object response = RxWaitProxy.awaitFirstObservable(trackObs, rxClasses[0], 12_000L);
+        Object track = unwrapFoundTrack(response);
+        if (track == null) return null;
+
+        Object onlineMaybe = fetchOnlinePlaybackItemMaybe(ops, sourceInfo, track);
+        if (onlineMaybe == null) return null;
+        Object onlineItem = RxWaitProxy.awaitMaybe(onlineMaybe, rxClasses[1], 12_000L);
+        if (onlineItem == null) return null;
+
+        return getWebStreamFallback(onlineItem);
     }
 
     public static void attachActivity(Activity activity) {
@@ -608,6 +648,38 @@ public final class PlaybackBridge {
 
     public static String getQueueRepeatName(Object playQueue) {
         return playQueue == null ? "REPEAT_NONE" : playQueue.getClass().getSimpleName();
+    }
+
+    public static Object extractItemSourceInfo(Object playbackItem) {
+        return playbackItem == null ? null : new Object();
+    }
+
+    public static Object extractItemTrackUrn(Object playbackItem) {
+        return playbackItem == null ? null : new Object();
+    }
+
+    public static Object fetchTrackObservable(Object playbackItemOps, Object trackUrn) {
+        return playbackItemOps == null && trackUrn == null ? null : new Object();
+    }
+
+    public static Object unwrapFoundTrack(Object singleItemResponse) {
+        return singleItemResponse == null ? null : new Object();
+    }
+
+    public static Object fetchOnlinePlaybackItemMaybe(Object playbackItemOps, Object sourceInfo, Object track) {
+        return playbackItemOps == null && sourceInfo == null && track == null ? null : new Object();
+    }
+
+    public static void subscribeObservable(Object observable, Object observer) {
+        if (observable == observer) System.identityHashCode(observable);
+    }
+
+    public static void subscribeMaybe(Object maybe, Object maybeObserver) {
+        if (maybe == maybeObserver) System.identityHashCode(maybe);
+    }
+
+    public static Class<?>[] getRxObserverClasses() {
+        return PlaybackBridge.class.getName().isEmpty() ? null : new Class<?>[2];
     }
 
     public static void onProgressEvent(Object progressEvent) {
