@@ -1,3 +1,10 @@
+## [1.12.0-dev.21](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.20...v1.12.0-dev.21) (2026-12-22)
+
+### 🐛 Bug Fixes
+
+* export ([6e80e89](https://github.com/2kshoka/morphe-patches/commit/6e80e895d78535144a3077f96ed0dc613e2804ab))
+* export offline tracks ([1af6ab1](https://github.com/2kshoka/morphe-patches/commit/1af6ab1550cf762da25e7d75f84b61f4ec3b68e7))
+
 ## [1.12.0-dev.20](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.19...v1.12.0-dev.20) (2026-12-22)
 
 ### 🐛 Bug Fixes
