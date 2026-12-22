@@ -1936,9 +1936,16 @@ public final class LyricsOverlayController {
             v.setAlpha(1f);
             v.setEnabled(true);
         } else {
-            v.setAlpha(alpha);
-            if (alpha <= 0.05f && v.getVisibility() == View.VISIBLE) {
-                v.setVisibility(View.INVISIBLE);
+            if (alpha <= 0.05f) {
+                v.setAlpha(0f);
+                if (v.getVisibility() == View.VISIBLE) {
+                    v.setVisibility(View.INVISIBLE);
+                }
+            } else {
+                if (v.getVisibility() == View.INVISIBLE) {
+                    v.setVisibility(View.VISIBLE);
+                }
+                v.setAlpha(alpha);
             }
         }
     }

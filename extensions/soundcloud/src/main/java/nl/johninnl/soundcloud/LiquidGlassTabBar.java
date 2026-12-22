@@ -1037,6 +1037,7 @@ public final class LiquidGlassTabBar {
         private final boolean isRailClass;
         private float tabsLeft = 0f, tabsRight = 0f, tabsCenterX = 0f;
         private float capFrozenW = -1f;
+        private final float[] menuOffset = new float[2];
         private final float[] tmpCY = new float[1], tmpH = new float[1];
         private View plusTabView;
         private long lastPlusScanMs = 0L, lastTabScanMs = 0L;
@@ -2105,6 +2106,24 @@ public final class LiquidGlassTabBar {
             return found != null ? found : first;
         }
 
+        // Позиция меню в координатах панели: одна и та же для вкладок и для картинки в линзе
+        private void menuOffsetInBar(View menu, float[] out) {
+            out[0] = 0f;
+            out[1] = 0f;
+            if (menu == bar) return;
+            if (menu.getParent() == bar) {
+                out[0] = menu.getLeft() + menu.getTranslationX();
+                out[1] = menu.getTop() + menu.getTranslationY();
+                return;
+            }
+            View p = menu;
+            while (p != null && p != bar) {
+                out[0] += p.getLeft() + p.getTranslationX() - p.getScrollX();
+                out[1] += p.getTop() + p.getTranslationY() - p.getScrollY();
+                p = p.getParent() instanceof View ? (View) p.getParent() : null;
+            }
+        }
+
         private ViewGroup findTabContainer(ViewGroup group, boolean byItemData, int depth) {
             int tabs = 0;
             for (int i = 0; i < group.getChildCount(); i++) {
@@ -2553,10 +2572,11 @@ public final class LiquidGlassTabBar {
 
             boolean dark = isDarkTheme();
             int selected = -1;
-            float menuLeft = 0f, menuTop = 0f;
-            for (View p = menu; p != null && p != bar; p = p.getParent() instanceof View ? (View) p.getParent() : null) {
-                menuLeft += p.getLeft();
-                menuTop += p.getTop();
+            menuOffsetInBar(menu, menuOffset);
+            float menuLeft = menuOffset[0], menuTop = menuOffset[1];
+            if (menu.getParent() == bar) {
+                menuLeft = menu.getLeft();
+                menuTop = menu.getTop();
             }
             float minTop = Float.MAX_VALUE, maxBottom = -Float.MAX_VALUE;
             float minLeft = Float.MAX_VALUE, maxRight = -Float.MAX_VALUE;
@@ -3763,7 +3783,8 @@ public final class LiquidGlassTabBar {
                             float tabScale = 1f + 0.14f * pressProgress;
                             cc.save();
                             cc.scale(tabScale, tabScale, centerX, centerY);
-                            cc.translate(menu.getLeft() + menu.getTranslationX(), menu.getTop() + menu.getTranslationY());
+                            menuOffsetInBar(menu, menuOffset);
+                            cc.translate(menuOffset[0], menuOffset[1]);
                             int layer = cc.saveLayer(0f, 0f, menu.getWidth(), menu.getHeight(), accentMatrixPaint);
                             menu.draw(cc);
                             cc.restoreToCount(layer);
