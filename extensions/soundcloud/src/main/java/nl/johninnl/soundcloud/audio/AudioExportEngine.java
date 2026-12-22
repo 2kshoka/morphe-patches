@@ -190,12 +190,6 @@ final class AudioExportEngine {
                     "This track is protected/encrypted and cannot be exported.") + " [DRM]");
             return;
         }
-        if (online == null || online.length < 3 || online[0] == null || online[0].isEmpty()) {
-                        String reason = PlaybackBridge.getLastOnlineResolveError();
-                        throw new IOException(str(activity, "morphe_audio_export_drm",
-                                "This track is stored in encrypted offline cache and its online stream could not be resolved.")
-                                + " [FILE_ENC" + (reason.isEmpty() ? "" : ": " + reason) + "]");
-        }
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AlertDialog checkingDlg = showPreparingDialog(activity, cancelled);
@@ -206,9 +200,10 @@ final class AudioExportEngine {
                 if ("file_enc".equals(snap.kind)) {
                     String[] online = PlaybackBridge.resolveOnlineWebStream(snap.playbackItem);
                     if (online == null || online.length < 3 || online[0] == null || online[0].isEmpty()) {
+                        String reason = PlaybackBridge.getLastOnlineResolveError();
                         throw new IOException(str(activity, "morphe_audio_export_drm",
                                 "This track is stored in encrypted offline cache and its online stream could not be resolved.")
-                                + " [FILE_ENC]");
+                                + " [FILE_ENC" + (reason.isEmpty() ? "" : ": " + reason) + "]");
                     }
                     if ("1".equals(online[2])) {
                         throw new IOException(str(activity, "morphe_audio_export_drm",
