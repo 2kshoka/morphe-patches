@@ -143,7 +143,45 @@
     <string name="morphe_audio_btn_cancel">キャンセル</string>
     <string name="morphe_audio_btn_save">保存</string>
     <string name="morphe_audio_btn_confirm">確認</string>
-        <string name="abc_action_bar_home_description">ホームへ</string>
+    <!-- A-B Loop -->
+    <string name="morphe_audio_ab_loop">A-Bループ</string>
+    <string name="morphe_audio_ab_loop_sub">トラックごとにのみ保存（グローバル設定には含まれません）</string>
+    <string name="morphe_audio_ab_only">A–B区間のみ再生</string>
+    <string name="morphe_audio_ab_only_sub">他の部分をスキップし、波形の範囲外をグレー表示</string>
+    <string name="morphe_audio_ab_crossfade">ループクロスフェード</string>
+    <string name="morphe_audio_ab_passes">再生回数</string>
+    <string name="morphe_audio_ab_skip">スキップ</string>
+    <string name="morphe_audio_ab_set_now">現在の再生位置を設定</string>
+    <string name="morphe_audio_ab_edit_a">ポイントA (mm:ss.cc)</string>
+    <string name="morphe_audio_ab_edit_b">ポイントB (mm:ss.cc)</string>
+    <string name="morphe_audio_ab_clear">クリア</string>
+    <string name="morphe_audio_ab_invalid_time">時間形式が無効です（mm:ss.cc）</string>
+
+    <!-- Track Export -->
+    <string name="morphe_audio_export_title">トラック書き出し</string>
+    <string name="morphe_audio_export_original">オリジナル</string>
+    <string name="morphe_audio_export_processed">処理済み</string>
+    <string name="morphe_audio_export_dialog_title">処理済みオーディオを書き出し</string>
+    <string name="morphe_audio_export_format">形式</string>
+    <string name="morphe_audio_export_bit_depth">ビット深度</string>
+    <string name="morphe_audio_export_bitrate">MP3ビットレート</string>
+    <string name="morphe_audio_export_source_sr_fmt">元のサンプルレート: %1$.1f kHz</string>
+    <string name="morphe_audio_export_ab_inf_note">A–Bループが∞のため、1回分のみ書き出します。</string>
+    <string name="morphe_audio_export_btn_save">書き出し</string>
+    <string name="morphe_audio_exporting_original">オリジナルを保存中…</string>
+    <string name="morphe_audio_exporting_processed">処理済みオーディオを書き出し中…</string>
+    <string name="morphe_audio_export_saved_fmt">保存しました: %1$s</string>
+    <string name="morphe_audio_export_cancelled">書き出しをキャンセルしました</string>
+    <string name="morphe_audio_export_err_fmt">書き出しエラー: %1$s</string>
+    <string name="morphe_audio_export_dir_err">選択したフォルダにファイルを作成できませんでした。</string>
+    <string name="morphe_audio_export_no_track">先にトラックを再生してください。</string>
+    <string name="morphe_audio_export_drm">このトラックは保護/暗号化されているため書き出せません。</string>
+    <string name="morphe_audio_export_file_missing">ローカル音声ファイルが見つかりません。</string>
+    <string name="morphe_audio_export_not_cached">トラックがまだ完全に読み込まれていません。バッファリング完了をお待ちください。</string>
+    <string name="morphe_audio_export_incomplete_hls">読み込み未完了です（%1$d%%、%2$d/%3$d）。最後まで再生するかお待ちください。</string>
+    <string name="morphe_audio_export_incomplete_prog">読み込み未完了です（%1$d%%）。バッファリング完了をお待ちください。</string>
+    
+    <string name="abc_action_bar_home_description">ホームへ</string>
     <string name="abc_action_bar_up_description">戻る</string>
     <string name="abc_action_menu_overflow_description">その他</string>
     <string name="abc_action_mode_done">完了</string>
