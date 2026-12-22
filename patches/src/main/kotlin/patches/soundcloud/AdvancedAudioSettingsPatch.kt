@@ -188,11 +188,13 @@ val advancedAudioSettingsPatch = bytecodePatch(
         rewriteStreamAndCacheStubs(bridgeCls)
         rewriteTrackPageStubs(bridgeCls)
         rewriteQueueStubs(bridgeCls)
+        rewriteOnlineStreamFallbackStubs(bridgeCls)
         hookSonicWithWsola(processorChainCls, audioFormatType)
 
         hookBaseExoPlayer()
         hookLocalPlaybackProgress()
         hookPlayQueueManager()
+        hookPlaybackItemOperations()
         hookMediaMetadata()
         hookTrackPagePresenterForAbLoop()
         hookWaveformViewGrayMask()
@@ -878,6 +880,10 @@ private fun BytecodePatchContext.rewriteExoAndPlaybackStubs(bridgeCls: MutableCl
             check-cast p0, $baseType
             iget-object v0, p0, $baseType->${itemField.name}:$playbackItemType
             if-eqz v0, :skip_emit
+            iget-object v0, p0, $baseType->${listenerField.name}:$eventListenerClsType
+            const/4 v1, 0x1
+            const/4 v2, 0x2
+            invoke-virtual {v0, v1, v2}, $eventListenerClsType->onPlayerStateChanged(ZI)V
             $kickProgressSmali
             iget-object v0, p0, $baseType->${listenerField.name}:$eventListenerClsType
             const/4 v1, 0x1
@@ -1530,6 +1536,236 @@ private fun BytecodePatchContext.rewriteStreamAndCacheStubs(bridgeCls: MutableCl
         registerCount = 6,
         smali = fallbackBody,
     )
+}
+
+private fun BytecodePatchContext.rewriteOnlineStreamFallbackStubs(bridgeCls: MutableClass) {
+    val playbackItemType = "${SC_ROOT}playback/core/PlaybackItem;"
+    val playbackItemOpsCls = "${SC_ROOT}playback/PlaybackItemOperations;"
+    val playbackItemOpsTrack1Cls = "${SC_ROOT}playback/PlaybackItemOperations\$playbackItemForTrack\$1;"
+    val trackRepoCls = "${SC_ROOT}foundation/domain/tracks/TrackRepository;"
+    val itemRepoCls = "${SC_ROOT}playback/PlaybackItemRepository;"
+    val foundCls = "${SC_ROOT}foundation/domain/repository/SingleItemResponse\$Found;"
+    val trackCls = "${SC_ROOT}foundation/domain/tracks/Track;"
+    val trackUrnCls = "${SC_ROOT}foundation/domain/TrackUrn;"
+    val urnCls = "${SC_ROOT}foundation/domain/Urn;"
+    val sourceInfoCls = "${SC_ROOT}foundation/attribution/TrackSourceInfo;"
+    val loadStrategyCls = "${SC_ROOT}foundation/domain/repository/LoadStrategy;"
+    val obsCls = "Lio/reactivex/rxjava3/core/Observable;"
+    val observerCls = "Lio/reactivex/rxjava3/core/Observer;"
+    val maybeCls = "Lio/reactivex/rxjava3/core/Maybe;"
+    val maybeObserverCls = "Lio/reactivex/rxjava3/core/MaybeObserver;"
+
+    val opsDef = mutableClassDefByOrNull(playbackItemOpsCls) ?: return
+    val track1Def = mutableClassDefByOrNull(playbackItemOpsTrack1Cls) ?: return
+    val piDef = mutableClassDefByOrNull(playbackItemType) ?: return
+    val trackRepoDef = mutableClassDefByOrNull(trackRepoCls) ?: return
+    val obsDef = mutableClassDefByOrNull(obsCls) ?: return
+    val maybeDef = mutableClassDefByOrNull(maybeCls) ?: return
+
+    val trackRepoField = opsDef.fields.firstOrNull { it.type == trackRepoCls } ?: return
+    val itemRepoField = opsDef.fields.firstOrNull { it.type == itemRepoCls } ?: return
+
+    val getUrnMethod = piDef.methods.firstOrNull { it.returnType == urnCls && it.parameterTypes.isEmpty() } ?: return
+    val getSourceInfoMethod = piDef.methods.firstOrNull { it.returnType == sourceInfoCls && it.parameterTypes.isEmpty() } ?: return
+
+    val trackMethod = trackRepoDef.methods.firstOrNull {
+        it.parameterTypes.map(CharSequence::toString) == listOf(trackUrnCls, loadStrategyCls) &&
+            it.returnType == obsCls
+    } ?: return
+
+    val itemRepoOnlineMethod = track1Def.methods.firstNotNullOfOrNull { m ->
+        m.implementation?.instructions?.firstNotNullOfOrNull { insn ->
+            val mr = (insn as? ReferenceInstruction)?.reference as? MethodReference
+            if (mr != null && mr.definingClass == itemRepoCls &&
+                mr.parameterTypes.map(CharSequence::toString) == listOf("J", sourceInfoCls, trackCls) &&
+                mr.returnType.contains("Maybe")
+            ) mr else null
+        }
+    } ?: return
+
+    val obsSubscribeMethod = obsDef.methods.firstOrNull {
+        it.parameterTypes.map(CharSequence::toString) == listOf(observerCls) && it.returnType == "V"
+    } ?: return
+
+    val maybeSubscribeMethod = maybeDef.methods.firstOrNull {
+        it.parameterTypes.map(CharSequence::toString) == listOf(maybeObserverCls) && it.returnType == "V"
+    } ?: return
+
+    bridgeCls.replaceMethodWith(
+        name = "extractItemSourceInfo",
+        params = listOf(OBJECT),
+        ret = OBJECT,
+        registerCount = 3,
+        smali = """
+            instance-of v0, p0, $playbackItemType
+            if-eqz v0, :ret_null
+            check-cast p0, $playbackItemType
+            invoke-virtual {p0}, $playbackItemType->${getSourceInfoMethod.name}()$sourceInfoCls
+            move-result-object v0
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    bridgeCls.replaceMethodWith(
+        name = "extractItemTrackUrn",
+        params = listOf(OBJECT),
+        ret = OBJECT,
+        registerCount = 3,
+        smali = """
+            instance-of v0, p0, $playbackItemType
+            if-eqz v0, :ret_null
+            check-cast p0, $playbackItemType
+            invoke-virtual {p0}, $playbackItemType->${getUrnMethod.name}()$urnCls
+            move-result-object v0
+            instance-of v1, v0, $trackUrnCls
+            if-eqz v1, :ret_null
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    bridgeCls.replaceMethodWith(
+        name = "fetchTrackObservable",
+        params = listOf(OBJECT, OBJECT),
+        ret = OBJECT,
+        registerCount = 4,
+        smali = """
+            instance-of v0, p0, $playbackItemOpsCls
+            if-eqz v0, :ret_null
+            instance-of v0, p1, $trackUrnCls
+            if-eqz v0, :ret_null
+            check-cast p0, $playbackItemOpsCls
+            check-cast p1, $trackUrnCls
+            iget-object v0, p0, $playbackItemOpsCls->${trackRepoField.name}:$trackRepoCls
+            if-eqz v0, :ret_null
+            sget-object v1, $loadStrategyCls->SYNC_MISSING:$loadStrategyCls
+            invoke-interface {v0, p1, v1}, $trackRepoCls->${trackMethod.name}($trackUrnCls$loadStrategyCls)$obsCls
+            move-result-object v0
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    bridgeCls.replaceMethodWith(
+        name = "unwrapFoundTrack",
+        params = listOf(OBJECT),
+        ret = OBJECT,
+        registerCount = 3,
+        smali = """
+            instance-of v0, p0, $foundCls
+            if-eqz v0, :ret_null
+            check-cast p0, $foundCls
+            invoke-virtual {p0}, $foundCls->getItem()$OBJECT
+            move-result-object v0
+            instance-of v1, v0, $trackCls
+            if-eqz v1, :ret_null
+            check-cast v0, $trackCls
+            invoke-virtual {v0}, $trackCls->getBlocked()Z
+            move-result v1
+            if-eqz v1, :ret_null
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    bridgeCls.replaceMethodWith(
+        name = "fetchOnlinePlaybackItemMaybe",
+        params = listOf(OBJECT, OBJECT, OBJECT),
+        ret = OBJECT,
+        registerCount = 8,
+        smali = """
+            instance-of v0, p0, $playbackItemOpsCls
+            if-eqz v0, :ret_null
+            instance-of v0, p1, $sourceInfoCls
+            if-eqz v0, :ret_null
+            instance-of v0, p2, $trackCls
+            if-eqz v0, :ret_null
+            check-cast p0, $playbackItemOpsCls
+            iget-object v0, p0, $playbackItemOpsCls->${itemRepoField.name}:$itemRepoCls
+            if-eqz v0, :ret_null
+            const-wide/16 v1, 0x0
+            move-object v3, p1
+            move-object v4, p2
+            invoke-virtual/range { v0 .. v4 }, $itemRepoCls->${itemRepoOnlineMethod.name}(J$sourceInfoCls$trackCls)${itemRepoOnlineMethod.returnType}
+            move-result-object v0
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    bridgeCls.replaceMethodWith(
+        name = "subscribeObservable",
+        params = listOf(OBJECT, OBJECT),
+        ret = "V",
+        registerCount = 4,
+        smali = """
+            instance-of v0, p0, $obsCls
+            if-eqz v0, :done
+            instance-of v0, p1, $observerCls
+            if-eqz v0, :done
+            check-cast p0, $obsCls
+            check-cast p1, $observerCls
+            invoke-virtual {p0, p1}, $obsCls->${obsSubscribeMethod.name}($observerCls)V
+            :done
+            return-void
+        """.trimIndent(),
+    )
+
+    bridgeCls.replaceMethodWith(
+        name = "subscribeMaybe",
+        params = listOf(OBJECT, OBJECT),
+        ret = "V",
+        registerCount = 4,
+        smali = """
+            instance-of v0, p0, $maybeCls
+            if-eqz v0, :done
+            instance-of v0, p1, $maybeObserverCls
+            if-eqz v0, :done
+            check-cast p0, $maybeCls
+            check-cast p1, $maybeObserverCls
+            invoke-virtual {p0, p1}, $maybeCls->${maybeSubscribeMethod.name}($maybeObserverCls)V
+            :done
+            return-void
+        """.trimIndent(),
+    )
+
+    bridgeCls.replaceMethodWith(
+        name = "getRxObserverClasses",
+        params = emptyList(),
+        ret = "[Ljava/lang/Class;",
+        registerCount = 3,
+        smali = """
+            const/4 v0, 0x2
+            new-array v0, v0, [Ljava/lang/Class;
+            const/4 v1, 0x0
+            const-class v2, $observerCls
+            aput-object v2, v0, v1
+            const/4 v1, 0x1
+            const-class v2, $maybeObserverCls
+            aput-object v2, v0, v1
+            return-object v0
+        """.trimIndent(),
+    )
+}
+
+private fun BytecodePatchContext.hookPlaybackItemOperations() {
+    val cls = mutableClassDefByOrNull("${SC_ROOT}playback/PlaybackItemOperations;") ?: return
+    cls.methods.filter { it.name == "<init>" && it.implementation != null }.forEach { ctor ->
+        ctor.insertBeforeEveryReturnVoid(
+            "invoke-static/range { p0 .. p0 }, $BRIDGE->setPlaybackItemOperations($OBJECT)V",
+        )
+    }
 }
 
 private fun BytecodePatchContext.rewriteTrackPageStubs(bridgeCls: MutableClass) {
