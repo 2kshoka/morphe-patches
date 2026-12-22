@@ -1555,23 +1555,33 @@ private fun BytecodePatchContext.rewriteOnlineStreamFallbackStubs(bridgeCls: Mut
     val maybeCls = "Lio/reactivex/rxjava3/core/Maybe;"
     val maybeObserverCls = "Lio/reactivex/rxjava3/core/MaybeObserver;"
 
-    val opsDef = mutableClassDefByOrNull(playbackItemOpsCls) ?: return
-    val track1Def = mutableClassDefByOrNull(playbackItemOpsTrack1Cls) ?: return
-    val piDef = mutableClassDefByOrNull(playbackItemType) ?: return
-    val trackRepoDef = mutableClassDefByOrNull(trackRepoCls) ?: return
-    val obsDef = mutableClassDefByOrNull(obsCls) ?: return
-    val maybeDef = mutableClassDefByOrNull(maybeCls) ?: return
+    val opsDef = mutableClassDefByOrNull(playbackItemOpsCls)
+        ?: throw PatchException("PlaybackItemOperations not found")
+    val track1Def = mutableClassDefByOrNull(playbackItemOpsTrack1Cls)
+        ?: throw PatchException("PlaybackItemOperations\$playbackItemForTrack\$1 not found")
+    val piDef = mutableClassDefByOrNull(playbackItemType)
+        ?: throw PatchException("PlaybackItem not found")
+    val trackRepoDef = mutableClassDefByOrNull(trackRepoCls)
+        ?: throw PatchException("TrackRepository not found")
+    val obsDef = mutableClassDefByOrNull(obsCls)
+        ?: throw PatchException("RxJava Observable not found")
+    val maybeDef = mutableClassDefByOrNull(maybeCls)
+        ?: throw PatchException("RxJava Maybe not found")
 
-    val trackRepoField = opsDef.fields.firstOrNull { it.type == trackRepoCls } ?: return
-    val itemRepoField = opsDef.fields.firstOrNull { it.type == itemRepoCls } ?: return
+    val trackRepoField = opsDef.fields.firstOrNull { it.type == trackRepoCls }
+        ?: throw PatchException("PlaybackItemOperations TrackRepository field not found")
+    val itemRepoField = opsDef.fields.firstOrNull { it.type == itemRepoCls }
+        ?: throw PatchException("PlaybackItemOperations PlaybackItemRepository field not found")
 
-    val getUrnMethod = piDef.methods.firstOrNull { it.returnType == urnCls && it.parameterTypes.isEmpty() } ?: return
-    val getSourceInfoMethod = piDef.methods.firstOrNull { it.returnType == sourceInfoCls && it.parameterTypes.isEmpty() } ?: return
+    val getUrnMethod = piDef.methods.firstOrNull { it.returnType == urnCls && it.parameterTypes.isEmpty() }
+        ?: throw PatchException("PlaybackItem.getUrn() not found")
+    val getSourceInfoMethod = piDef.methods.firstOrNull { it.returnType == sourceInfoCls && it.parameterTypes.isEmpty() }
+        ?: throw PatchException("PlaybackItem.getTrackSourceInfo() not found")
 
     val trackMethod = trackRepoDef.methods.firstOrNull {
         it.parameterTypes.map(CharSequence::toString) == listOf(trackUrnCls, loadStrategyCls) &&
             it.returnType == obsCls
-    } ?: return
+    } ?: throw PatchException("TrackRepository.track(TrackUrn, LoadStrategy) not found")
 
     val itemRepoOnlineMethod = track1Def.methods.firstNotNullOfOrNull { m ->
         m.implementation?.instructions?.firstNotNullOfOrNull { insn ->
@@ -1581,15 +1591,22 @@ private fun BytecodePatchContext.rewriteOnlineStreamFallbackStubs(bridgeCls: Mut
                 mr.returnType.contains("Maybe")
             ) mr else null
         }
-    } ?: return
+    } ?: throw PatchException("PlaybackItemRepository.onlineItem(J, TrackSourceInfo, Track) not found")
 
+    // Must be PUBLIC and non-ABSTRACT so we pick subscribe(...), never protected abstract subscribeActual(...).
     val obsSubscribeMethod = obsDef.methods.firstOrNull {
-        it.parameterTypes.map(CharSequence::toString) == listOf(observerCls) && it.returnType == "V"
-    } ?: return
+        AccessFlags.PUBLIC.isSet(it.accessFlags) &&
+            !AccessFlags.ABSTRACT.isSet(it.accessFlags) &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(observerCls) &&
+            it.returnType == "V"
+    } ?: throw PatchException("Observable.subscribe(Observer) not found")
 
     val maybeSubscribeMethod = maybeDef.methods.firstOrNull {
-        it.parameterTypes.map(CharSequence::toString) == listOf(maybeObserverCls) && it.returnType == "V"
-    } ?: return
+        AccessFlags.PUBLIC.isSet(it.accessFlags) &&
+            !AccessFlags.ABSTRACT.isSet(it.accessFlags) &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(maybeObserverCls) &&
+            it.returnType == "V"
+    } ?: throw PatchException("Maybe.subscribe(MaybeObserver) not found")
 
     bridgeCls.replaceMethodWith(
         name = "extractItemSourceInfo",
