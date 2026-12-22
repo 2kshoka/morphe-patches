@@ -87,34 +87,59 @@ public final class PlaybackBridge {
      * when the active item is an offline-downloaded FileStream (does NOT decrypt or touch file_enc).
      * Must be called on a background thread.
      */
+    private static volatile String lastOnlineResolveError = "";
+
+    public static String getLastOnlineResolveError() {
+        return lastOnlineResolveError;
+    }
+
     public static String[] resolveOnlineWebStream(Object offlinePlaybackItem) {
-        if (offlinePlaybackItem == null) return null;
+        lastOnlineResolveError = "";
+        if (offlinePlaybackItem == null) { lastOnlineResolveError = "NO_ITEM"; return null; }
         Object ops = playbackItemOpsRef.get();
-        if (ops == null) return null;
+        if (ops == null) { lastOnlineResolveError = "NO_OPS"; return null; }
 
         Object trackUrn = extractItemTrackUrn(offlinePlaybackItem);
+        if (trackUrn == null) { lastOnlineResolveError = "NO_URN:" + offlinePlaybackItem.getClass().getSimpleName(); return null; }
         Object sourceInfo = extractItemSourceInfo(offlinePlaybackItem);
-        if (trackUrn == null || sourceInfo == null) return null;
+        if (sourceInfo == null) { lastOnlineResolveError = "NO_SRCINFO"; return null; }
 
         Class<?>[] rxClasses = getRxObserverClasses();
         if (rxClasses == null || rxClasses.length < 2 || rxClasses[0] == null || rxClasses[1] == null) {
+            lastOnlineResolveError = "NO_RX_CLS";
             return null;
         }
 
         Object trackObs = fetchTrackObservable(ops, trackUrn);
-        if (trackObs == null) return null;
-        Object response = RxWaitProxy.awaitFirstObservable(trackObs, rxClasses[0], 12_000L);
+        if (trackObs == null) { lastOnlineResolveError = "NO_TRACK_OBS"; return null; }
+        String[] err = new String[1];
+        Object response = RxWaitProxy.awaitFirstObservable(trackObs, rxClasses[0], 12_000L, err);
+        if (response == null) {
+            lastOnlineResolveError = "TRACK_" + (err[0] != null ? err[0] : "NULL");
+            return null;
+        }
         Object track = unwrapFoundTrack(response);
-        if (track == null) return null;
+        if (track == null) {
+            lastOnlineResolveError = "UNWRAP_NULL:" + response.getClass().getSimpleName();
+            return null;
+        }
 
         Object onlineMaybe = fetchOnlinePlaybackItemMaybe(ops, sourceInfo, track);
-        if (onlineMaybe == null) return null;
-        Object onlineItem = RxWaitProxy.awaitMaybe(onlineMaybe, rxClasses[1], 12_000L);
-        if (onlineItem == null) return null;
+        if (onlineMaybe == null) { lastOnlineResolveError = "NO_ONLINE_MAYBE"; return null; }
+        err[0] = null;
+        Object onlineItem = RxWaitProxy.awaitMaybe(onlineMaybe, rxClasses[1], 12_000L, err);
+        if (onlineItem == null) {
+            lastOnlineResolveError = "MAYBE_" + (err[0] != null ? err[0] : "NULL");
+            return null;
+        }
 
-        return getWebStreamFallback(onlineItem);
+        String[] res = getWebStreamFallback(onlineItem);
+        if (res == null) {
+            lastOnlineResolveError = "NO_WEB:" + onlineItem.getClass().getSimpleName();
+        }
+        return res;
     }
-
+  
     public static void attachActivity(Activity activity) {
         if (activity == null) return;
         currentActivity = new WeakReference<>(activity);
