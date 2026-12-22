@@ -12,11 +12,9 @@ import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
@@ -48,8 +46,10 @@ import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Dynamically themes SoundCloud View hierarchies and Jetpack Compose full-screen Canvas
- * backgrounds with smooth cover-art gradients. Pure Android SDK (no androidx imports).
+ * Dynamically themes SoundCloud View hierarchies and Jetpack Compose screens.
+ * Full-screen opaque Compose Canvas background fills are made transparent so the live,
+ * non-cached DecorView CrossfadeGradientDrawable updates smoothly at 60/120 FPS without
+ * RenderNode display-list staleness. Pure Android SDK (no androidx imports).
  */
 @SuppressWarnings("unused")
 public final class DynamicCoverThemeManager {
@@ -82,33 +82,16 @@ public final class DynamicCoverThemeManager {
     private static final SparseArray<String> ENTRY_NAME_CACHE = new SparseArray<>();
     private static final PathInterpolator EASE_OUT_CUBIC = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
 
-    // Pre-allocated paints & shader cache for zero-allocation Compose Canvas.drawRect crossfades.
-    private static final Paint GRAD_FROM_PAINT = new Paint(Paint.DITHER_FLAG);
-    private static final Paint GRAD_TO_PAINT = new Paint(Paint.DITHER_FLAG);
-    static {
-        GRAD_FROM_PAINT.setStyle(Paint.Style.FILL);
-        GRAD_TO_PAINT.setStyle(Paint.Style.FILL);
-    }
-
     private static volatile boolean enabledCached;
-    private static volatile boolean hasComposeGradient;
+    private static volatile boolean onDrawRectActive;
     private static volatile boolean activeIsDark = true;
     private static volatile int activeScreenW;
     private static volatile int activeScreenH;
+    private static volatile float activeDensity = 2.75f;
 
-    private static final int[] gradFromStops = new int[]{0xFF000000, 0xFF000000, 0xFF000000};
-    private static final int[] gradToStops = new int[]{0xFF000000, 0xFF000000, 0xFF000000};
-    private static float gradProgress = 1f;
-    private static int lastSeenComposeBgColor = 0xFF000000;
-    private static boolean hasSeenComposeBgColor;
-    private static boolean loggedComposeReplaceForCurrentTransition;
-
-    private static LinearGradient gradFromShader;
-    private static LinearGradient gradToShader;
-    private static float gradShaderTop = Float.NaN;
-    private static float gradShaderH = Float.NaN;
-    private static int gradBuiltFrom0, gradBuiltFrom1, gradBuiltFrom2;
-    private static int gradBuiltTo0, gradBuiltTo1, gradBuiltTo2;
+    private static boolean loggedBgSkip;
+    private static boolean loggedTopBarSkip;
+    private static boolean loggedTopStripSeen;
 
     private static volatile WeakReference<Activity> resumedActivityRef;
     private static volatile WidgetPaletteExtractor.PaletteColors latestPalette;
@@ -182,6 +165,8 @@ public final class DynamicCoverThemeManager {
                 if (!isEligibleActivity(activity)) return;
                 updateScreenMetrics(activity);
                 boolean dark = isDarkTheme(activity);
+                activeIsDark = dark;
+                onDrawRectActive = dark || shouldTintLightTheme();
                 Log.i(TAG, "resumed: " + activity.getClass().getName()
                         + " dark=" + dark
                         + " hasPalette=" + CoverPaletteTracker.hasExtractedPalette());
@@ -203,6 +188,7 @@ public final class DynamicCoverThemeManager {
                 Activity cur = resumedActivityRef != null ? resumedActivityRef.get() : null;
                 if (cur == activity) {
                     resumedActivityRef = null;
+                    onDrawRectActive = false;
                 }
             }
 
@@ -241,12 +227,14 @@ public final class DynamicCoverThemeManager {
 
     /**
      * Globally hooked on android.graphics.Canvas.drawRect(float, float, float, float, Paint).
-     * Replaces only full-screen opaque theme background fills (e.g. Jetpack Compose root Surface)
-     * with the active smooth cover-art gradient.
+     * Skips opaque full-screen theme fills (and pinned Compose TopAppBar canvases) so the live
+     * DecorView CrossfadeGradientDrawable shines through and animates smoothly at 60/120 FPS
+     * without Compose RenderNode caching old colors.
      */
     public static void onDrawRect(Canvas canvas, float left, float top, float right, float bottom, Paint paint) {
         if (canvas == null) return;
         if (!enabledCached
+                || !onDrawRectActive
                 || paint == null
                 || !canvas.isHardwareAccelerated()
                 || Looper.myLooper() != Looper.getMainLooper()
@@ -272,83 +260,59 @@ public final class DynamicCoverThemeManager {
         int ch = canvas.getHeight();
         float w = right - left;
         float h = bottom - top;
-        if (cw <= 0 || ch <= 0 || w < cw * 0.85f || h < ch * 0.50f) {
+        if (cw <= 0 || ch <= 0 || w <= 0f || h <= 0f) {
             canvas.drawRect(left, top, right, bottom, paint);
             return;
         }
 
         int sw = activeScreenW > 0 ? activeScreenW : cw;
         int sh = activeScreenH > 0 ? activeScreenH : ch;
-        if (w * h < (float) sw * (float) sh * 0.42f) {
-            canvas.drawRect(left, top, right, bottom, paint);
+        boolean dark = activeIsDark;
+
+        // 1) Full-screen opaque theme background -> let live windowBg shine through.
+        if (w >= cw * 0.85f
+                && h >= ch * 0.50f
+                && w * h >= (float) sw * (float) sh * 0.42f
+                && isColorMatch(color, ROLE_FULL_GRADIENT, dark)) {
+            if (!loggedBgSkip) {
+                loggedBgSkip = true;
+                Log.i(TAG, "compose bg transparent: rect=" + Math.round(w) + "x" + Math.round(h)
+                        + " canvas=" + cw + "x" + ch + " color=#" + Integer.toHexString(color));
+            }
             return;
         }
 
-        if (!isColorMatch(color, ROLE_FULL_GRADIENT, activeIsDark)) {
-            canvas.drawRect(left, top, right, bottom, paint);
+        // 2) Isolated pinned TopAppBar canvas at the top edge -> let gradient top show cleanly.
+        if (cw >= sw * 0.90f
+                && ch <= sh * 0.22f
+                && w >= cw * 0.92f
+                && left <= 2f
+                && top <= 2f
+                && isColorMatch(color, ROLE_TOP_BAR, dark)) {
+            if (!loggedTopBarSkip) {
+                loggedTopBarSkip = true;
+                Log.i(TAG, "compose topBar transparent: rect=" + Math.round(w) + "x" + Math.round(h)
+                        + " canvas=" + cw + "x" + ch + " color=#" + Integer.toHexString(color));
+            }
             return;
         }
 
-        if (!hasComposeGradient) {
-            // Remember the actual initial background color (e.g. custom AMOLED color) for the first crossfade.
-            lastSeenComposeBgColor = color;
-            hasSeenComposeBgColor = true;
-            canvas.drawRect(left, top, right, bottom, paint);
-            return;
+        // One-time diagnostic if a top bar is drawn inside the full-height canvas instead.
+        if (!loggedTopStripSeen
+                && cw >= sw * 0.90f
+                && ch > sh * 0.22f
+                && w >= cw * 0.92f
+                && left <= 2f
+                && top <= 2f
+                && h >= 40f * activeDensity
+                && h <= 145f * activeDensity
+                && isColorMatch(color, ROLE_TOP_BAR, dark)) {
+            loggedTopStripSeen = true;
+            Log.i(TAG, "topStrip seen (not skipped): rect=" + Math.round(w) + "x" + Math.round(h)
+                    + " canvas=" + cw + "x" + ch + " top=" + top + " color=#" + Integer.toHexString(color));
         }
 
-        if (!loggedComposeReplaceForCurrentTransition) {
-            loggedComposeReplaceForCurrentTransition = true;
-            Log.i(TAG, "compose drawRect replaced: rect=" + Math.round(w) + "x" + Math.round(h)
-                    + " canvas=" + cw + "x" + ch
-                    + " orig=#" + Integer.toHexString(color)
-                    + " toTop=#" + Integer.toHexString(gradToStops[0]));
-        }
-
-        float gradH = Math.max(h, ch);
-        if (gradFromShader == null || gradToShader == null
-                || gradShaderH != gradH || gradShaderTop != top
-                || gradBuiltFrom0 != gradFromStops[0]
-                || gradBuiltFrom1 != gradFromStops[1]
-                || gradBuiltFrom2 != gradFromStops[2]
-                || gradBuiltTo0 != gradToStops[0]
-                || gradBuiltTo1 != gradToStops[1]
-                || gradBuiltTo2 != gradToStops[2]) {
-            gradShaderH = gradH;
-            gradShaderTop = top;
-            gradBuiltFrom0 = gradFromStops[0];
-            gradBuiltFrom1 = gradFromStops[1];
-            gradBuiltFrom2 = gradFromStops[2];
-            gradBuiltTo0 = gradToStops[0];
-            gradBuiltTo1 = gradToStops[1];
-            gradBuiltTo2 = gradToStops[2];
-            gradFromShader = new LinearGradient(
-                    0f, top, 0f, top + gradH,
-                    new int[]{gradBuiltFrom0, gradBuiltFrom1, gradBuiltFrom2},
-                    null,
-                    Shader.TileMode.CLAMP);
-            gradToShader = new LinearGradient(
-                    0f, top, 0f, top + gradH,
-                    new int[]{gradBuiltTo0, gradBuiltTo1, gradBuiltTo2},
-                    null,
-                    Shader.TileMode.CLAMP);
-            GRAD_FROM_PAINT.setShader(gradFromShader);
-            GRAD_TO_PAINT.setShader(gradToShader);
-        }
-
-        float p = gradProgress;
-        if (p >= 1f) {
-            GRAD_TO_PAINT.setAlpha(255);
-            canvas.drawRect(left, top, right, bottom, GRAD_TO_PAINT);
-        } else if (p <= 0f) {
-            GRAD_FROM_PAINT.setAlpha(255);
-            canvas.drawRect(left, top, right, bottom, GRAD_FROM_PAINT);
-        } else {
-            GRAD_FROM_PAINT.setAlpha(255);
-            canvas.drawRect(left, top, right, bottom, GRAD_FROM_PAINT);
-            GRAD_TO_PAINT.setAlpha(Math.round(p * 255f));
-            canvas.drawRect(left, top, right, bottom, GRAD_TO_PAINT);
-        }
+        canvas.drawRect(left, top, right, bottom, paint);
     }
 
     private static void updateScreenMetrics(Activity activity) {
@@ -357,43 +321,8 @@ public final class DynamicCoverThemeManager {
         if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
             activeScreenW = dm.widthPixels;
             activeScreenH = dm.heightPixels;
+            activeDensity = dm.density > 0f ? dm.density : 2.75f;
         }
-    }
-
-    private static void snapComposeGradient(ThemeColors colors) {
-        activeIsDark = colors.isDark;
-        gradFromStops[0] = colors.top;
-        gradFromStops[1] = colors.mid;
-        gradFromStops[2] = colors.bottom;
-        gradToStops[0] = colors.top;
-        gradToStops[1] = colors.mid;
-        gradToStops[2] = colors.bottom;
-        gradProgress = 1f;
-        hasComposeGradient = true;
-        loggedComposeReplaceForCurrentTransition = false;
-    }
-
-    private static void beginComposeGradientTransition(ThemeColors next, boolean firstApply) {
-        activeIsDark = next.isDark;
-        if (firstApply || !hasComposeGradient) {
-            int seed = hasSeenComposeBgColor
-                    ? lastSeenComposeBgColor
-                    : (next.isDark ? 0xFF000000 : 0xFFFFFFFF);
-            gradFromStops[0] = seed;
-            gradFromStops[1] = seed;
-            gradFromStops[2] = seed;
-        } else {
-            float p = Math.max(0f, Math.min(1f, gradProgress));
-            gradFromStops[0] = WidgetPaletteExtractor.lerpArgb(gradFromStops[0], gradToStops[0], p);
-            gradFromStops[1] = WidgetPaletteExtractor.lerpArgb(gradFromStops[1], gradToStops[1], p);
-            gradFromStops[2] = WidgetPaletteExtractor.lerpArgb(gradFromStops[2], gradToStops[2], p);
-        }
-        gradToStops[0] = next.top;
-        gradToStops[1] = next.mid;
-        gradToStops[2] = next.bottom;
-        gradProgress = 0f;
-        hasComposeGradient = true;
-        loggedComposeReplaceForCurrentTransition = false;
     }
 
     private static WidgetPaletteExtractor.PaletteColors resolveActivePalette() {
@@ -479,7 +408,7 @@ public final class DynamicCoverThemeManager {
         return true;
     }
 
-    // ---- Theme color derivation ----
+    // ---- Theme color derivation (deep, velvety contrast tailored for dark UI) ----
 
     private static final class ThemeColors {
         final boolean isDark;
@@ -503,43 +432,43 @@ public final class DynamicCoverThemeManager {
 
     private static ThemeColors deriveThemeColors(WidgetPaletteExtractor.PaletteColors palette, boolean isDark) {
         if (!isDark) {
-            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFF4F5FA, palette.primaryAccent, 0.22f), 0.38f, 0.87f, 0.94f);
-            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFFAFAFC, palette.secondaryAccent, 0.14f), 0.30f, 0.92f, 0.97f);
+            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFF4F5FA, palette.primaryAccent, 0.20f), 0.36f, 0.88f, 0.94f);
+            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFFAFAFC, palette.secondaryAccent, 0.12f), 0.28f, 0.93f, 0.97f);
             int bottom = 0xFFFFFFFF;
             int topBar = top;
-            int bottomBar = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.primaryAccent, 0.08f) | 0xFF000000;
-            int card = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.secondaryAccent, 0.05f) | 0xFF000000;
+            int bottomBar = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.primaryAccent, 0.07f) | 0xFF000000;
+            int card = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.secondaryAccent, 0.04f) | 0xFF000000;
             return new ThemeColors(false, top, mid, bottom, topBar, bottomBar, card);
         }
 
         String style = getGradientStyle();
         if (STYLE_AMOLED.equals(style)) {
-            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, 0.34f), 0.65f, 0.15f, 0.25f);
-            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF050507, palette.secondaryAccent, 0.16f), 0.50f, 0.05f, 0.11f);
+            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, 0.28f), 0.50f, 0.10f, 0.17f);
+            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, palette.secondaryAccent, 0.12f), 0.40f, 0.03f, 0.07f);
             int bottom = 0xFF000000;
             int topBar = top;
             int bottomBar = 0xFF000000;
-            int card = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0E0E11, palette.primaryAccent, 0.12f), 0.38f, 0.08f, 0.13f);
+            int card = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0C0C0F, palette.primaryAccent, 0.09f), 0.30f, 0.06f, 0.10f);
             return new ThemeColors(true, top, mid, bottom, topBar, bottomBar, card);
         }
 
         if (STYLE_SUBTLE.equals(style)) {
-            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0E0E12, palette.primaryAccent, 0.18f), 0.45f, 0.09f, 0.15f);
-            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0A0A0D, palette.secondaryAccent, 0.11f), 0.36f, 0.055f, 0.09f);
-            int bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF050507, palette.primaryAccent, 0.05f), 0.30f, 0.025f, 0.05f);
+            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0B0B0F, palette.primaryAccent, 0.14f), 0.38f, 0.065f, 0.11f);
+            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF08080B, palette.secondaryAccent, 0.09f), 0.30f, 0.035f, 0.065f);
+            int bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, palette.primaryAccent, 0.04f), 0.24f, 0.015f, 0.035f);
             int topBar = top;
-            int bottomBar = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF070709, palette.primaryAccent, 0.07f), 0.30f, 0.03f, 0.065f);
-            int card = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF141418, palette.primaryAccent, 0.08f), 0.30f, 0.09f, 0.13f);
+            int bottomBar = 0xFF050507;
+            int card = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF121216, palette.primaryAccent, 0.06f), 0.26f, 0.07f, 0.105f);
             return new ThemeColors(true, top, mid, bottom, topBar, bottomBar, card);
         }
 
-        // Default: STYLE_FULL
-        int top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, 0.36f), 0.68f, 0.17f, 0.28f);
-        int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.secondaryAccent, 0.24f), 0.56f, 0.10f, 0.18f);
-        int bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF070709, palette.secondaryAccent, 0.14f), 0.42f, 0.045f, 0.095f);
+        // Default: STYLE_FULL (deep rich top fading smoothly into dark base)
+        int top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, 0.30f), 0.52f, 0.11f, 0.18f);
+        int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.secondaryAccent, 0.18f), 0.44f, 0.06f, 0.11f);
+        int bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF060608, palette.secondaryAccent, 0.10f), 0.34f, 0.025f, 0.055f);
         int topBar = top;
-        int bottomBar = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF060608, palette.primaryAccent, 0.14f), 0.40f, 0.04f, 0.08f);
-        int card = clampHsl(WidgetPaletteExtractor.lerpArgb(mid, 0xFFFFFFFF, 0.07f), 0.38f, 0.13f, 0.20f);
+        int bottomBar = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF050507, palette.primaryAccent, 0.09f), 0.32f, 0.02f, 0.05f);
+        int card = clampHsl(WidgetPaletteExtractor.lerpArgb(mid, 0xFFFFFFFF, 0.05f), 0.30f, 0.09f, 0.14f);
         return new ThemeColors(true, top, mid, bottom, topBar, bottomBar, card);
     }
 
@@ -997,7 +926,6 @@ public final class DynamicCoverThemeManager {
     private static final class ActivityThemeHolder {
         final WeakReference<Activity> activityRef;
         final WeakHashMap<View, ManagedTarget> targets = new WeakHashMap<>();
-        final WeakHashMap<View, Boolean> composeViews = new WeakHashMap<>();
         final int[] tmpLoc = new int[2];
         final Set<String> otherBigDrawables = new HashSet<>();
 
@@ -1024,7 +952,9 @@ public final class DynamicCoverThemeManager {
                 if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
                 updateScreenMetrics(activity);
                 boolean isDark = isDarkTheme(activity);
-                if (!isDark && !shouldTintLightTheme()) return;
+                activeIsDark = isDark;
+                onDrawRectActive = isDark || shouldTintLightTheme();
+                if (!onDrawRectActive) return;
                 if (isDark != currentIsDark) {
                     WidgetPaletteExtractor.PaletteColors p = resolveActivePalette();
                     if (p != null) applyImmediately(p);
@@ -1077,7 +1007,6 @@ public final class DynamicCoverThemeManager {
             }
             observerAttached = false;
             targets.clear();
-            composeViews.clear();
             otherBigDrawables.clear();
             windowBg = null;
         }
@@ -1086,7 +1015,9 @@ public final class DynamicCoverThemeManager {
             Activity activity = activityRef.get();
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
             boolean isDark = isDarkTheme(activity);
-            if (!isDark && !shouldTintLightTheme()) return;
+            activeIsDark = isDark;
+            onDrawRectActive = isDark || shouldTintLightTheme();
+            if (!onDrawRectActive) return;
 
             if (isDark != currentIsDark) {
                 targets.clear();
@@ -1095,7 +1026,6 @@ public final class DynamicCoverThemeManager {
 
             ThemeColors colors = deriveThemeColors(palette, isDark);
             activeColors = colors;
-            snapComposeGradient(colors);
 
             ensureWindowBackground(activity, colors, false);
             windowBg.snapTo(colors.top, colors.mid, colors.bottom);
@@ -1106,14 +1036,15 @@ public final class DynamicCoverThemeManager {
             for (ManagedTarget t : targets.values()) {
                 t.snapTo(colors);
             }
-            invalidateComposeViews();
         }
 
         void animateTo(WidgetPaletteExtractor.PaletteColors palette) {
             Activity activity = activityRef.get();
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
             boolean isDark = isDarkTheme(activity);
-            if (!isDark && !shouldTintLightTheme()) return;
+            activeIsDark = isDark;
+            onDrawRectActive = isDark || shouldTintLightTheme();
+            if (!onDrawRectActive) return;
 
             if (isDark != currentIsDark) {
                 targets.clear();
@@ -1124,7 +1055,6 @@ public final class DynamicCoverThemeManager {
             boolean firstApply = (activeColors == null);
             activeColors = next;
 
-            beginComposeGradientTransition(next, firstApply);
             ensureWindowBackground(activity, next, firstApply);
             windowBg.beginTransition(next.top, next.mid, next.bottom);
 
@@ -1144,12 +1074,6 @@ public final class DynamicCoverThemeManager {
             }
 
             startAnimator(this, getTransitionMs());
-        }
-
-        private void invalidateComposeViews() {
-            for (View cv : composeViews.keySet()) {
-                if (cv != null) cv.invalidate();
-            }
         }
 
         private void ensureWindowBackground(Activity activity, ThemeColors target, boolean bindFromExisting) {
@@ -1222,19 +1146,18 @@ public final class DynamicCoverThemeManager {
         void applyProgress(float fraction) {
             Activity activity = activityRef.get();
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-            gradProgress = Math.max(0f, Math.min(1f, fraction));
+            float clamped = Math.max(0f, Math.min(1f, fraction));
             if (windowBg != null) {
-                windowBg.setProgress(gradProgress);
+                windowBg.setProgress(clamped);
             }
-            applySystemBarProgress(activity.getWindow(), gradProgress);
+            applySystemBarProgress(activity.getWindow(), clamped);
             for (Map.Entry<View, ManagedTarget> entry : targets.entrySet()) {
                 View v = entry.getKey();
                 ManagedTarget t = entry.getValue();
                 if (v != null && v.getBackground() == t.getOwnerBackground()) {
-                    t.applyProgress(gradProgress);
+                    t.applyProgress(clamped);
                 }
             }
-            invalidateComposeViews();
         }
 
         private void scanAndBindViews(Activity activity, ThemeColors target, boolean bindAtInitialColors) {
@@ -1245,6 +1168,7 @@ public final class DynamicCoverThemeManager {
             if (dm == null || dm.widthPixels <= 0 || dm.heightPixels <= 0) return;
             activeScreenW = dm.widthPixels;
             activeScreenH = dm.heightPixels;
+            activeDensity = dm.density > 0f ? dm.density : 2.75f;
 
             int before = targets.size();
             otherBigDrawables.clear();
@@ -1252,7 +1176,6 @@ public final class DynamicCoverThemeManager {
             int after = targets.size();
             Log.i(TAG, "scan: " + activity.getClass().getSimpleName()
                     + " bound=" + after + " (+" + (after - before) + ")"
-                    + " composeViews=" + composeViews.size()
                     + " top=#" + Integer.toHexString(target.top)
                     + " bottom=#" + Integer.toHexString(target.bottom)
                     + (otherBigDrawables.isEmpty() ? "" : " otherBig=" + otherBigDrawables));
@@ -1269,12 +1192,7 @@ public final class DynamicCoverThemeManager {
                 int depth
         ) {
             if (view == null || depth > MAX_TREE_DEPTH) return;
-            String viewCls = view.getClass().getName();
-            if (viewCls.startsWith("nl.johninnl.soundcloud.")) return;
-
-            if (viewCls.contains("ComposeView")) {
-                composeViews.put(view, Boolean.TRUE);
-            }
+            if (view.getClass().getName().startsWith("nl.johninnl.soundcloud.")) return;
 
             ManagedTarget existing = targets.get(view);
             Drawable bg = view.getBackground();
