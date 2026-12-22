@@ -73,6 +73,21 @@ private val PALETTE_SDK_HOOKS = listOf(
     ),
 )
 
+private val CANVAS_SDK_HOOKS = listOf(
+    SdkHookTarget(
+        owner = "Landroid/graphics/Canvas;",
+        name = "drawRect",
+        params = listOf("F", "F", "F", "F", "Landroid/graphics/Paint;"),
+        returnType = "V",
+        replacementRef = ImmutableMethodReference(
+            DYNAMIC_THEME_MANAGER,
+            "onDrawRect",
+            listOf("Landroid/graphics/Canvas;", "F", "F", "F", "F", "Landroid/graphics/Paint;"),
+            "V",
+        ),
+    ),
+)
+
 private fun MutableClass.replaceStaticStub(
     name: String,
     returnType: String,
@@ -161,28 +176,35 @@ private fun BytecodePatchContext.hookApplicationOnCreate() {
     }
 }
 
-private fun BytecodePatchContext.hookPaletteSdkCalls() {
+private fun BytecodePatchContext.replaceVirtualCalls(
+    hooks: List<SdkHookTarget>,
+    skipAndroidX: Boolean,
+    allowSupportMedia: Boolean,
+    alreadyHookedCheck: (MethodReference) -> Boolean,
+    errorMessage: String,
+) {
     val targetClassTypes = ArrayList<String>()
     var alreadyHooked = false
 
     classDefForEach { cls ->
         val type = cls.type
         if (type.startsWith("Lnl/johninnl/soundcloud/")) return@classDefForEach
-        if (type.startsWith("Landroidx/")) return@classDefForEach
-        // Keep android/support/v4/media/ so MediaSessionCompat calls to MediaSession.setMetadata are hooked.
-        if (type.startsWith("Landroid/") && !type.startsWith("Landroid/support/v4/media/")) return@classDefForEach
+        if (skipAndroidX && type.startsWith("Landroidx/")) return@classDefForEach
+        if (type.startsWith("Landroid/") && !(allowSupportMedia && type.startsWith("Landroid/support/v4/media/"))) {
+            return@classDefForEach
+        }
 
         var classNeedsPatch = false
         for (method in cls.methods) {
             val impl = method.implementation ?: continue
             for (insn in impl.instructions) {
                 val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: continue
-                if (ref.definingClass == COVER_PALETTE_TRACKER && ref.name == "onSetMediaMetadata") {
+                if (alreadyHookedCheck(ref)) {
                     alreadyHooked = true
                 }
                 val op = insn.opcode
                 if (op != Opcode.INVOKE_VIRTUAL && op != Opcode.INVOKE_VIRTUAL_RANGE) continue
-                val matches = PALETTE_SDK_HOOKS.any { hook ->
+                val matches = hooks.any { hook ->
                     ref.definingClass == hook.owner
                         && ref.name == hook.name
                         && ref.returnType == hook.returnType
@@ -210,7 +232,7 @@ private fun BytecodePatchContext.hookPaletteSdkCalls() {
                 val op = insn.opcode
                 if (op != Opcode.INVOKE_VIRTUAL && op != Opcode.INVOKE_VIRTUAL_RANGE) continue
                 val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: continue
-                val hook = PALETTE_SDK_HOOKS.firstOrNull { h ->
+                val hook = hooks.firstOrNull { h ->
                     ref.definingClass == h.owner
                         && ref.name == h.name
                         && ref.returnType == h.returnType
@@ -249,14 +271,14 @@ private fun BytecodePatchContext.hookPaletteSdkCalls() {
     }
 
     if (replacedCount == 0 && !alreadyHooked) {
-        throw PatchException("Could not hook MediaSession.setMetadata or Notification.Builder.setLargeIcon.")
+        throw PatchException(errorMessage)
     }
 }
 
 @Suppress("unused")
 val dynamicCoverThemePatch = bytecodePatch(
     name = "Dynamic cover theme",
-    description = "Dynamically tints the app background, bars, and player surfaces with a smooth animated gradient extracted from the currently playing track's cover art.",
+    description = "Dynamically tints the app background, Compose screens, bars, and player surfaces with a smooth animated gradient extracted from the currently playing track's cover art.",
     default = false,
 ) {
     compatibleWith(soundcloud)
@@ -320,7 +342,29 @@ val dynamicCoverThemePatch = bytecodePatch(
         managerClass.replaceStaticStub("shouldTintLightTheme", "Z", "const/4 v0, ${if (tintLight) "0x1" else "0x0"}\nreturn v0")
         managerClass.replaceStaticStub("shouldWaitForPlayback", "Z", "const/4 v0, ${if (waitForPlayback) "0x1" else "0x0"}\nreturn v0")
 
-        hookPaletteSdkCalls()
+        // 1) Palette extraction hooks (keep android/support/v4/media/ for MediaSessionCompat).
+        replaceVirtualCalls(
+            hooks = PALETTE_SDK_HOOKS,
+            skipAndroidX = true,
+            allowSupportMedia = true,
+            alreadyHookedCheck = { ref ->
+                ref.definingClass == COVER_PALETTE_TRACKER && ref.name == "onSetMediaMetadata"
+            },
+            errorMessage = "Could not hook MediaSession.setMetadata or Notification.Builder.setLargeIcon.",
+        )
+
+        // 2) Full-screen Canvas.drawRect hook (do NOT skip Landroidx/ so Compose AndroidCanvas is caught even if un-obfuscated).
+        replaceVirtualCalls(
+            hooks = CANVAS_SDK_HOOKS,
+            skipAndroidX = false,
+            allowSupportMedia = false,
+            alreadyHookedCheck = { ref ->
+                ref.definingClass == DYNAMIC_THEME_MANAGER && ref.name == "onDrawRect"
+            },
+            errorMessage = "Could not hook Canvas.drawRect for Jetpack Compose backgrounds.",
+        )
+
+        // 3) Bootstrap lifecycle callbacks on Application.onCreate().
         hookApplicationOnCreate()
     }
 }
