@@ -8,11 +8,15 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
+import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
@@ -44,8 +48,8 @@ import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Dynamically themes SoundCloud View hierarchies with smooth cover-art gradients.
- * Pure Android SDK implementation (no androidx / internal app class dependencies).
+ * Dynamically themes SoundCloud View hierarchies and Jetpack Compose full-screen Canvas
+ * backgrounds with smooth cover-art gradients. Pure Android SDK (no androidx imports).
  */
 @SuppressWarnings("unused")
 public final class DynamicCoverThemeManager {
@@ -78,12 +82,50 @@ public final class DynamicCoverThemeManager {
     private static final SparseArray<String> ENTRY_NAME_CACHE = new SparseArray<>();
     private static final PathInterpolator EASE_OUT_CUBIC = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
 
+    // Pre-allocated paints & shader cache for zero-allocation Compose Canvas.drawRect crossfades.
+    private static final Paint GRAD_FROM_PAINT = new Paint(Paint.DITHER_FLAG);
+    private static final Paint GRAD_TO_PAINT = new Paint(Paint.DITHER_FLAG);
+    static {
+        GRAD_FROM_PAINT.setStyle(Paint.Style.FILL);
+        GRAD_TO_PAINT.setStyle(Paint.Style.FILL);
+    }
+
+    private static volatile boolean enabledCached;
+    private static volatile boolean hasComposeGradient;
+    private static volatile boolean activeIsDark = true;
+    private static volatile int activeScreenW;
+    private static volatile int activeScreenH;
+
+    private static final int[] gradFromStops = new int[]{0xFF000000, 0xFF000000, 0xFF000000};
+    private static final int[] gradToStops = new int[]{0xFF000000, 0xFF000000, 0xFF000000};
+    private static float gradProgress = 1f;
+    private static int lastSeenComposeBgColor = 0xFF000000;
+    private static boolean hasSeenComposeBgColor;
+    private static boolean loggedComposeReplaceForCurrentTransition;
+
+    private static LinearGradient gradFromShader;
+    private static LinearGradient gradToShader;
+    private static float gradShaderTop = Float.NaN;
+    private static float gradShaderH = Float.NaN;
+    private static int gradBuiltFrom0, gradBuiltFrom1, gradBuiltFrom2;
+    private static int gradBuiltTo0, gradBuiltTo1, gradBuiltTo2;
+
     private static volatile WeakReference<Activity> resumedActivityRef;
     private static volatile WidgetPaletteExtractor.PaletteColors latestPalette;
 
     private static ValueAnimator activeAnimator;
 
     private DynamicCoverThemeManager() {
+    }
+
+    private static final class Api29PaintHelper {
+        private Api29PaintHelper() {
+        }
+
+        static boolean isSrcOverOrNull(Paint paint) {
+            BlendMode bm = paint.getBlendMode();
+            return bm == null || bm == BlendMode.SRC_OVER;
+        }
     }
 
     // ---- Patch-time configuration stubs (non-constant bodies prevent D8/R8 folding) ----
@@ -115,13 +157,15 @@ public final class DynamicCoverThemeManager {
     // ---- Lifecycle & palette entry points ----
 
     public static void init(Application app) {
+        boolean enabled = isEnabled();
+        enabledCached = enabled;
         Log.i(TAG, "init: app=" + (app != null ? app.getClass().getName() : "null")
-                + " enabled=" + isEnabled()
+                + " enabled=" + enabled
                 + " style=" + getGradientStyle()
                 + " ms=" + getTransitionMs()
                 + " light=" + shouldTintLightTheme()
                 + " wait=" + shouldWaitForPlayback());
-        if (app == null || !isEnabled()) return;
+        if (app == null || !enabled) return;
         if (!INITIALIZED.compareAndSet(false, true)) return;
 
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
@@ -136,8 +180,10 @@ public final class DynamicCoverThemeManager {
             @Override
             public void onActivityResumed(Activity activity) {
                 if (!isEligibleActivity(activity)) return;
+                updateScreenMetrics(activity);
+                boolean dark = isDarkTheme(activity);
                 Log.i(TAG, "resumed: " + activity.getClass().getName()
-                        + " dark=" + isDarkTheme(activity)
+                        + " dark=" + dark
                         + " hasPalette=" + CoverPaletteTracker.hasExtractedPalette());
                 resumedActivityRef = new WeakReference<>(activity);
                 ActivityThemeHolder holder = getOrCreateHolder(activity);
@@ -179,7 +225,9 @@ public final class DynamicCoverThemeManager {
     }
 
     public static void onPaletteChanged(final WidgetPaletteExtractor.PaletteColors next) {
-        if (!isEnabled() || next == null) return;
+        if (!enabledCached && !isEnabled()) return;
+        enabledCached = true;
+        if (next == null) return;
         Log.i(TAG, "onPaletteChanged: primary=#" + Integer.toHexString(next.primaryAccent)
                 + " secondary=#" + Integer.toHexString(next.secondaryAccent)
                 + " resumed=" + (resumedActivityRef != null && resumedActivityRef.get() != null));
@@ -189,6 +237,163 @@ public final class DynamicCoverThemeManager {
         } else {
             MAIN.post(() -> dispatchPaletteOnMain(next));
         }
+    }
+
+    /**
+     * Globally hooked on android.graphics.Canvas.drawRect(float, float, float, float, Paint).
+     * Replaces only full-screen opaque theme background fills (e.g. Jetpack Compose root Surface)
+     * with the active smooth cover-art gradient.
+     */
+    public static void onDrawRect(Canvas canvas, float left, float top, float right, float bottom, Paint paint) {
+        if (canvas == null) return;
+        if (!enabledCached
+                || paint == null
+                || !canvas.isHardwareAccelerated()
+                || Looper.myLooper() != Looper.getMainLooper()
+                || paint.getStyle() != Paint.Style.FILL
+                || paint.getShader() != null
+                || paint.getColorFilter() != null
+                || paint.getXfermode() != null) {
+            canvas.drawRect(left, top, right, bottom, paint);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 29 && !Api29PaintHelper.isSrcOverOrNull(paint)) {
+            canvas.drawRect(left, top, right, bottom, paint);
+            return;
+        }
+
+        int color = paint.getColor();
+        if (Color.alpha(color) < 240) {
+            canvas.drawRect(left, top, right, bottom, paint);
+            return;
+        }
+
+        int cw = canvas.getWidth();
+        int ch = canvas.getHeight();
+        float w = right - left;
+        float h = bottom - top;
+        if (cw <= 0 || ch <= 0 || w < cw * 0.85f || h < ch * 0.50f) {
+            canvas.drawRect(left, top, right, bottom, paint);
+            return;
+        }
+
+        int sw = activeScreenW > 0 ? activeScreenW : cw;
+        int sh = activeScreenH > 0 ? activeScreenH : ch;
+        if (w * h < (float) sw * (float) sh * 0.42f) {
+            canvas.drawRect(left, top, right, bottom, paint);
+            return;
+        }
+
+        if (!isColorMatch(color, ROLE_FULL_GRADIENT, activeIsDark)) {
+            canvas.drawRect(left, top, right, bottom, paint);
+            return;
+        }
+
+        if (!hasComposeGradient) {
+            // Remember the actual initial background color (e.g. custom AMOLED color) for the first crossfade.
+            lastSeenComposeBgColor = color;
+            hasSeenComposeBgColor = true;
+            canvas.drawRect(left, top, right, bottom, paint);
+            return;
+        }
+
+        if (!loggedComposeReplaceForCurrentTransition) {
+            loggedComposeReplaceForCurrentTransition = true;
+            Log.i(TAG, "compose drawRect replaced: rect=" + Math.round(w) + "x" + Math.round(h)
+                    + " canvas=" + cw + "x" + ch
+                    + " orig=#" + Integer.toHexString(color)
+                    + " toTop=#" + Integer.toHexString(gradToStops[0]));
+        }
+
+        float gradH = Math.max(h, ch);
+        if (gradFromShader == null || gradToShader == null
+                || gradShaderH != gradH || gradShaderTop != top
+                || gradBuiltFrom0 != gradFromStops[0]
+                || gradBuiltFrom1 != gradFromStops[1]
+                || gradBuiltFrom2 != gradFromStops[2]
+                || gradBuiltTo0 != gradToStops[0]
+                || gradBuiltTo1 != gradToStops[1]
+                || gradBuiltTo2 != gradToStops[2]) {
+            gradShaderH = gradH;
+            gradShaderTop = top;
+            gradBuiltFrom0 = gradFromStops[0];
+            gradBuiltFrom1 = gradFromStops[1];
+            gradBuiltFrom2 = gradFromStops[2];
+            gradBuiltTo0 = gradToStops[0];
+            gradBuiltTo1 = gradToStops[1];
+            gradBuiltTo2 = gradToStops[2];
+            gradFromShader = new LinearGradient(
+                    0f, top, 0f, top + gradH,
+                    new int[]{gradBuiltFrom0, gradBuiltFrom1, gradBuiltFrom2},
+                    null,
+                    Shader.TileMode.CLAMP);
+            gradToShader = new LinearGradient(
+                    0f, top, 0f, top + gradH,
+                    new int[]{gradBuiltTo0, gradBuiltTo1, gradBuiltTo2},
+                    null,
+                    Shader.TileMode.CLAMP);
+            GRAD_FROM_PAINT.setShader(gradFromShader);
+            GRAD_TO_PAINT.setShader(gradToShader);
+        }
+
+        float p = gradProgress;
+        if (p >= 1f) {
+            GRAD_TO_PAINT.setAlpha(255);
+            canvas.drawRect(left, top, right, bottom, GRAD_TO_PAINT);
+        } else if (p <= 0f) {
+            GRAD_FROM_PAINT.setAlpha(255);
+            canvas.drawRect(left, top, right, bottom, GRAD_FROM_PAINT);
+        } else {
+            GRAD_FROM_PAINT.setAlpha(255);
+            canvas.drawRect(left, top, right, bottom, GRAD_FROM_PAINT);
+            GRAD_TO_PAINT.setAlpha(Math.round(p * 255f));
+            canvas.drawRect(left, top, right, bottom, GRAD_TO_PAINT);
+        }
+    }
+
+    private static void updateScreenMetrics(Activity activity) {
+        if (activity == null) return;
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
+            activeScreenW = dm.widthPixels;
+            activeScreenH = dm.heightPixels;
+        }
+    }
+
+    private static void snapComposeGradient(ThemeColors colors) {
+        activeIsDark = colors.isDark;
+        gradFromStops[0] = colors.top;
+        gradFromStops[1] = colors.mid;
+        gradFromStops[2] = colors.bottom;
+        gradToStops[0] = colors.top;
+        gradToStops[1] = colors.mid;
+        gradToStops[2] = colors.bottom;
+        gradProgress = 1f;
+        hasComposeGradient = true;
+        loggedComposeReplaceForCurrentTransition = false;
+    }
+
+    private static void beginComposeGradientTransition(ThemeColors next, boolean firstApply) {
+        activeIsDark = next.isDark;
+        if (firstApply || !hasComposeGradient) {
+            int seed = hasSeenComposeBgColor
+                    ? lastSeenComposeBgColor
+                    : (next.isDark ? 0xFF000000 : 0xFFFFFFFF);
+            gradFromStops[0] = seed;
+            gradFromStops[1] = seed;
+            gradFromStops[2] = seed;
+        } else {
+            float p = Math.max(0f, Math.min(1f, gradProgress));
+            gradFromStops[0] = WidgetPaletteExtractor.lerpArgb(gradFromStops[0], gradToStops[0], p);
+            gradFromStops[1] = WidgetPaletteExtractor.lerpArgb(gradFromStops[1], gradToStops[1], p);
+            gradFromStops[2] = WidgetPaletteExtractor.lerpArgb(gradFromStops[2], gradToStops[2], p);
+        }
+        gradToStops[0] = next.top;
+        gradToStops[1] = next.mid;
+        gradToStops[2] = next.bottom;
+        gradProgress = 0f;
+        hasComposeGradient = true;
+        loggedComposeReplaceForCurrentTransition = false;
     }
 
     private static WidgetPaletteExtractor.PaletteColors resolveActivePalette() {
@@ -204,6 +409,7 @@ public final class DynamicCoverThemeManager {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         if (!isEligibleActivity(activity)) return;
 
+        updateScreenMetrics(activity);
         ActivityThemeHolder holder = getOrCreateHolder(activity);
         holder.attachObserver();
         holder.animateTo(next);
@@ -238,7 +444,6 @@ public final class DynamicCoverThemeManager {
                 Log.i(TAG, "activity attrs: " + activity.getClass().getName()
                         + " translucent=" + translucent + " floating=" + floating);
             }
-            // Do not skip translucent activities because main app themes sometimes set windowIsTranslucent=true.
             return floating;
         } catch (Throwable ignored) {
             return false;
@@ -395,7 +600,6 @@ public final class DynamicCoverThemeManager {
         if (Color.alpha(color) < 240) return false;
         double lum = WidgetPaletteExtractor.relativeLuminance(color);
         if (isDark) {
-            // Full-screen dark backgrounds (including saturated custom AMOLED colors) are safe to tint.
             if (role == ROLE_FULL_GRADIENT && lum <= 0.16) return true;
             if (lum <= 0.04) return true;
             float[] hsl = new float[3];
@@ -445,7 +649,7 @@ public final class DynamicCoverThemeManager {
         return false;
     }
 
-    // ---- Wrapper unwrapping (ColorDrawable / GradientDrawable / DrawableWrapper / LayerDrawable) ----
+    // ---- Wrapper unwrapping ----
 
     private static final class BgSlot {
         final Drawable ownerBg;
@@ -571,7 +775,6 @@ public final class DynamicCoverThemeManager {
             fromColors[0] = WidgetPaletteExtractor.lerpArgb(fromColors[0], toColors[0], p);
             fromColors[1] = WidgetPaletteExtractor.lerpArgb(fromColors[1], toColors[1], p);
             fromColors[2] = WidgetPaletteExtractor.lerpArgb(fromColors[2], toColors[2], p);
-            // Fresh arrays only once per track change so OEM GradientDrawable never skips shader rebuild.
             fromDrawable.setColors(new int[]{fromColors[0], fromColors[1], fromColors[2]});
 
             toColors[0] = newTop;
@@ -670,7 +873,7 @@ public final class DynamicCoverThemeManager {
 
     private static final class SolidTarget implements ManagedTarget {
         final Drawable ownerBg;
-        final Drawable innerDrawable; // ColorDrawable or solid GradientDrawable
+        final Drawable innerDrawable;
         final int role;
         int fromColor;
         int toColor;
@@ -794,6 +997,7 @@ public final class DynamicCoverThemeManager {
     private static final class ActivityThemeHolder {
         final WeakReference<Activity> activityRef;
         final WeakHashMap<View, ManagedTarget> targets = new WeakHashMap<>();
+        final WeakHashMap<View, Boolean> composeViews = new WeakHashMap<>();
         final int[] tmpLoc = new int[2];
         final Set<String> otherBigDrawables = new HashSet<>();
 
@@ -818,6 +1022,7 @@ public final class DynamicCoverThemeManager {
                 if (activeColors == null) return;
                 Activity activity = activityRef.get();
                 if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+                updateScreenMetrics(activity);
                 boolean isDark = isDarkTheme(activity);
                 if (!isDark && !shouldTintLightTheme()) return;
                 if (isDark != currentIsDark) {
@@ -872,6 +1077,7 @@ public final class DynamicCoverThemeManager {
             }
             observerAttached = false;
             targets.clear();
+            composeViews.clear();
             otherBigDrawables.clear();
             windowBg = null;
         }
@@ -889,6 +1095,7 @@ public final class DynamicCoverThemeManager {
 
             ThemeColors colors = deriveThemeColors(palette, isDark);
             activeColors = colors;
+            snapComposeGradient(colors);
 
             ensureWindowBackground(activity, colors, false);
             windowBg.snapTo(colors.top, colors.mid, colors.bottom);
@@ -899,6 +1106,7 @@ public final class DynamicCoverThemeManager {
             for (ManagedTarget t : targets.values()) {
                 t.snapTo(colors);
             }
+            invalidateComposeViews();
         }
 
         void animateTo(WidgetPaletteExtractor.PaletteColors palette) {
@@ -916,6 +1124,7 @@ public final class DynamicCoverThemeManager {
             boolean firstApply = (activeColors == null);
             activeColors = next;
 
+            beginComposeGradientTransition(next, firstApply);
             ensureWindowBackground(activity, next, firstApply);
             windowBg.beginTransition(next.top, next.mid, next.bottom);
 
@@ -935,6 +1144,12 @@ public final class DynamicCoverThemeManager {
             }
 
             startAnimator(this, getTransitionMs());
+        }
+
+        private void invalidateComposeViews() {
+            for (View cv : composeViews.keySet()) {
+                if (cv != null) cv.invalidate();
+            }
         }
 
         private void ensureWindowBackground(Activity activity, ThemeColors target, boolean bindFromExisting) {
@@ -1007,17 +1222,19 @@ public final class DynamicCoverThemeManager {
         void applyProgress(float fraction) {
             Activity activity = activityRef.get();
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+            gradProgress = Math.max(0f, Math.min(1f, fraction));
             if (windowBg != null) {
-                windowBg.setProgress(fraction);
+                windowBg.setProgress(gradProgress);
             }
-            applySystemBarProgress(activity.getWindow(), fraction);
+            applySystemBarProgress(activity.getWindow(), gradProgress);
             for (Map.Entry<View, ManagedTarget> entry : targets.entrySet()) {
                 View v = entry.getKey();
                 ManagedTarget t = entry.getValue();
                 if (v != null && v.getBackground() == t.getOwnerBackground()) {
-                    t.applyProgress(fraction);
+                    t.applyProgress(gradProgress);
                 }
             }
+            invalidateComposeViews();
         }
 
         private void scanAndBindViews(Activity activity, ThemeColors target, boolean bindAtInitialColors) {
@@ -1026,6 +1243,8 @@ public final class DynamicCoverThemeManager {
             Resources res = activity.getResources();
             DisplayMetrics dm = res.getDisplayMetrics();
             if (dm == null || dm.widthPixels <= 0 || dm.heightPixels <= 0) return;
+            activeScreenW = dm.widthPixels;
+            activeScreenH = dm.heightPixels;
 
             int before = targets.size();
             otherBigDrawables.clear();
@@ -1033,6 +1252,7 @@ public final class DynamicCoverThemeManager {
             int after = targets.size();
             Log.i(TAG, "scan: " + activity.getClass().getSimpleName()
                     + " bound=" + after + " (+" + (after - before) + ")"
+                    + " composeViews=" + composeViews.size()
                     + " top=#" + Integer.toHexString(target.top)
                     + " bottom=#" + Integer.toHexString(target.bottom)
                     + (otherBigDrawables.isEmpty() ? "" : " otherBig=" + otherBigDrawables));
@@ -1052,12 +1272,8 @@ public final class DynamicCoverThemeManager {
             String viewCls = view.getClass().getName();
             if (viewCls.startsWith("nl.johninnl.soundcloud.")) return;
 
-            // Record Compose roots if encountered on large surfaces.
-            if (otherBigDrawables.size() < 6
-                    && viewCls.contains("ComposeView")
-                    && view.getWidth() >= screenW * 0.7f
-                    && view.getHeight() >= screenH * 0.4f) {
-                otherBigDrawables.add(view.getClass().getSimpleName());
+            if (viewCls.contains("ComposeView")) {
+                composeViews.put(view, Boolean.TRUE);
             }
 
             ManagedTarget existing = targets.get(view);
@@ -1090,6 +1306,10 @@ public final class DynamicCoverThemeManager {
             if (view instanceof ImageView || view instanceof TextView || view instanceof ProgressBar) {
                 return;
             }
+            if (bg instanceof CrossfadeGradientDrawable) {
+                targets.put(view, new GradientTarget(bg, (CrossfadeGradientDrawable) bg));
+                return;
+            }
 
             String entryName = getEntryNameCached(res, view.getId());
             if (isBlacklistedName(entryName)) return;
@@ -1106,7 +1326,6 @@ public final class DynamicCoverThemeManager {
                 return;
             }
 
-            // Inspect original color before mutating.
             int origColor;
             boolean isColorDrawable = rawSlot.inner instanceof ColorDrawable;
             if (isColorDrawable) {
@@ -1129,7 +1348,6 @@ public final class DynamicCoverThemeManager {
                 }
             }
 
-            // Mutate only this view's copy so shared XML ConstantState stays untouched.
             Drawable mutatedOwner = bg.mutate();
             if (mutatedOwner != bg) {
                 view.setBackground(mutatedOwner);
@@ -1152,7 +1370,6 @@ public final class DynamicCoverThemeManager {
                 return;
             }
 
-            // GradientDrawable (<shape> XML) — preserves rounded corners & stroke.
             GradientDrawable gd = (GradientDrawable) slot.inner;
             if (role == ROLE_FULL_GRADIENT) {
                 if (hasRoundedCorners(gd)) {
