@@ -190,10 +190,6 @@ final class AudioExportEngine {
                     "This track is protected/encrypted and cannot be exported.") + " [DRM]");
             return;
         }
-        if ("file_enc".equals(snap.kind)) {
-            cb.onError(str(activity, "morphe_audio_export_drm",
-                    "This track is stored in encrypted offline cache and has no remote stream URL.") + " [FILE_ENC]");
-        }
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AlertDialog checkingDlg = showPreparingDialog(activity, cancelled);
@@ -232,6 +228,7 @@ final class AudioExportEngine {
                 });
             }
         }, "morphe-export-prepare").start();
+    }
 
     private static PreparedSource resolveDirectSource(
             Context ctx, TrackSnapshot snap, AtomicBoolean cancelled
