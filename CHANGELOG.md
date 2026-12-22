@@ -1,3 +1,9 @@
+## [1.12.0-dev.23](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.22...v1.12.0-dev.23) (2026-12-22)
+
+### 🐛 Bug Fixes
+
+* dinamic theme ([555c2b8](https://github.com/2kshoka/morphe-patches/commit/555c2b8dcbb8b41f4add9fee57b2c72dac5dc061))
+
 ## [1.12.0-dev.22](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.21...v1.12.0-dev.22) (2026-12-22)
 
 ### 🐛 Bug Fixes
