@@ -176,8 +176,6 @@ final class AudioExportEngine {
         if (title == null || title.trim().isEmpty()) {
             title = "SoundCloud_Track";
         }
-        return new TrackSnapshot(url, kind, drm || streamDrm, title.trim(), dur,
-                directDf, cdf, AudioProfileStore.getActiveSettings());
         return new TrackSnapshot(url, kind, drm || streamDrm, title.trim(), dur, item, directDf, cdf, AudioProfileStore.getActiveSettings());
     }
 
