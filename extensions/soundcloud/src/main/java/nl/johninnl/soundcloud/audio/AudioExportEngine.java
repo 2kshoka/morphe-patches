@@ -71,24 +71,26 @@ final class AudioExportEngine {
         final long durationMs;
         final Object playbackItem;
         final Object directDsFactory;       // OkHttpDataSourceFactory (direct online stream, skips offline cache)
-        final Object cacheDsFactory;     // fallback streaming CacheDataSource$Factory
+        final Object cacheDsFactory;        // fallback streaming CacheDataSource$Factory
         final AudioSettingsSnapshot settings;
 
         TrackSnapshot(
                 String url, String kind, boolean isDrm, String title, long durationMs,
-                Object directDsFactory, Object cacheDsFactory, AudioSettingsSnapshot settings
+                Object playbackItem, Object directDsFactory, Object cacheDsFactory,
+                AudioSettingsSnapshot settings
         ) {
             this.url = url;
             this.kind = kind;
             this.isDrm = isDrm;
             this.title = title;
             this.durationMs = durationMs;
+            this.playbackItem = playbackItem;
             this.directDsFactory = directDsFactory;
             this.cacheDsFactory = cacheDsFactory;
             this.settings = settings;
         }
     }
-
+    
     interface PrepareCallback {
         void onReady(TrackSnapshot snapshot, PreparedSource source);
         void onError(String message);
