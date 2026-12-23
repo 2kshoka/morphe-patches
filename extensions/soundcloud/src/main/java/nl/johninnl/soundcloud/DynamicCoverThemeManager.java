@@ -8,11 +8,9 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
-import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
@@ -24,6 +22,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.SparseArray;
@@ -38,6 +37,9 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
@@ -46,10 +48,14 @@ import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Dynamically themes SoundCloud View hierarchies and Jetpack Compose screens.
- * Full-screen opaque Compose Canvas background fills are made transparent so the live,
- * non-cached DecorView CrossfadeGradientDrawable updates smoothly at 60/120 FPS without
- * RenderNode display-list staleness. Pure Android SDK (no androidx imports).
+ * Dynamically themes SoundCloud natively across BOTH:
+ * - Jetpack Compose (reactive MutableState / MutableLongState read by ColorResources_androidKt,
+ *   SoundCloud ThemeKt, and live androidx.compose.material.Colors instances) — fully opaque,
+ *   zero RenderNode staleness, zero transparent Comments/modals;
+ * - Classic Android Views (DecorView window background, player track_page_background, bars,
+ *   cards, system bars) with smooth 3-stop CrossfadeGradientDrawable transitions.
+ *
+ * Pure Android SDK (no androidx imports).
  */
 @SuppressWarnings("unused")
 public final class DynamicCoverThemeManager {
@@ -66,7 +72,14 @@ public final class DynamicCoverThemeManager {
     private static final int ROLE_BOTTOM_BAR = 3;
     private static final int ROLE_CARD = 4;
 
+    private static final int RES_NONE = 0;
+    private static final int RES_DARK_BG = 1;
+    private static final int RES_DARK_SURFACE = 2;
+    private static final int RES_DARK_DIALOG = 3;
+    private static final int RES_LIGHT_SURFACE = 4;
+
     private static final long LAYOUT_SCAN_DEBOUNCE_MS = 220L;
+    private static final long COMPOSE_FRAME_INTERVAL_MS = 24L;
     private static final int MAX_TREE_DEPTH = 48;
 
     private static final String[] BLACKLIST_TOKENS = {
@@ -79,19 +92,52 @@ public final class DynamicCoverThemeManager {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicBoolean INITIALIZED = new AtomicBoolean(false);
     private static final WeakHashMap<Activity, ActivityThemeHolder> HOLDERS = new WeakHashMap<>();
+    private static final WeakHashMap<Object, MaterialColorsEntry> MATERIAL_COLORS = new WeakHashMap<>();
     private static final SparseArray<String> ENTRY_NAME_CACHE = new SparseArray<>();
     private static final PathInterpolator EASE_OUT_CUBIC = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
 
-    private static volatile boolean enabledCached;
-    private static volatile boolean onDrawRectActive;
-    private static volatile boolean activeIsDark = true;
-    private static volatile int activeScreenW;
-    private static volatile int activeScreenH;
-    private static volatile float activeDensity = 2.75f;
+    private static final Set<Integer> EXPECTED_DARK_BG_COLORS = new HashSet<>();
+    private static final Set<Integer> EXPECTED_LIGHT_SURFACE_COLORS = new HashSet<>();
 
-    private static boolean loggedBgSkip;
-    private static boolean loggedTopBarSkip;
-    private static boolean loggedTopStripSeen;
+    private static int resDarkModeSurface;
+    private static int resDarkSurface;
+    private static int resDesignDarkBg;
+    private static int resDesignDarkSurface;
+    private static int resDialogDark;
+    private static int resLightModeSurface;
+    private static int resLightSurface;
+
+    private static int primaryDarkBgArgb = 0xFF121212;
+    private static int primaryDarkDialogArgb = 0xFF121212;
+    private static int primaryLightSurfaceArgb = 0xFFFFFFFF;
+
+    // Reactive Jetpack Compose color states (created lazily on main thread).
+    private static Object composeBgState;
+    private static Object composeSurfaceState;
+    private static Object composeDialogState;
+    private static Object composeLightSurfaceState;
+    private static boolean loggedComposeWriteError;
+
+    // Current animated Compose state values.
+    private static volatile boolean enabledCached;
+    private static volatile boolean hasActiveTheme;
+    private static volatile boolean activeIsDark = true;
+
+    private static int fromComposeBg;
+    private static int toComposeBg;
+    private static int fromComposeSurface;
+    private static int toComposeSurface;
+    private static int fromComposeDialog;
+    private static int toComposeDialog;
+    private static int fromComposeLight;
+    private static int toComposeLight;
+    private static float composeProgress = 1f;
+    private static long lastComposeWriteMs;
+
+    private static long lastWrittenComposeBg = -1L;
+    private static long lastWrittenComposeSurface = -1L;
+    private static long lastWrittenComposeDialog = -1L;
+    private static long lastWrittenComposeLight = -1L;
 
     private static volatile WeakReference<Activity> resumedActivityRef;
     private static volatile WidgetPaletteExtractor.PaletteColors latestPalette;
@@ -99,16 +145,6 @@ public final class DynamicCoverThemeManager {
     private static ValueAnimator activeAnimator;
 
     private DynamicCoverThemeManager() {
-    }
-
-    private static final class Api29PaintHelper {
-        private Api29PaintHelper() {
-        }
-
-        static boolean isSrcOverOrNull(Paint paint) {
-            BlendMode bm = paint.getBlendMode();
-            return bm == null || bm == BlendMode.SRC_OVER;
-        }
     }
 
     // ---- Patch-time configuration stubs (non-constant bodies prevent D8/R8 folding) ----
@@ -137,7 +173,59 @@ public final class DynamicCoverThemeManager {
         return "1".equals(System.getProperty("morphe.dct.wait", "1"));
     }
 
-    // ---- Lifecycle & palette entry points ----
+    // ---- Patch-time Compose interop stubs (rebuilt in DynamicCoverThemePatch.kt) ----
+
+    public static Object createComposeColorState(long initial) {
+        return initial != 0L ? Long.valueOf(initial) : null;
+    }
+
+    public static long readComposeColorState(Object state) {
+        return state instanceof Long ? (Long) state : -1L;
+    }
+
+    public static void writeComposeColorState(Object state, long value) {
+        if (state == null && value == Long.MIN_VALUE) {
+            Log.d(TAG, "stub writeComposeColorState");
+        }
+    }
+
+    public static boolean isMutableState(Object obj) {
+        return obj != null && obj.getClass().getName().endsWith("MutableState");
+    }
+
+    public static Object readMutableState(Object state) {
+        return state != null ? state.toString() : null;
+    }
+
+    public static void writeMutableState(Object state, Object value) {
+        if (state == null && value == null) {
+            Log.d(TAG, "stub writeMutableState");
+        }
+    }
+
+    public static Object boxComposeColor(long value) {
+        return value != -1L ? Long.valueOf(value) : null;
+    }
+
+    public static long unboxComposeColor(Object obj) {
+        return obj instanceof Long ? (Long) obj : -1L;
+    }
+
+    // ---- Compose Color conversion (exact androidx.compose.ui.graphics.Color sRGB layout) ----
+
+    private static long argbToComposeColor(int argb) {
+        return ((long) argb) << 32;
+    }
+
+    private static int composeColorToArgb(long composeColor) {
+        return (int) (composeColor >>> 32);
+    }
+
+    private static boolean isValidSrgbComposeColor(long composeColor) {
+        return composeColor != -1L && (composeColor & 0x3FL) == 0L;
+    }
+
+    // ---- Lifecycle & resource loading ----
 
     public static void init(Application app) {
         boolean enabled = isEnabled();
@@ -151,6 +239,8 @@ public final class DynamicCoverThemeManager {
         if (app == null || !enabled) return;
         if (!INITIALIZED.compareAndSet(false, true)) return;
 
+        loadColorTokens(app);
+
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
@@ -163,13 +253,7 @@ public final class DynamicCoverThemeManager {
             @Override
             public void onActivityResumed(Activity activity) {
                 if (!isEligibleActivity(activity)) return;
-                updateScreenMetrics(activity);
-                boolean dark = isDarkTheme(activity);
-                activeIsDark = dark;
-                onDrawRectActive = dark || shouldTintLightTheme();
-                Log.i(TAG, "resumed: " + activity.getClass().getName()
-                        + " dark=" + dark
-                        + " hasPalette=" + CoverPaletteTracker.hasExtractedPalette());
+                activeIsDark = isDarkTheme(activity);
                 resumedActivityRef = new WeakReference<>(activity);
                 ActivityThemeHolder holder = getOrCreateHolder(activity);
                 holder.attachObserver();
@@ -188,7 +272,6 @@ public final class DynamicCoverThemeManager {
                 Activity cur = resumedActivityRef != null ? resumedActivityRef.get() : null;
                 if (cur == activity) {
                     resumedActivityRef = null;
-                    onDrawRectActive = false;
                 }
             }
 
@@ -210,118 +293,263 @@ public final class DynamicCoverThemeManager {
         });
     }
 
+    private static void loadColorTokens(Context ctx) {
+        try {
+            Resources res = ctx.getResources();
+            String pkg = ctx.getPackageName();
+            resDarkModeSurface = res.getIdentifier("dark_mode_surface", "color", pkg);
+            resDarkSurface = res.getIdentifier("dark_surface", "color", pkg);
+            resDesignDarkBg = res.getIdentifier("design_dark_default_color_background", "color", pkg);
+            resDesignDarkSurface = res.getIdentifier("design_dark_default_color_surface", "color", pkg);
+            resDialogDark = res.getIdentifier("dialog_dark", "color", pkg);
+            resLightModeSurface = res.getIdentifier("light_mode_surface", "color", pkg);
+            resLightSurface = res.getIdentifier("light_surface", "color", pkg);
+
+            int cDarkMode = recordKnownColor(ctx, resDarkModeSurface, EXPECTED_DARK_BG_COLORS);
+            int cDarkSurface = recordKnownColor(ctx, resDarkSurface, EXPECTED_DARK_BG_COLORS);
+            int cDesignBg = recordKnownColor(ctx, resDesignDarkBg, EXPECTED_DARK_BG_COLORS);
+            int cDesignSurf = recordKnownColor(ctx, resDesignDarkSurface, EXPECTED_DARK_BG_COLORS);
+            int cDialog = recordKnownColor(ctx, resDialogDark, EXPECTED_DARK_BG_COLORS);
+            int cLightMode = recordKnownColor(ctx, resLightModeSurface, EXPECTED_LIGHT_SURFACE_COLORS);
+            int cLightSurface = recordKnownColor(ctx, resLightSurface, EXPECTED_LIGHT_SURFACE_COLORS);
+
+            if (cDarkSurface != 0) primaryDarkBgArgb = cDarkSurface;
+            else if (cDarkMode != 0) primaryDarkBgArgb = cDarkMode;
+            else if (cDesignBg != 0) primaryDarkBgArgb = cDesignBg;
+            else if (cDesignSurf != 0) primaryDarkBgArgb = cDesignSurf;
+
+            if (cDialog != 0) primaryDarkDialogArgb = cDialog;
+            else primaryDarkDialogArgb = primaryDarkBgArgb;
+
+            if (cLightSurface != 0) primaryLightSurfaceArgb = cLightSurface;
+            else if (cLightMode != 0) primaryLightSurfaceArgb = cLightMode;
+
+            Log.i(TAG, "loaded tokens: darkBg=0x" + Integer.toHexString(primaryDarkBgArgb)
+                    + " dialog=0x" + Integer.toHexString(primaryDarkDialogArgb)
+                    + " ids=[" + resDarkModeSurface + "," + resDarkSurface + ","
+                    + resDesignDarkBg + "," + resDesignDarkSurface + "," + resDialogDark + "]");
+        } catch (Throwable t) {
+            Log.w(TAG, "loadColorTokens failed", t);
+        }
+    }
+
+    private static int recordKnownColor(Context ctx, int id, Set<Integer> out) {
+        if (id == 0) return 0;
+        try {
+            int color = ctx.getColor(id);
+            if (Color.alpha(color) >= 240) {
+                out.add(color);
+                return color;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private static void ensureComposeStates() {
+        if (composeBgState != null) return;
+        try {
+            long seedDark = argbToComposeColor(primaryDarkBgArgb);
+            long seedDialog = argbToComposeColor(primaryDarkDialogArgb);
+            long seedLight = argbToComposeColor(primaryLightSurfaceArgb);
+            composeBgState = createComposeColorState(seedDark);
+            composeSurfaceState = createComposeColorState(seedDark);
+            composeDialogState = createComposeColorState(seedDialog);
+            composeLightSurfaceState = createComposeColorState(seedLight);
+            fromComposeBg = primaryDarkBgArgb;
+            toComposeBg = primaryDarkBgArgb;
+            fromComposeSurface = primaryDarkBgArgb;
+            toComposeSurface = primaryDarkBgArgb;
+            fromComposeDialog = primaryDarkDialogArgb;
+            toComposeDialog = primaryDarkDialogArgb;
+            fromComposeLight = primaryLightSurfaceArgb;
+            toComposeLight = primaryLightSurfaceArgb;
+            lastWrittenComposeBg = seedDark;
+            lastWrittenComposeSurface = seedDark;
+            lastWrittenComposeDialog = seedDialog;
+            lastWrittenComposeLight = seedLight;
+            Log.i(TAG, "compose states created: " + composeBgState.getClass().getSimpleName());
+        } catch (Throwable t) {
+            Log.e(TAG, "failed to create compose states", t);
+        }
+    }
+
+    private static int classifyColorResId(int resId) {
+        if (resId == 0) return RES_NONE;
+        if (resId == resDesignDarkBg) return RES_DARK_BG;
+        if (resId == resDarkSurface || resId == resDarkModeSurface || resId == resDesignDarkSurface) {
+            return RES_DARK_SURFACE;
+        }
+        if (resId == resDialogDark) return RES_DARK_DIALOG;
+        if (resId == resLightSurface || resId == resLightModeSurface) return RES_LIGHT_SURFACE;
+        return RES_NONE;
+    }
+
+    // ---- Compose hooks (invoked from patched APK bytecode) ----
+
+    /** Hooked via ColorResources_androidKt.morpheColorResource(int, Composer, int). */
+    public static long filterComposeResourceColor(int resId, long origComposeColor) {
+        if (!enabledCached) return origComposeColor;
+        int kind = classifyColorResId(resId);
+        if (kind == RES_NONE) return origComposeColor;
+
+        ensureComposeStates();
+
+        if (isValidSrgbComposeColor(origComposeColor)) {
+            int origArgb = composeColorToArgb(origComposeColor);
+            if (Color.alpha(origArgb) >= 240) {
+                if (kind == RES_DARK_BG || kind == RES_DARK_SURFACE) {
+                    EXPECTED_DARK_BG_COLORS.add(origArgb);
+                } else if (kind == RES_LIGHT_SURFACE) {
+                    EXPECTED_LIGHT_SURFACE_COLORS.add(origArgb);
+                }
+            }
+        }
+
+        // Always read the reactive Compose state inside @Composable so Compose subscribes immediately.
+        if (kind == RES_LIGHT_SURFACE) {
+            long reactive = composeLightSurfaceState != null ? readComposeColorState(composeLightSurfaceState) : -1L;
+            return (hasActiveTheme && !activeIsDark && shouldTintLightTheme() && reactive != -1L)
+                    ? reactive
+                    : origComposeColor;
+        }
+
+        Object state = (kind == RES_DARK_BG) ? composeBgState
+                : (kind == RES_DARK_DIALOG) ? composeDialogState
+                : composeSurfaceState;
+        long reactive = state != null ? readComposeColorState(state) : -1L;
+        if (!hasActiveTheme || !activeIsDark || reactive == -1L) {
+            return origComposeColor;
+        }
+        return reactive;
+    }
+
+    /** Hooked right after Composer.endDefaults() in SoundCloud ThemeKt. */
+    public static long resolveComposeSurfaceColor(long origComposeColor) {
+        if (!enabledCached) return origComposeColor;
+        ensureComposeStates();
+
+        boolean dark = activeIsDark;
+        long reactive = dark
+                ? (composeSurfaceState != null ? readComposeColorState(composeSurfaceState) : -1L)
+                : (composeLightSurfaceState != null ? readComposeColorState(composeLightSurfaceState) : -1L);
+
+        if (!hasActiveTheme || reactive == -1L || !isValidSrgbComposeColor(origComposeColor)) {
+            return origComposeColor;
+        }
+        if (!dark && !shouldTintLightTheme()) {
+            return origComposeColor;
+        }
+
+        int origArgb = composeColorToArgb(origComposeColor);
+        if (!isColorMatch(origArgb, ROLE_FULL_GRADIENT, dark)) {
+            return origComposeColor;
+        }
+        return reactive;
+    }
+
+    /** Hooked via MaterialTheme.morpheGetColors(Composer). Never mutates MutableState synchronously. */
+    public static void onMaterialColors(Object colorsObj) {
+        if (!enabledCached || colorsObj == null) return;
+        if (MATERIAL_COLORS.containsKey(colorsObj)) return;
+
+        MaterialColorsEntry entry = inspectMaterialColors(colorsObj);
+        if (entry == null) return;
+        MATERIAL_COLORS.put(colorsObj, entry);
+
+        if (hasActiveTheme && (entry.isDark || shouldTintLightTheme())) {
+            MAIN.post(() -> syncMaterialEntry(entry, lastWrittenComposeBg, lastWrittenComposeSurface, lastWrittenComposeLight));
+        }
+    }
+
+    private static MaterialColorsEntry inspectMaterialColors(Object colorsObj) {
+        try {
+            ArrayList<Object> candidateStates = new ArrayList<>();
+            boolean isLight = false;
+            boolean foundIsLight = false;
+
+            for (Field f : colorsObj.getClass().getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())) continue;
+                f.setAccessible(true);
+                Object fieldVal = f.get(colorsObj);
+                if (!isMutableState(fieldVal)) continue;
+                Object innerVal = readMutableState(fieldVal);
+                if (innerVal instanceof Boolean) {
+                    isLight = (Boolean) innerVal;
+                    foundIsLight = true;
+                } else if (innerVal != null) {
+                    candidateStates.add(fieldVal);
+                }
+            }
+
+            if (!foundIsLight || candidateStates.isEmpty()) return null;
+            boolean isDark = !isLight;
+
+            ArrayList<Object> matchedBgStates = new ArrayList<>();
+            for (Object state : candidateStates) {
+                Object innerVal = readMutableState(state);
+                long composeColor = unboxComposeColor(innerVal);
+                if (!isValidSrgbComposeColor(composeColor)) continue;
+                int argb = composeColorToArgb(composeColor);
+                if (Color.alpha(argb) < 240) continue;
+
+                if (isDark) {
+                    if (EXPECTED_DARK_BG_COLORS.contains(argb) || isDarkFallbackSurface(argb)) {
+                        matchedBgStates.add(state);
+                    }
+                } else {
+                    if (EXPECTED_LIGHT_SURFACE_COLORS.contains(argb) || isLightFallbackSurface(argb)) {
+                        matchedBgStates.add(state);
+                    }
+                }
+            }
+
+            if (matchedBgStates.isEmpty()) return null;
+            Log.i(TAG, "registered MaterialTheme.Colors: isDark=" + isDark + " slots=" + matchedBgStates.size());
+            return new MaterialColorsEntry(isDark, matchedBgStates);
+        } catch (Throwable t) {
+            Log.w(TAG, "inspectMaterialColors failed", t);
+            return null;
+        }
+    }
+
+    private static final class MaterialColorsEntry {
+        final boolean isDark;
+        final ArrayList<Object> surfaceStates;
+
+        MaterialColorsEntry(boolean isDark, ArrayList<Object> surfaceStates) {
+            this.isDark = isDark;
+            this.surfaceStates = surfaceStates;
+        }
+    }
+
+    private static boolean isDarkFallbackSurface(int argb) {
+        double lum = WidgetPaletteExtractor.relativeLuminance(argb);
+        if (lum <= 0.004 || lum > 0.11) return false;
+        float[] hsl = new float[3];
+        rgbToHsl((argb >>> 16) & 0xFF, (argb >>> 8) & 0xFF, argb & 0xFF, hsl);
+        return hsl[1] <= 0.16f;
+    }
+
+    private static boolean isLightFallbackSurface(int argb) {
+        double lum = WidgetPaletteExtractor.relativeLuminance(argb);
+        if (lum < 0.90) return false;
+        float[] hsl = new float[3];
+        rgbToHsl((argb >>> 16) & 0xFF, (argb >>> 8) & 0xFF, argb & 0xFF, hsl);
+        return hsl[1] <= 0.08f;
+    }
+
+    // ---- Palette transitions ----
+
     public static void onPaletteChanged(final WidgetPaletteExtractor.PaletteColors next) {
         if (!enabledCached && !isEnabled()) return;
         enabledCached = true;
         if (next == null) return;
-        Log.i(TAG, "onPaletteChanged: primary=#" + Integer.toHexString(next.primaryAccent)
-                + " secondary=#" + Integer.toHexString(next.secondaryAccent)
-                + " resumed=" + (resumedActivityRef != null && resumedActivityRef.get() != null));
         latestPalette = next;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             dispatchPaletteOnMain(next);
         } else {
             MAIN.post(() -> dispatchPaletteOnMain(next));
-        }
-    }
-
-    /**
-     * Globally hooked on android.graphics.Canvas.drawRect(float, float, float, float, Paint).
-     * Skips opaque full-screen theme fills (and pinned Compose TopAppBar canvases) so the live
-     * DecorView CrossfadeGradientDrawable shines through and animates smoothly at 60/120 FPS
-     * without Compose RenderNode caching old colors.
-     */
-    public static void onDrawRect(Canvas canvas, float left, float top, float right, float bottom, Paint paint) {
-        if (canvas == null) return;
-        if (!enabledCached
-                || !onDrawRectActive
-                || paint == null
-                || !canvas.isHardwareAccelerated()
-                || Looper.myLooper() != Looper.getMainLooper()
-                || paint.getStyle() != Paint.Style.FILL
-                || paint.getShader() != null
-                || paint.getColorFilter() != null
-                || paint.getXfermode() != null) {
-            canvas.drawRect(left, top, right, bottom, paint);
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= 29 && !Api29PaintHelper.isSrcOverOrNull(paint)) {
-            canvas.drawRect(left, top, right, bottom, paint);
-            return;
-        }
-
-        int color = paint.getColor();
-        if (Color.alpha(color) < 240) {
-            canvas.drawRect(left, top, right, bottom, paint);
-            return;
-        }
-
-        int cw = canvas.getWidth();
-        int ch = canvas.getHeight();
-        float w = right - left;
-        float h = bottom - top;
-        if (cw <= 0 || ch <= 0 || w <= 0f || h <= 0f) {
-            canvas.drawRect(left, top, right, bottom, paint);
-            return;
-        }
-
-        int sw = activeScreenW > 0 ? activeScreenW : cw;
-        int sh = activeScreenH > 0 ? activeScreenH : ch;
-        boolean dark = activeIsDark;
-
-        // 1) Full-screen opaque theme background -> let live windowBg shine through.
-        if (w >= cw * 0.85f
-                && h >= ch * 0.50f
-                && w * h >= (float) sw * (float) sh * 0.42f
-                && isColorMatch(color, ROLE_FULL_GRADIENT, dark)) {
-            if (!loggedBgSkip) {
-                loggedBgSkip = true;
-                Log.i(TAG, "compose bg transparent: rect=" + Math.round(w) + "x" + Math.round(h)
-                        + " canvas=" + cw + "x" + ch + " color=#" + Integer.toHexString(color));
-            }
-            return;
-        }
-
-        // 2) Isolated pinned TopAppBar canvas at the top edge -> let gradient top show cleanly.
-        if (cw >= sw * 0.90f
-                && ch <= sh * 0.22f
-                && w >= cw * 0.92f
-                && left <= 2f
-                && top <= 2f
-                && isColorMatch(color, ROLE_TOP_BAR, dark)) {
-            if (!loggedTopBarSkip) {
-                loggedTopBarSkip = true;
-                Log.i(TAG, "compose topBar transparent: rect=" + Math.round(w) + "x" + Math.round(h)
-                        + " canvas=" + cw + "x" + ch + " color=#" + Integer.toHexString(color));
-            }
-            return;
-        }
-
-        // One-time diagnostic if a top bar is drawn inside the full-height canvas instead.
-        if (!loggedTopStripSeen
-                && cw >= sw * 0.90f
-                && ch > sh * 0.22f
-                && w >= cw * 0.92f
-                && left <= 2f
-                && top <= 2f
-                && h >= 40f * activeDensity
-                && h <= 145f * activeDensity
-                && isColorMatch(color, ROLE_TOP_BAR, dark)) {
-            loggedTopStripSeen = true;
-            Log.i(TAG, "topStrip seen (not skipped): rect=" + Math.round(w) + "x" + Math.round(h)
-                    + " canvas=" + cw + "x" + ch + " top=" + top + " color=#" + Integer.toHexString(color));
-        }
-
-        canvas.drawRect(left, top, right, bottom, paint);
-    }
-
-    private static void updateScreenMetrics(Activity activity) {
-        if (activity == null) return;
-        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-        if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
-            activeScreenW = dm.widthPixels;
-            activeScreenH = dm.heightPixels;
-            activeDensity = dm.density > 0f ? dm.density : 2.75f;
         }
     }
 
@@ -335,13 +563,133 @@ public final class DynamicCoverThemeManager {
 
     private static void dispatchPaletteOnMain(WidgetPaletteExtractor.PaletteColors next) {
         Activity activity = resumedActivityRef != null ? resumedActivityRef.get() : null;
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (!isEligibleActivity(activity)) return;
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || !isEligibleActivity(activity)) {
+            // App is backgrounded: snap Compose state so it's ready instantly on return.
+            boolean dark = activeIsDark;
+            if (dark || shouldTintLightTheme()) {
+                ThemeColors tc = deriveThemeColors(next, dark);
+                snapComposeColors(tc);
+            }
+            return;
+        }
 
-        updateScreenMetrics(activity);
         ActivityThemeHolder holder = getOrCreateHolder(activity);
         holder.attachObserver();
         holder.animateTo(next);
+    }
+
+    private static void snapComposeColors(ThemeColors colors) {
+        ensureComposeStates();
+        hasActiveTheme = true;
+        activeIsDark = colors.isDark;
+        if (colors.isDark) {
+            fromComposeBg = colors.composeBg;
+            toComposeBg = colors.composeBg;
+            fromComposeSurface = colors.composeSurface;
+            toComposeSurface = colors.composeSurface;
+            fromComposeDialog = colors.composeDialog;
+            toComposeDialog = colors.composeDialog;
+        } else {
+            fromComposeLight = colors.composeBg;
+            toComposeLight = colors.composeBg;
+        }
+        composeProgress = 1f;
+        writeComposeColors(1f, true);
+    }
+
+    private static void beginComposeTransition(ThemeColors next, boolean firstApply) {
+        ensureComposeStates();
+        activeIsDark = next.isDark;
+        if (firstApply || !hasActiveTheme) {
+            if (next.isDark) {
+                fromComposeBg = primaryDarkBgArgb;
+                fromComposeSurface = primaryDarkBgArgb;
+                fromComposeDialog = primaryDarkDialogArgb;
+            } else {
+                fromComposeLight = primaryLightSurfaceArgb;
+            }
+        } else {
+            float p = Math.max(0f, Math.min(1f, composeProgress));
+            if (next.isDark) {
+                fromComposeBg = WidgetPaletteExtractor.lerpArgb(fromComposeBg, toComposeBg, p);
+                fromComposeSurface = WidgetPaletteExtractor.lerpArgb(fromComposeSurface, toComposeSurface, p);
+                fromComposeDialog = WidgetPaletteExtractor.lerpArgb(fromComposeDialog, toComposeDialog, p);
+            } else {
+                fromComposeLight = WidgetPaletteExtractor.lerpArgb(fromComposeLight, toComposeLight, p);
+            }
+        }
+        if (next.isDark) {
+            toComposeBg = next.composeBg;
+            toComposeSurface = next.composeSurface;
+            toComposeDialog = next.composeDialog;
+        } else {
+            toComposeLight = next.composeBg;
+        }
+        hasActiveTheme = true;
+        composeProgress = 0f;
+        lastComposeWriteMs = 0L;
+    }
+
+    private static void writeComposeColors(float fraction, boolean force) {
+        long now = SystemClock.uptimeMillis();
+        if (!force && fraction > 0f && fraction < 1f && (now - lastComposeWriteMs) < COMPOSE_FRAME_INTERVAL_MS) {
+            return;
+        }
+        lastComposeWriteMs = now;
+        composeProgress = Math.max(0f, Math.min(1f, fraction));
+
+        try {
+            if (activeIsDark) {
+                long bgLong = argbToComposeColor(WidgetPaletteExtractor.lerpArgb(fromComposeBg, toComposeBg, composeProgress));
+                long surfLong = argbToComposeColor(WidgetPaletteExtractor.lerpArgb(fromComposeSurface, toComposeSurface, composeProgress));
+                long dlgLong = argbToComposeColor(WidgetPaletteExtractor.lerpArgb(fromComposeDialog, toComposeDialog, composeProgress));
+
+                if (composeBgState != null && bgLong != lastWrittenComposeBg) {
+                    writeComposeColorState(composeBgState, bgLong);
+                    lastWrittenComposeBg = bgLong;
+                }
+                if (composeSurfaceState != null && surfLong != lastWrittenComposeSurface) {
+                    writeComposeColorState(composeSurfaceState, surfLong);
+                    lastWrittenComposeSurface = surfLong;
+                }
+                if (composeDialogState != null && dlgLong != lastWrittenComposeDialog) {
+                    writeComposeColorState(composeDialogState, dlgLong);
+                    lastWrittenComposeDialog = dlgLong;
+                }
+                for (MaterialColorsEntry entry : MATERIAL_COLORS.values()) {
+                    if (entry != null && entry.isDark) {
+                        syncMaterialEntry(entry, bgLong, surfLong, lastWrittenComposeLight);
+                    }
+                }
+            } else if (shouldTintLightTheme()) {
+                long lightLong = argbToComposeColor(WidgetPaletteExtractor.lerpArgb(fromComposeLight, toComposeLight, composeProgress));
+                if (composeLightSurfaceState != null && lightLong != lastWrittenComposeLight) {
+                    writeComposeColorState(composeLightSurfaceState, lightLong);
+                    lastWrittenComposeLight = lightLong;
+                }
+                for (MaterialColorsEntry entry : MATERIAL_COLORS.values()) {
+                    if (entry != null && !entry.isDark) {
+                        syncMaterialEntry(entry, lastWrittenComposeBg, lastWrittenComposeSurface, lightLong);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            if (!loggedComposeWriteError) {
+                loggedComposeWriteError = true;
+                Log.e(TAG, "writeComposeColors failed", t);
+            }
+        }
+    }
+
+    private static void syncMaterialEntry(MaterialColorsEntry entry, long bgLong, long surfLong, long lightLong) {
+        if (entry == null) return;
+        long targetLong = entry.isDark ? (surfLong != -1L ? surfLong : bgLong) : lightLong;
+        if (targetLong == -1L) return;
+        Object boxed = boxComposeColor(targetLong);
+        if (boxed == null) return;
+        for (Object state : entry.surfaceStates) {
+            writeMutableState(state, boxed);
+        }
     }
 
     private static ActivityThemeHolder getOrCreateHolder(Activity activity) {
@@ -363,17 +711,8 @@ public final class DynamicCoverThemeManager {
     private static boolean isFloatingActivity(Activity activity) {
         TypedArray ta = null;
         try {
-            ta = activity.getTheme().obtainStyledAttributes(new int[]{
-                    android.R.attr.windowIsTranslucent,
-                    android.R.attr.windowIsFloating
-            });
-            boolean translucent = ta.getBoolean(0, false);
-            boolean floating = ta.getBoolean(1, false);
-            if (translucent || floating) {
-                Log.i(TAG, "activity attrs: " + activity.getClass().getName()
-                        + " translucent=" + translucent + " floating=" + floating);
-            }
-            return floating;
+            ta = activity.getTheme().obtainStyledAttributes(new int[]{android.R.attr.windowIsFloating});
+            return ta.getBoolean(0, false);
         } catch (Throwable ignored) {
             return false;
         } finally {
@@ -408,7 +747,7 @@ public final class DynamicCoverThemeManager {
         return true;
     }
 
-    // ---- Theme color derivation (deep, velvety contrast tailored for dark UI) ----
+    // ---- Theme color derivation ----
 
     private static final class ThemeColors {
         final boolean isDark;
@@ -418,8 +757,22 @@ public final class DynamicCoverThemeManager {
         final int topBar;
         final int bottomBar;
         final int card;
+        final int composeBg;
+        final int composeSurface;
+        final int composeDialog;
 
-        ThemeColors(boolean isDark, int top, int mid, int bottom, int topBar, int bottomBar, int card) {
+        ThemeColors(
+                boolean isDark,
+                int top,
+                int mid,
+                int bottom,
+                int topBar,
+                int bottomBar,
+                int card,
+                int composeBg,
+                int composeSurface,
+                int composeDialog
+        ) {
             this.isDark = isDark;
             this.top = top;
             this.mid = mid;
@@ -427,49 +780,46 @@ public final class DynamicCoverThemeManager {
             this.topBar = topBar;
             this.bottomBar = bottomBar;
             this.card = card;
+            this.composeBg = composeBg;
+            this.composeSurface = composeSurface;
+            this.composeDialog = composeDialog;
         }
     }
 
     private static ThemeColors deriveThemeColors(WidgetPaletteExtractor.PaletteColors palette, boolean isDark) {
         if (!isDark) {
-            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFF4F5FA, palette.primaryAccent, 0.20f), 0.36f, 0.88f, 0.94f);
-            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFFAFAFC, palette.secondaryAccent, 0.12f), 0.28f, 0.93f, 0.97f);
+            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFF4F5FA, palette.primaryAccent, 0.20f), 0.34f, 0.89f, 0.94f);
+            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFFAFAFC, palette.secondaryAccent, 0.12f), 0.26f, 0.93f, 0.97f);
             int bottom = 0xFFFFFFFF;
-            int topBar = top;
-            int bottomBar = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.primaryAccent, 0.07f) | 0xFF000000;
+            int bar = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.primaryAccent, 0.06f) | 0xFF000000;
             int card = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.secondaryAccent, 0.04f) | 0xFF000000;
-            return new ThemeColors(false, top, mid, bottom, topBar, bottomBar, card);
+            return new ThemeColors(false, top, mid, bottom, mid, bar, card, mid, mid, card);
         }
 
         String style = getGradientStyle();
         if (STYLE_AMOLED.equals(style)) {
-            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, 0.28f), 0.50f, 0.10f, 0.17f);
-            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, palette.secondaryAccent, 0.12f), 0.40f, 0.03f, 0.07f);
+            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, 0.28f), 0.48f, 0.10f, 0.17f);
+            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, palette.secondaryAccent, 0.12f), 0.36f, 0.035f, 0.075f);
             int bottom = 0xFF000000;
-            int topBar = top;
-            int bottomBar = 0xFF000000;
-            int card = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0C0C0F, palette.primaryAccent, 0.09f), 0.30f, 0.06f, 0.10f);
-            return new ThemeColors(true, top, mid, bottom, topBar, bottomBar, card);
+            int card = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0C0C0F, palette.primaryAccent, 0.09f), 0.30f, 0.065f, 0.105f);
+            return new ThemeColors(true, top, mid, bottom, mid, 0xFF000000, card, mid, mid, card);
         }
 
         if (STYLE_SUBTLE.equals(style)) {
-            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0B0B0F, palette.primaryAccent, 0.14f), 0.38f, 0.065f, 0.11f);
-            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF08080B, palette.secondaryAccent, 0.09f), 0.30f, 0.035f, 0.065f);
+            int top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0B0B0F, palette.primaryAccent, 0.14f), 0.36f, 0.07f, 0.11f);
+            int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF08080B, palette.secondaryAccent, 0.09f), 0.28f, 0.04f, 0.07f);
             int bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, palette.primaryAccent, 0.04f), 0.24f, 0.015f, 0.035f);
-            int topBar = top;
-            int bottomBar = 0xFF050507;
             int card = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF121216, palette.primaryAccent, 0.06f), 0.26f, 0.07f, 0.105f);
-            return new ThemeColors(true, top, mid, bottom, topBar, bottomBar, card);
+            return new ThemeColors(true, top, mid, bottom, mid, 0xFF050507, card, mid, mid, card);
         }
 
-        // Default: STYLE_FULL (deep rich top fading smoothly into dark base)
-        int top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, 0.30f), 0.52f, 0.11f, 0.18f);
-        int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.secondaryAccent, 0.18f), 0.44f, 0.06f, 0.11f);
+        // Default: STYLE_FULL — unified velvety color across Compose + rich 3-stop gradient on Player/window
+        int top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, 0.30f), 0.50f, 0.12f, 0.19f);
+        int mid = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.secondaryAccent, 0.18f), 0.42f, 0.065f, 0.115f);
         int bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF060608, palette.secondaryAccent, 0.10f), 0.34f, 0.025f, 0.055f);
-        int topBar = top;
         int bottomBar = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF050507, palette.primaryAccent, 0.09f), 0.32f, 0.02f, 0.05f);
-        int card = clampHsl(WidgetPaletteExtractor.lerpArgb(mid, 0xFFFFFFFF, 0.05f), 0.30f, 0.09f, 0.14f);
-        return new ThemeColors(true, top, mid, bottom, topBar, bottomBar, card);
+        int card = clampHsl(WidgetPaletteExtractor.lerpArgb(mid, 0xFFFFFFFF, 0.05f), 0.30f, 0.095f, 0.145f);
+        return new ThemeColors(true, top, mid, bottom, mid, bottomBar, card, mid, mid, card);
     }
 
     private static int clampHsl(int argb, float maxSat, float minLight, float maxLight) {
@@ -527,6 +877,8 @@ public final class DynamicCoverThemeManager {
 
     private static boolean isColorMatch(int color, int role, boolean isDark) {
         if (Color.alpha(color) < 240) return false;
+        if (isDark && EXPECTED_DARK_BG_COLORS.contains(color)) return true;
+        if (!isDark && EXPECTED_LIGHT_SURFACE_COLORS.contains(color)) return true;
         double lum = WidgetPaletteExtractor.relativeLuminance(color);
         if (isDark) {
             if (role == ROLE_FULL_GRADIENT && lum <= 0.16) return true;
@@ -578,7 +930,7 @@ public final class DynamicCoverThemeManager {
         return false;
     }
 
-    // ---- Wrapper unwrapping ----
+    // ---- Wrapper unwrapping for classic Views ----
 
     private static final class BgSlot {
         final Drawable ownerBg;
@@ -921,13 +1273,12 @@ public final class DynamicCoverThemeManager {
         }
     }
 
-    // ---- Per-Activity controller ----
+    // ---- Per-Activity classic View controller ----
 
     private static final class ActivityThemeHolder {
         final WeakReference<Activity> activityRef;
         final WeakHashMap<View, ManagedTarget> targets = new WeakHashMap<>();
         final int[] tmpLoc = new int[2];
-        final Set<String> otherBigDrawables = new HashSet<>();
 
         CrossfadeGradientDrawable windowBg;
         boolean observerAttached;
@@ -950,11 +1301,9 @@ public final class DynamicCoverThemeManager {
                 if (activeColors == null) return;
                 Activity activity = activityRef.get();
                 if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-                updateScreenMetrics(activity);
                 boolean isDark = isDarkTheme(activity);
                 activeIsDark = isDark;
-                onDrawRectActive = isDark || shouldTintLightTheme();
-                if (!onDrawRectActive) return;
+                if (!isDark && !shouldTintLightTheme()) return;
                 if (isDark != currentIsDark) {
                     WidgetPaletteExtractor.PaletteColors p = resolveActivePalette();
                     if (p != null) applyImmediately(p);
@@ -1007,7 +1356,6 @@ public final class DynamicCoverThemeManager {
             }
             observerAttached = false;
             targets.clear();
-            otherBigDrawables.clear();
             windowBg = null;
         }
 
@@ -1016,8 +1364,7 @@ public final class DynamicCoverThemeManager {
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
             boolean isDark = isDarkTheme(activity);
             activeIsDark = isDark;
-            onDrawRectActive = isDark || shouldTintLightTheme();
-            if (!onDrawRectActive) return;
+            if (!isDark && !shouldTintLightTheme()) return;
 
             if (isDark != currentIsDark) {
                 targets.clear();
@@ -1026,6 +1373,7 @@ public final class DynamicCoverThemeManager {
 
             ThemeColors colors = deriveThemeColors(palette, isDark);
             activeColors = colors;
+            snapComposeColors(colors);
 
             ensureWindowBackground(activity, colors, false);
             windowBg.snapTo(colors.top, colors.mid, colors.bottom);
@@ -1043,8 +1391,7 @@ public final class DynamicCoverThemeManager {
             if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
             boolean isDark = isDarkTheme(activity);
             activeIsDark = isDark;
-            onDrawRectActive = isDark || shouldTintLightTheme();
-            if (!onDrawRectActive) return;
+            if (!isDark && !shouldTintLightTheme()) return;
 
             if (isDark != currentIsDark) {
                 targets.clear();
@@ -1055,6 +1402,7 @@ public final class DynamicCoverThemeManager {
             boolean firstApply = (activeColors == null);
             activeColors = next;
 
+            beginComposeTransition(next, firstApply);
             ensureWindowBackground(activity, next, firstApply);
             windowBg.beginTransition(next.top, next.mid, next.bottom);
 
@@ -1083,7 +1431,7 @@ public final class DynamicCoverThemeManager {
             if (windowBg != null && decor != null && decor.getBackground() == windowBg) {
                 return;
             }
-            int seed = target.isDark ? 0xFF000000 : 0xFFFFFFFF;
+            int seed = target.isDark ? primaryDarkBgArgb : primaryLightSurfaceArgb;
             if (bindFromExisting && decor != null && decor.getBackground() != null) {
                 BgSlot slot = resolveBgSlot(decor.getBackground());
                 if (slot != null && slot.inner instanceof ColorDrawable) {
@@ -1158,6 +1506,7 @@ public final class DynamicCoverThemeManager {
                     t.applyProgress(clamped);
                 }
             }
+            writeComposeColors(clamped, clamped >= 1f || clamped <= 0f);
         }
 
         private void scanAndBindViews(Activity activity, ThemeColors target, boolean bindAtInitialColors) {
@@ -1166,19 +1515,8 @@ public final class DynamicCoverThemeManager {
             Resources res = activity.getResources();
             DisplayMetrics dm = res.getDisplayMetrics();
             if (dm == null || dm.widthPixels <= 0 || dm.heightPixels <= 0) return;
-            activeScreenW = dm.widthPixels;
-            activeScreenH = dm.heightPixels;
-            activeDensity = dm.density > 0f ? dm.density : 2.75f;
 
-            int before = targets.size();
-            otherBigDrawables.clear();
             scanNode(content, res, dm.widthPixels, dm.heightPixels, dm.density, target, bindAtInitialColors, 0);
-            int after = targets.size();
-            Log.i(TAG, "scan: " + activity.getClass().getSimpleName()
-                    + " bound=" + after + " (+" + (after - before) + ")"
-                    + " top=#" + Integer.toHexString(target.top)
-                    + " bottom=#" + Integer.toHexString(target.bottom)
-                    + (otherBigDrawables.isEmpty() ? "" : " otherBig=" + otherBigDrawables));
         }
 
         private void scanNode(
@@ -1236,17 +1574,10 @@ public final class DynamicCoverThemeManager {
             if (role == ROLE_NONE) return;
 
             BgSlot rawSlot = resolveBgSlot(bg);
-            if (rawSlot == null) {
-                if (role == ROLE_FULL_GRADIENT && otherBigDrawables.size() < 6) {
-                    otherBigDrawables.add(bg.getClass().getSimpleName()
-                            + (entryName.isEmpty() ? "" : "(" + entryName + ")"));
-                }
-                return;
-            }
+            if (rawSlot == null) return;
 
             int origColor;
-            boolean isColorDrawable = rawSlot.inner instanceof ColorDrawable;
-            if (isColorDrawable) {
+            if (rawSlot.inner instanceof ColorDrawable) {
                 origColor = ((ColorDrawable) rawSlot.inner).getColor();
                 if (!isColorMatch(origColor, role, target.isDark)) return;
             } else {

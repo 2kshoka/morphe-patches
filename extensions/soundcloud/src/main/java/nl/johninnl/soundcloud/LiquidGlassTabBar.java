@@ -180,6 +180,17 @@ public final class LiquidGlassTabBar {
         if (ctrl != null) ctrl.wakeMiniVisualizer();
     }
 
+    public static boolean isActive() {
+    Controller ctrl = ACTIVE_CONTROLLER.get();
+    return ctrl != null && ctrl.attached;
+    }
+
+    public static void wakeMiniPlayerVisualizer() {
+    Controller ctrl = ACTIVE_CONTROLLER.get();
+    if (ctrl != null) ctrl.wakeMiniVisualizer();
+    StandaloneMiniPlayerVisualizer.wake();
+    }
+
     public static void onNavigationItems(List<?> items) {
         if (items == null) return;
         try {
