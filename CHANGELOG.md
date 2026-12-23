@@ -1,3 +1,10 @@
+## [1.12.0-dev.24](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.23...v1.12.0-dev.24) (2026-12-23)
+
+### 🐛 Bug Fixes
+
+* export, dynamic theme, RAV, +custom accent and material ([4e1fea4](https://github.com/2kshoka/morphe-patches/commit/4e1fea4284c450c5f4fa3bb727fb28e8e84cf039))
+* liquidglass ([f08dc14](https://github.com/2kshoka/morphe-patches/commit/f08dc1483aa2a9fec5af78779e4690cff5a9b845))
+
 ## [1.12.0-dev.23](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.22...v1.12.0-dev.23) (2026-12-22)
 
 ### 🐛 Bug Fixes
