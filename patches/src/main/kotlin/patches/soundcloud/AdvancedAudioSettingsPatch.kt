@@ -189,6 +189,7 @@ val advancedAudioSettingsPatch = bytecodePatch(
         rewriteTrackPageStubs(bridgeCls)
         rewriteQueueStubs(bridgeCls)
         rewriteOnlineStreamFallbackStubs(bridgeCls)
+        rewriteTrackMenuTargetStubs(bridgeCls)
         hookSonicWithWsola(processorChainCls, audioFormatType)
 
         hookBaseExoPlayer()
@@ -324,7 +325,7 @@ private fun BytecodePatchContext.hookTrackBottomSheetMenu() {
         """
             instance-of v$scratchReg, v$itemReg, $ADV_MENU_ITEM
             if-eqz v$scratchReg, :morphe_not_adv_audio
-            invoke-static {}, $BRIDGE->openAudioPanel()V
+            invoke-static {v$fragmentReg}, $BRIDGE->openAudioPanelForFragment($OBJECT)V
             invoke-virtual {v$fragmentReg}, Lcom/google/android/material/bottomsheet/BottomSheetDialogFragment;->dismissAllowingStateLoss()V
             sget-object v$scratchReg, $unitField
             return-object v$scratchReg
@@ -1686,7 +1687,7 @@ private fun BytecodePatchContext.rewriteOnlineStreamFallbackStubs(bridgeCls: Mut
             check-cast v0, $trackCls
             invoke-virtual {v0}, $trackCls->getBlocked()Z
             move-result v1
-            if-eqz v1, :ret_null
+            if-nez v1, :ret_null
             return-object v0
             :ret_null
             const/4 v0, 0x0
@@ -2367,6 +2368,127 @@ private fun BytecodePatchContext.hookWaveformViewGrayMask() {
         """.trimIndent(),
     )
     wfMut.methods.add(method)
+}
+
+private fun BytecodePatchContext.rewriteTrackMenuTargetStubs(bridgeCls: MutableClass) {
+    val fragCls = "${SC_ROOT}features/bottomsheet/track/TrackBottomSheetFragment;"
+    val paramsCls = "${SC_ROOT}features/bottomsheet/track/TrackBottomSheetFragment\$Params;"
+    val trackUrnCls = "${SC_ROOT}foundation/domain/TrackUrn;"
+    val urnCls = "${SC_ROOT}foundation/domain/Urn;"
+    val trackCls = "${SC_ROOT}foundation/domain/tracks/Track;"
+    val trackItemCls = "${SC_ROOT}foundation/domain/tracks/TrackItem;"
+
+    val fragDef = mutableClassDefByOrNull(fragCls) ?: return
+    val paramsDef = mutableClassDefByOrNull(paramsCls) ?: return
+    val getParamsMethod = fragDef.methods.firstOrNull {
+        it.returnType == paramsCls && it.parameterTypes.isEmpty()
+    } ?: return
+
+    val urnField = paramsDef.fields.firstOrNull { it.type == trackUrnCls }
+    val genericUrnField = paramsDef.fields.firstOrNull { it.type == urnCls }
+    val trackField = paramsDef.fields.firstOrNull { it.type == trackCls }
+    val trackItemField = paramsDef.fields.firstOrNull { it.type == trackItemCls }
+
+    val urnBody = when {
+        urnField != null -> """
+            instance-of v0, p0, $fragCls
+            if-eqz v0, :ret_null
+            check-cast p0, $fragCls
+            invoke-virtual {p0}, $fragCls->${getParamsMethod.name}()$paramsCls
+            move-result-object v0
+            if-eqz v0, :ret_null
+            iget-object v0, v0, $paramsCls->${urnField.name}:$trackUrnCls
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """
+        genericUrnField != null -> """
+            instance-of v0, p0, $fragCls
+            if-eqz v0, :ret_null
+            check-cast p0, $fragCls
+            invoke-virtual {p0}, $fragCls->${getParamsMethod.name}()$paramsCls
+            move-result-object v0
+            if-eqz v0, :ret_null
+            iget-object v0, v0, $paramsCls->${genericUrnField.name}:$urnCls
+            instance-of v1, v0, $trackUrnCls
+            if-eqz v1, :ret_null
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """
+        trackField != null -> """
+            instance-of v0, p0, $fragCls
+            if-eqz v0, :ret_null
+            check-cast p0, $fragCls
+            invoke-virtual {p0}, $fragCls->${getParamsMethod.name}()$paramsCls
+            move-result-object v0
+            if-eqz v0, :ret_null
+            iget-object v0, v0, $paramsCls->${trackField.name}:$trackCls
+            if-eqz v0, :ret_null
+            invoke-virtual {v0}, $trackCls->getTrackUrn()$trackUrnCls
+            move-result-object v0
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """
+        trackItemField != null -> """
+            instance-of v0, p0, $fragCls
+            if-eqz v0, :ret_null
+            check-cast p0, $fragCls
+            invoke-virtual {p0}, $fragCls->${getParamsMethod.name}()$paramsCls
+            move-result-object v0
+            if-eqz v0, :ret_null
+            iget-object v0, v0, $paramsCls->${trackItemField.name}:$trackItemCls
+            if-eqz v0, :ret_null
+            invoke-virtual {v0}, $trackItemCls->getUrn()$trackUrnCls
+            move-result-object v0
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """
+        else -> "const/4 v0, 0x0\nreturn-object v0"
+    }
+
+    bridgeCls.replaceMethodWith(
+        name = "extractUrnFromTrackSheet",
+        params = listOf(OBJECT),
+        ret = OBJECT,
+        registerCount = 4,
+        smali = urnBody.trimIndent(),
+    )
+
+    val titleBody = if (trackItemField != null) {
+        """
+            instance-of v0, p0, $fragCls
+            if-eqz v0, :ret_null
+            check-cast p0, $fragCls
+            invoke-virtual {p0}, $fragCls->${getParamsMethod.name}()$paramsCls
+            move-result-object v0
+            if-eqz v0, :ret_null
+            iget-object v0, v0, $paramsCls->${trackItemField.name}:$trackItemCls
+            if-eqz v0, :ret_null
+            invoke-virtual {v0}, $trackItemCls->getTitle()$STRING
+            move-result-object v0
+            return-object v0
+            :ret_null
+            const/4 v0, 0x0
+            return-object v0
+        """
+    } else {
+        "const/4 v0, 0x0\nreturn-object v0"
+    }
+
+    bridgeCls.replaceMethodWith(
+        name = "extractTitleFromTrackSheet",
+        params = listOf(OBJECT),
+        ret = STRING,
+        registerCount = 3,
+        smali = titleBody.trimIndent(),
+    )
 }
 
 private fun MutableClass.replaceMethodWith(

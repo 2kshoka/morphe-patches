@@ -21,10 +21,22 @@ import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
 import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
 
 private const val DYNAMIC_THEME_MANAGER = "Lnl/johninnl/soundcloud/DynamicCoverThemeManager;"
 private const val COVER_PALETTE_TRACKER = "Lnl/johninnl/soundcloud/CoverPaletteTracker;"
+
+private const val COMPOSER = "Landroidx/compose/runtime/Composer;"
+private const val MUTABLE_STATE = "Landroidx/compose/runtime/MutableState;"
+private const val MUTABLE_LONG_STATE = "Landroidx/compose/runtime/MutableLongState;"
+private const val MUTATION_POLICY = "Landroidx/compose/runtime/SnapshotMutationPolicy;"
+private const val COMPOSE_COLOR = "Landroidx/compose/ui/graphics/Color;"
+private const val COLOR_RESOURCES_KT = "Landroidx/compose/ui/res/ColorResources_androidKt;"
+private const val MATERIAL_THEME = "Landroidx/compose/material/MaterialTheme;"
+private const val MATERIAL_COLORS = "Landroidx/compose/material/Colors;"
+private const val SOUNDCLOUD_THEME_KT = "Lcom/soundcloud/android/ui/components/compose/ThemeKt;"
+private const val SOUNDCLOUD_COLORS = "Lcom/soundcloud/android/ui/components/compose/Colors;"
 
 private data class SdkHookTarget(
     val owner: String,
@@ -73,66 +85,605 @@ private val PALETTE_SDK_HOOKS = listOf(
     ),
 )
 
-private val CANVAS_SDK_HOOKS = listOf(
-    SdkHookTarget(
-        owner = "Landroid/graphics/Canvas;",
-        name = "drawRect",
-        params = listOf("F", "F", "F", "F", "Landroid/graphics/Paint;"),
-        returnType = "V",
-        replacementRef = ImmutableMethodReference(
-            DYNAMIC_THEME_MANAGER,
-            "onDrawRect",
-            listOf("Landroid/graphics/Canvas;", "F", "F", "F", "F", "Landroid/graphics/Paint;"),
-            "V",
-        ),
-    ),
-)
-
 private fun MutableClass.replaceStaticStub(
     name: String,
+    params: List<String>,
     returnType: String,
+    registerCount: Int,
     bodySmali: String,
 ) {
     val existing = methods.firstOrNull {
-        it.name == name && it.parameters.isEmpty() && it.returnType == returnType
-    } ?: throw PatchException("Stub method $type->$name()$returnType not found.")
+        it.name == name && it.parameters.map { p -> p.type } == params && it.returnType == returnType
+    } ?: throw PatchException("Stub method $type->$name(${params.joinToString("")})$returnType not found.")
+    val immutableParams = existing.parameters.map { ImmutableMethodParameter(it.type, it.annotations, it.name) }
     methods.remove(existing)
 
     val rebuilt = ImmutableMethod(
         type,
         name,
-        emptyList(),
+        immutableParams,
         returnType,
         AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
         null,
         null,
-        MutableMethodImplementation(1),
+        MutableMethodImplementation(registerCount),
     ).toMutable()
     rebuilt.addInstructions(0, bodySmali.trimIndent())
     methods.add(rebuilt)
 }
 
-private fun BytecodePatchContext.hookApplicationOnCreate() {
+private fun BytecodePatchContext.buildInheritanceMap(): Map<String, Pair<String?, List<String>>> {
+    val map = HashMap<String, Pair<String?, List<String>>>()
+    classDefForEach { cls ->
+        map[cls.type] = cls.superclass to cls.interfaces.toList()
+    }
+    return map
+}
+
+private fun implementsOrExtends(
+    type: String,
+    target: String,
+    inheritance: Map<String, Pair<String?, List<String>>>,
+): Boolean {
+    val stack = ArrayDeque<String>()
+    val visited = HashSet<String>()
+    stack.add(type)
+    while (stack.isNotEmpty()) {
+        val cur = stack.removeLast()
+        if (!visited.add(cur)) continue
+        if (cur == target) return true
+        val entry = inheritance[cur] ?: continue
+        entry.first?.let { stack.add(it) }
+        for (iface in entry.second) stack.add(iface)
+    }
+    return false
+}
+
+private fun BytecodePatchContext.wireComposeInteropStubs(
+    managerClass: MutableClass,
+    inheritance: Map<String, Pair<String?, List<String>>>,
+) {
+    // 1) MutableState getValue / setValue
+    val mutableStateCls = mutableClassDefByOrNull(MUTABLE_STATE)
+        ?: throw PatchException("Compose class $MUTABLE_STATE not found.")
+    val getValueMethod = mutableStateCls.methods.firstOrNull {
+        it.name == "getValue" && it.parameters.isEmpty() && it.returnType == "Ljava/lang/Object;"
+    } ?: mutableStateCls.methods.firstOrNull {
+        !AccessFlags.STATIC.isSet(it.accessFlags) && it.parameters.isEmpty() && it.returnType == "Ljava/lang/Object;"
+    } ?: throw PatchException("Could not find MutableState.getValue().")
+
+    val setValueMethod = mutableStateCls.methods.firstOrNull {
+        it.name == "setValue" && it.parameters.size == 1 && it.parameters[0].type == "Ljava/lang/Object;" && it.returnType == "V"
+    } ?: mutableStateCls.methods.firstOrNull {
+        !AccessFlags.STATIC.isSet(it.accessFlags) && it.parameters.size == 1 && it.parameters[0].type == "Ljava/lang/Object;" && it.returnType == "V"
+    } ?: throw PatchException("Could not find MutableState.setValue(Object).")
+
+    managerClass.replaceStaticStub(
+        name = "isMutableState",
+        params = listOf("Ljava/lang/Object;"),
+        returnType = "Z",
+        registerCount = 2,
+        bodySmali = """
+            instance-of v0, p0, $MUTABLE_STATE
+            return v0
+        """,
+    )
+    managerClass.replaceStaticStub(
+        name = "readMutableState",
+        params = listOf("Ljava/lang/Object;"),
+        returnType = "Ljava/lang/Object;",
+        registerCount = 2,
+        bodySmali = """
+            check-cast p0, $MUTABLE_STATE
+            invoke-interface {p0}, $MUTABLE_STATE->${getValueMethod.name}()Ljava/lang/Object;
+            move-result-object v0
+            return-object v0
+        """,
+    )
+    managerClass.replaceStaticStub(
+        name = "writeMutableState",
+        params = listOf("Ljava/lang/Object;", "Ljava/lang/Object;"),
+        returnType = "V",
+        registerCount = 2,
+        bodySmali = """
+            check-cast p0, $MUTABLE_STATE
+            invoke-interface {p0, p1}, $MUTABLE_STATE->${setValueMethod.name}(Ljava/lang/Object;)V
+            return-void
+        """,
+    )
+
+    // 2) androidx.compose.ui.graphics.Color box-impl / unbox-impl
+    val colorCls = mutableClassDefByOrNull(COMPOSE_COLOR)
+        ?: throw PatchException("Compose class $COMPOSE_COLOR not found.")
+    val boxMethod = colorCls.methods.firstOrNull {
+        it.name == "box-impl" && AccessFlags.STATIC.isSet(it.accessFlags)
+            && it.parameters.size == 1 && it.parameters[0].type == "J" && it.returnType == COMPOSE_COLOR
+    } ?: colorCls.methods.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags)
+            && it.parameters.size == 1 && it.parameters[0].type == "J" && it.returnType == COMPOSE_COLOR
+    } ?: throw PatchException("Could not find Color.box-impl(J).")
+
+    val unboxMethod = colorCls.methods.firstOrNull {
+        it.name == "unbox-impl" && !AccessFlags.STATIC.isSet(it.accessFlags)
+            && it.parameters.isEmpty() && it.returnType == "J"
+    } ?: colorCls.methods.firstOrNull {
+        !AccessFlags.STATIC.isSet(it.accessFlags)
+            && it.parameters.isEmpty() && it.returnType == "J"
+    } ?: throw PatchException("Could not find Color.unbox-impl().")
+
+    managerClass.replaceStaticStub(
+        name = "boxComposeColor",
+        params = listOf("J"),
+        returnType = "Ljava/lang/Object;",
+        registerCount = 3,
+        bodySmali = """
+            invoke-static {p0, p1}, $COMPOSE_COLOR->${boxMethod.name}(J)$COMPOSE_COLOR
+            move-result-object v0
+            return-object v0
+        """,
+    )
+    managerClass.replaceStaticStub(
+        name = "unboxComposeColor",
+        params = listOf("Ljava/lang/Object;"),
+        returnType = "J",
+        registerCount = 4,
+        bodySmali = """
+            instance-of v0, p0, $COMPOSE_COLOR
+            if-eqz v0, :not_color
+            check-cast p0, $COMPOSE_COLOR
+            invoke-virtual {p0}, $COMPOSE_COLOR->${unboxMethod.name}()J
+            move-result-wide v0
+            return-wide v0
+            :not_color
+            const-wide/16 v0, -0x1
+            return-wide v0
+        """,
+    )
+
+    // 3) Reactive color state (prefer primitive MutableLongState on Compose 1.6+, fallback to MutableState<Long>).
+    val mutableLongCls = mutableClassDefByOrNull(MUTABLE_LONG_STATE)
+    if (mutableLongCls != null) {
+        val getLong = mutableLongCls.methods.firstOrNull {
+            it.name == "getLongValue" && it.parameters.isEmpty() && it.returnType == "J"
+        } ?: mutableLongCls.methods.firstOrNull {
+            !AccessFlags.STATIC.isSet(it.accessFlags) && it.parameters.isEmpty() && it.returnType == "J"
+        }
+        val setLong = mutableLongCls.methods.firstOrNull {
+            it.name == "setLongValue" && it.parameters.size == 1 && it.parameters[0].type == "J" && it.returnType == "V"
+        } ?: mutableLongCls.methods.firstOrNull {
+            !AccessFlags.STATIC.isSet(it.accessFlags) && it.parameters.size == 1 && it.parameters[0].type == "J" && it.returnType == "V"
+        }
+
+        var longFactory: Pair<String, String>? = null
+        var longCtorClass: String? = null
+        classDefForEach { cls ->
+            if (!cls.type.startsWith("Landroidx/compose/runtime/")) return@classDefForEach
+            if (longFactory == null) {
+                val m = cls.methods.firstOrNull {
+                    AccessFlags.PUBLIC.isSet(it.accessFlags)
+                        && AccessFlags.STATIC.isSet(it.accessFlags)
+                        && it.parameters.size == 1
+                        && it.parameters[0].type == "J"
+                        && it.returnType == MUTABLE_LONG_STATE
+                }
+                if (m != null) longFactory = cls.type to m.name
+            }
+            if (longCtorClass == null
+                && !AccessFlags.ABSTRACT.isSet(cls.accessFlags)
+                && !AccessFlags.INTERFACE.isSet(cls.accessFlags)
+                && implementsOrExtends(cls.type, MUTABLE_LONG_STATE, inheritance)
+            ) {
+                val ctor = cls.methods.firstOrNull {
+                    it.name == "<init>"
+                        && AccessFlags.PUBLIC.isSet(it.accessFlags)
+                        && it.parameters.size == 1
+                        && it.parameters[0].type == "J"
+                }
+                if (ctor != null) longCtorClass = cls.type
+            }
+        }
+
+        val hasLongCreator = (longFactory != null || longCtorClass != null)
+        if (getLong != null && setLong != null && hasLongCreator) {
+            val createBody = if (longFactory != null) {
+                val (owner, name) = longFactory!!
+                """
+                    invoke-static {p0, p1}, $owner->$name(J)$MUTABLE_LONG_STATE
+                    move-result-object v0
+                    return-object v0
+                """
+            } else {
+                val impl = longCtorClass!!
+                """
+                    new-instance v0, $impl
+                    invoke-direct {v0, p0, p1}, $impl-><init>(J)V
+                    return-object v0
+                """
+            }
+            managerClass.replaceStaticStub("createComposeColorState", listOf("J"), "Ljava/lang/Object;", 4, createBody)
+            managerClass.replaceStaticStub(
+                "readComposeColorState",
+                listOf("Ljava/lang/Object;"),
+                "J",
+                4,
+                """
+                    check-cast p0, $MUTABLE_LONG_STATE
+                    invoke-interface {p0}, $MUTABLE_LONG_STATE->${getLong.name}()J
+                    move-result-wide v0
+                    return-wide v0
+                """,
+            )
+            managerClass.replaceStaticStub(
+                "writeComposeColorState",
+                listOf("Ljava/lang/Object;", "J"),
+                "V",
+                4,
+                """
+                    check-cast p0, $MUTABLE_LONG_STATE
+                    invoke-interface {p0, p1, p2}, $MUTABLE_LONG_STATE->${setLong.name}(J)V
+                    return-void
+                """,
+            )
+            return
+        }
+    }
+
+    // Fallback: MutableState<Long> with SnapshotMutationPolicy
+    var policyGetter: Pair<String, String>? = null
+    var policyScore = -1
+    var stateFactory: Pair<String, String>? = null
+    var stateCtorClass: String? = null
+
+    classDefForEach { cls ->
+        if (!cls.type.startsWith("Landroidx/compose/runtime/")) return@classDefForEach
+        for (m in cls.methods) {
+            if (AccessFlags.PUBLIC.isSet(m.accessFlags) && AccessFlags.STATIC.isSet(m.accessFlags)) {
+                if (m.parameters.isEmpty() && m.returnType == MUTATION_POLICY) {
+                    val lower = m.name.lowercase()
+                    val score = when {
+                        lower.contains("structural") -> 3
+                        m.implementation?.instructions?.any { insn ->
+                            val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: return@any false
+                            ref.name == "areEqual" || ref.name == "equals"
+                        } == true -> 2
+                        else -> 1
+                    }
+                    if (score > policyScore) {
+                        policyScore = score
+                        policyGetter = cls.type to m.name
+                    }
+                }
+                if (stateFactory == null
+                    && m.parameters.size == 2
+                    && m.parameters[0].type == "Ljava/lang/Object;"
+                    && m.parameters[1].type == MUTATION_POLICY
+                    && m.returnType == MUTABLE_STATE
+                ) {
+                    stateFactory = cls.type to m.name
+                }
+            }
+        }
+        if (stateCtorClass == null
+            && !AccessFlags.ABSTRACT.isSet(cls.accessFlags)
+            && !AccessFlags.INTERFACE.isSet(cls.accessFlags)
+            && implementsOrExtends(cls.type, MUTABLE_STATE, inheritance)
+        ) {
+            val ctor = cls.methods.firstOrNull {
+                it.name == "<init>"
+                    && AccessFlags.PUBLIC.isSet(it.accessFlags)
+                    && it.parameters.size == 2
+                    && it.parameters[0].type == "Ljava/lang/Object;"
+                    && it.parameters[1].type == MUTATION_POLICY
+            }
+            if (ctor != null) stateCtorClass = cls.type
+        }
+    }
+
+    val (policyOwner, policyName) = policyGetter
+        ?: throw PatchException("Could not find SnapshotMutationPolicy getter in Compose runtime.")
+
+    if (stateFactory != null) {
+        val (factoryOwner, factoryName) = stateFactory!!
+        managerClass.replaceStaticStub(
+            "createComposeColorState",
+            listOf("J"),
+            "Ljava/lang/Object;",
+            4,
+            """
+                invoke-static {p0, p1}, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;
+                move-result-object v0
+                invoke-static {}, $policyOwner->$policyName()$MUTATION_POLICY
+                move-result-object v1
+                invoke-static {v0, v1}, $factoryOwner->$factoryName(Ljava/lang/Object;$MUTATION_POLICY)$MUTABLE_STATE
+                move-result-object v0
+                return-object v0
+            """,
+        )
+    } else if (stateCtorClass != null) {
+        val impl = stateCtorClass!!
+        managerClass.replaceStaticStub(
+            "createComposeColorState",
+            listOf("J"),
+            "Ljava/lang/Object;",
+            5,
+            """
+                invoke-static {p0, p1}, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;
+                move-result-object v0
+                invoke-static {}, $policyOwner->$policyName()$MUTATION_POLICY
+                move-result-object v1
+                new-instance v2, $impl
+                invoke-direct {v2, v0, v1}, $impl-><init>(Ljava/lang/Object;$MUTATION_POLICY)V
+                return-object v2
+            """,
+        )
+    } else {
+        throw PatchException("Could not find MutableState factory or constructor in Compose runtime.")
+    }
+
+    managerClass.replaceStaticStub(
+        "readComposeColorState",
+        listOf("Ljava/lang/Object;"),
+        "J",
+        4,
+        """
+            check-cast p0, $MUTABLE_STATE
+            invoke-interface {p0}, $MUTABLE_STATE->${getValueMethod.name}()Ljava/lang/Object;
+            move-result-object v0
+            check-cast v0, Ljava/lang/Long;
+            invoke-virtual {v0}, Ljava/lang/Long;->longValue()J
+            move-result-wide v0
+            return-wide v0
+        """,
+    )
+    managerClass.replaceStaticStub(
+        "writeComposeColorState",
+        listOf("Ljava/lang/Object;", "J"),
+        "V",
+        4,
+        """
+            check-cast p0, $MUTABLE_STATE
+            invoke-static {p1, p2}, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;
+            move-result-object v0
+            invoke-interface {p0, v0}, $MUTABLE_STATE->${setValueMethod.name}(Ljava/lang/Object;)V
+            return-void
+        """,
+    )
+}
+
+private fun BytecodePatchContext.replaceStaticCallsGlobal(
+    owner: String,
+    name: String,
+    params: List<String>,
+    returnType: String,
+    replacementRef: ImmutableMethodReference,
+    skipClass: (String) -> Boolean,
+): Int {
+    val targetTypes = ArrayList<String>()
+    classDefForEach { cls ->
+        val type = cls.type
+        if (skipClass(type)) return@classDefForEach
+        var hit = false
+        for (method in cls.methods) {
+            val impl = method.implementation ?: continue
+            for (insn in impl.instructions) {
+                val op = insn.opcode
+                if (op != Opcode.INVOKE_STATIC && op != Opcode.INVOKE_STATIC_RANGE) continue
+                val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+                if (ref.definingClass == owner
+                    && ref.name == name
+                    && ref.returnType == returnType
+                    && ref.parameterTypes == params
+                ) {
+                    hit = true
+                    break
+                }
+            }
+            if (hit) break
+        }
+        if (hit) targetTypes.add(type)
+    }
+
+    var count = 0
+    for (type in targetTypes) {
+        val mutableCls = mutableClassDefByOrNull(type) ?: continue
+        for (method in mutableCls.methods) {
+            if (method.implementation == null) continue
+            val insns = method.instructions.toList()
+            val replacements = ArrayList<Pair<Int, BuilderInstruction>>()
+            for ((idx, insn) in insns.withIndex()) {
+                val op = insn.opcode
+                if (op != Opcode.INVOKE_STATIC && op != Opcode.INVOKE_STATIC_RANGE) continue
+                val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+                if (ref.definingClass != owner
+                    || ref.name != name
+                    || ref.returnType != returnType
+                    || ref.parameterTypes != params
+                ) continue
+
+                val newInsn: BuilderInstruction = if (op == Opcode.INVOKE_STATIC) {
+                    val five = insn as? FiveRegisterInstruction ?: continue
+                    BuilderInstruction35c(
+                        Opcode.INVOKE_STATIC,
+                        five.registerCount,
+                        five.registerC,
+                        five.registerD,
+                        five.registerE,
+                        five.registerF,
+                        five.registerG,
+                        replacementRef,
+                    )
+                } else {
+                    val range = insn as? RegisterRangeInstruction ?: continue
+                    BuilderInstruction3rc(
+                        Opcode.INVOKE_STATIC_RANGE,
+                        range.startRegister,
+                        range.registerCount,
+                        replacementRef,
+                    )
+                }
+                replacements.add(idx to newInsn)
+            }
+            for ((idx, newInsn) in replacements) {
+                method.replaceInstruction(idx, newInsn)
+                count++
+            }
+        }
+    }
+    return count
+}
+
+private fun BytecodePatchContext.hookComposeColorResources() {
+    val cls = mutableClassDefByOrNull(COLOR_RESOURCES_KT)
+        ?: throw PatchException("Could not find $COLOR_RESOURCES_KT.")
+    val params = listOf("I", COMPOSER, "I")
+    val orig = cls.methods.firstOrNull {
+        it.name == "colorResource"
+            && AccessFlags.STATIC.isSet(it.accessFlags)
+            && it.returnType == "J"
+            && it.parameters.map { p -> p.type } == params
+    } ?: throw PatchException("Could not find ColorResources_androidKt.colorResource(I, Composer, I)J.")
+
+    val wrapperName = "morpheColorResource"
+    if (cls.methods.none { it.name == wrapperName }) {
+        val wrapper = ImmutableMethod(
+            COLOR_RESOURCES_KT,
+            wrapperName,
+            listOf(
+                ImmutableMethodParameter("I", null, null),
+                ImmutableMethodParameter(COMPOSER, null, null),
+                ImmutableMethodParameter("I", null, null),
+            ),
+            "J",
+            AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+            null,
+            null,
+            MutableMethodImplementation(5),
+        ).toMutable()
+        wrapper.addInstructions(
+            0,
+            """
+                invoke-static {p0, p1, p2}, $COLOR_RESOURCES_KT->${orig.name}(I${COMPOSER}I)J
+                move-result-wide v0
+                invoke-static {p0, v0, v1}, $DYNAMIC_THEME_MANAGER->filterComposeResourceColor(IJ)J
+                move-result-wide v0
+                return-wide v0
+            """.trimIndent(),
+        )
+        cls.methods.add(wrapper)
+    }
+
+    val replacementRef = ImmutableMethodReference(COLOR_RESOURCES_KT, wrapperName, params, "J")
+    val replaced = replaceStaticCallsGlobal(
+        owner = COLOR_RESOURCES_KT,
+        name = orig.name,
+        params = params,
+        returnType = "J",
+        replacementRef = replacementRef,
+        skipClass = { type ->
+            type == COLOR_RESOURCES_KT
+                || type.startsWith("Lnl/johninnl/soundcloud/")
+                || type.startsWith("Landroid/")
+        },
+    )
+    if (replaced == 0) {
+        throw PatchException("No call sites found for ColorResources_androidKt.colorResource.")
+    }
+}
+
+private fun BytecodePatchContext.hookMaterialThemeColors() {
+    val cls = mutableClassDefByOrNull(MATERIAL_THEME)
+        ?: throw PatchException("Could not find $MATERIAL_THEME.")
+    val params = listOf(COMPOSER)
+    val orig = cls.methods.firstOrNull {
+        AccessFlags.PUBLIC.isSet(it.accessFlags)
+            && AccessFlags.STATIC.isSet(it.accessFlags)
+            && it.returnType == MATERIAL_COLORS
+            && it.parameters.map { p -> p.type } == params
+    } ?: throw PatchException("Could not find MaterialTheme.getColors(Composer)Colors.")
+
+    val wrapperName = "morpheGetColors"
+    if (cls.methods.none { it.name == wrapperName }) {
+        val wrapper = ImmutableMethod(
+            MATERIAL_THEME,
+            wrapperName,
+            listOf(ImmutableMethodParameter(COMPOSER, null, null)),
+            MATERIAL_COLORS,
+            AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+            null,
+            null,
+            MutableMethodImplementation(2),
+        ).toMutable()
+        wrapper.addInstructions(
+            0,
+            """
+                invoke-static {p0}, $MATERIAL_THEME->${orig.name}($COMPOSER)$MATERIAL_COLORS
+                move-result-object v0
+                invoke-static {v0}, $DYNAMIC_THEME_MANAGER->onMaterialColors(Ljava/lang/Object;)V
+                return-object v0
+            """.trimIndent(),
+        )
+        cls.methods.add(wrapper)
+    }
+
+    val replacementRef = ImmutableMethodReference(MATERIAL_THEME, wrapperName, params, MATERIAL_COLORS)
+    replaceStaticCallsGlobal(
+        owner = MATERIAL_THEME,
+        name = orig.name,
+        params = params,
+        returnType = MATERIAL_COLORS,
+        replacementRef = replacementRef,
+        skipClass = { type ->
+            type == MATERIAL_THEME
+                || type.startsWith("Lnl/johninnl/soundcloud/")
+                || type.startsWith("Landroid/")
+        },
+    )
+}
+
+private fun BytecodePatchContext.hookSoundCloudThemeKt() {
+    val themeKt = mutableClassDefByOrNull(SOUNDCLOUD_THEME_KT)
+        ?: throw PatchException("Could not find $SOUNDCLOUD_THEME_KT.")
+    val themeMethod = themeKt.methods.firstOrNull { m ->
+        AccessFlags.STATIC.isSet(m.accessFlags)
+            && m.returnType == "V"
+            && m.parameters.map { p -> p.type } == listOf("J", "Lkotlin/jvm/functions/Function2;", COMPOSER, "I", "I")
+            && m.implementation != null
+    } ?: throw PatchException("Could not find SoundCloud ThemeKt entry composable.")
+
+    val insns = themeMethod.instructions.toList()
+    val colorsSurfaceIdx = insns.indexOfFirst { insn ->
+        val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: return@indexOfFirst false
+        ref.definingClass == SOUNDCLOUD_COLORS
+            && ref.returnType == "J"
+            && ref.parameterTypes == listOf(COMPOSER)
+    }
+    if (colorsSurfaceIdx < 0) {
+        throw PatchException("Could not find Colors surface getter call inside ThemeKt.")
+    }
+
+    val endDefaultsIdx = ((colorsSurfaceIdx + 1) until insns.size).firstOrNull { i ->
+        val insn = insns[i]
+        val op = insn.opcode
+        if (op != Opcode.INVOKE_INTERFACE && op != Opcode.INVOKE_INTERFACE_RANGE) return@firstOrNull false
+        val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: return@firstOrNull false
+        ref.definingClass == COMPOSER && ref.returnType == "V" && ref.parameterTypes.isEmpty()
+    } ?: throw PatchException("Could not find Composer.endDefaults() inside ThemeKt.")
+
+    themeMethod.addInstructions(
+        endDefaultsIdx + 1,
+        """
+            invoke-static/range { p0 .. p1 }, $DYNAMIC_THEME_MANAGER->resolveComposeSurfaceColor(J)J
+            move-result-wide p0
+        """.trimIndent(),
+    )
+}
+
+private fun BytecodePatchContext.hookApplicationOnCreate(inheritance: Map<String, Pair<String?, List<String>>>) {
     val knownRoots = setOf(
         "Landroid/app/Application;",
         "Landroidx/multidex/MultiDexApplication;",
         "Lcom/google/android/play/core/splitcompat/SplitCompatApplication;",
     )
-    val superMap = HashMap<String, String?>()
-    classDefForEach { cls ->
-        superMap[cls.type] = cls.superclass
-    }
-
-    fun extendsApplication(type: String): Boolean {
-        var cur: String? = type
-        var guard = 0
-        while (cur != null && guard++ < 16) {
-            if (cur in knownRoots) return true
-            cur = superMap[cur]
-        }
-        return false
-    }
-
     val targets = ArrayList<String>()
     classDefForEach { cls ->
         val type = cls.type
@@ -142,7 +693,7 @@ private fun BytecodePatchContext.hookApplicationOnCreate() {
             || type.startsWith("Lcom/google/")
         ) return@classDefForEach
 
-        if (!extendsApplication(type)) return@classDefForEach
+        if (knownRoots.none { root -> implementsOrExtends(type, root, inheritance) }) return@classDefForEach
 
         val hasOnCreate = cls.methods.any { m ->
             m.name == "onCreate"
@@ -170,41 +721,33 @@ private fun BytecodePatchContext.hookApplicationOnCreate() {
         )
         hooked++
     }
-
     if (hooked == 0) {
         throw PatchException("Could not locate Application.onCreate() to initialize DynamicCoverThemeManager.")
     }
 }
 
-private fun BytecodePatchContext.replaceVirtualCalls(
-    hooks: List<SdkHookTarget>,
-    skipAndroidX: Boolean,
-    allowSupportMedia: Boolean,
-    alreadyHookedCheck: (MethodReference) -> Boolean,
-    errorMessage: String,
-) {
+private fun BytecodePatchContext.hookPaletteSdkCalls() {
     val targetClassTypes = ArrayList<String>()
     var alreadyHooked = false
 
     classDefForEach { cls ->
         val type = cls.type
         if (type.startsWith("Lnl/johninnl/soundcloud/")) return@classDefForEach
-        if (skipAndroidX && type.startsWith("Landroidx/")) return@classDefForEach
-        if (type.startsWith("Landroid/") && !(allowSupportMedia && type.startsWith("Landroid/support/v4/media/"))) {
-            return@classDefForEach
-        }
+        if (type.startsWith("Landroidx/")) return@classDefForEach
+        // Keep android/support/v4/media/ so MediaSessionCompat calls to MediaSession.setMetadata are hooked.
+        if (type.startsWith("Landroid/") && !type.startsWith("Landroid/support/v4/media/")) return@classDefForEach
 
         var classNeedsPatch = false
         for (method in cls.methods) {
             val impl = method.implementation ?: continue
             for (insn in impl.instructions) {
                 val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: continue
-                if (alreadyHookedCheck(ref)) {
+                if (ref.definingClass == COVER_PALETTE_TRACKER && ref.name == "onSetMediaMetadata") {
                     alreadyHooked = true
                 }
                 val op = insn.opcode
                 if (op != Opcode.INVOKE_VIRTUAL && op != Opcode.INVOKE_VIRTUAL_RANGE) continue
-                val matches = hooks.any { hook ->
+                val matches = PALETTE_SDK_HOOKS.any { hook ->
                     ref.definingClass == hook.owner
                         && ref.name == hook.name
                         && ref.returnType == hook.returnType
@@ -232,7 +775,7 @@ private fun BytecodePatchContext.replaceVirtualCalls(
                 val op = insn.opcode
                 if (op != Opcode.INVOKE_VIRTUAL && op != Opcode.INVOKE_VIRTUAL_RANGE) continue
                 val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: continue
-                val hook = hooks.firstOrNull { h ->
+                val hook = PALETTE_SDK_HOOKS.firstOrNull { h ->
                     ref.definingClass == h.owner
                         && ref.name == h.name
                         && ref.returnType == h.returnType
@@ -271,14 +814,14 @@ private fun BytecodePatchContext.replaceVirtualCalls(
     }
 
     if (replacedCount == 0 && !alreadyHooked) {
-        throw PatchException(errorMessage)
+        throw PatchException("Could not hook MediaSession.setMetadata or Notification.Builder.setLargeIcon.")
     }
 }
 
 @Suppress("unused")
 val dynamicCoverThemePatch = bytecodePatch(
     name = "Dynamic cover theme",
-    description = "Dynamically tints the app background, Compose screens, bars, and player surfaces with a smooth animated gradient extracted from the currently playing track's cover art.",
+    description = "Dynamically themes SoundCloud's Compose design system, bars, comments, scrims, and player gradient smoothly from the playing track's cover art.",
     default = false,
 ) {
     compatibleWith(soundcloud)
@@ -295,7 +838,7 @@ val dynamicCoverThemePatch = bytecodePatch(
             "Subtle tint" to "subtle",
         ),
         title = "Gradient style",
-        description = "Controls how strongly the cover art gradient blends into dark theme backgrounds.",
+        description = "Controls how strongly the cover art colors tint dark theme surfaces and gradients.",
         required = true,
     ) { it != null && it in setOf("full", "amoled", "subtle") }
 
@@ -319,14 +862,14 @@ val dynamicCoverThemePatch = bytecodePatch(
         key = "tintLightMode",
         default = true,
         title = "Tint light theme",
-        description = "Apply soft pastel cover gradients when SoundCloud uses the light theme.",
+        description = "Apply soft pastel cover tints when SoundCloud uses the light theme.",
     )
 
     val waitForPlaybackOption = booleanOption(
         key = "waitForPlayback",
         default = true,
         title = "Keep default theme until playback",
-        description = "Wait until the first track plays before fading from the default or AMOLED background into the cover gradient.",
+        description = "Wait until the first track plays before fading from the default or AMOLED background into the cover colors.",
     )
 
     execute {
@@ -335,36 +878,20 @@ val dynamicCoverThemePatch = bytecodePatch(
         val tintLight = tintLightModeOption.value ?: true
         val waitForPlayback = waitForPlaybackOption.value ?: true
 
+        val inheritance = buildInheritanceMap()
         val managerClass = mutableClassDefBy(DYNAMIC_THEME_MANAGER)
-        managerClass.replaceStaticStub("isEnabled", "Z", "const/4 v0, 0x1\nreturn v0")
-        managerClass.replaceStaticStub("getGradientStyle", "Ljava/lang/String;", "const-string v0, \"$style\"\nreturn-object v0")
-        managerClass.replaceStaticStub("getTransitionMs", "I", "const v0, $transitionMs\nreturn v0")
-        managerClass.replaceStaticStub("shouldTintLightTheme", "Z", "const/4 v0, ${if (tintLight) "0x1" else "0x0"}\nreturn v0")
-        managerClass.replaceStaticStub("shouldWaitForPlayback", "Z", "const/4 v0, ${if (waitForPlayback) "0x1" else "0x0"}\nreturn v0")
 
-        // 1) Palette extraction hooks (keep android/support/v4/media/ for MediaSessionCompat).
-        replaceVirtualCalls(
-            hooks = PALETTE_SDK_HOOKS,
-            skipAndroidX = true,
-            allowSupportMedia = true,
-            alreadyHookedCheck = { ref ->
-                ref.definingClass == COVER_PALETTE_TRACKER && ref.name == "onSetMediaMetadata"
-            },
-            errorMessage = "Could not hook MediaSession.setMetadata or Notification.Builder.setLargeIcon.",
-        )
+        managerClass.replaceStaticStub("isEnabled", emptyList(), "Z", 1, "const/4 v0, 0x1\nreturn v0")
+        managerClass.replaceStaticStub("getGradientStyle", emptyList(), "Ljava/lang/String;", 1, "const-string v0, \"$style\"\nreturn-object v0")
+        managerClass.replaceStaticStub("getTransitionMs", emptyList(), "I", 1, "const v0, $transitionMs\nreturn v0")
+        managerClass.replaceStaticStub("shouldTintLightTheme", emptyList(), "Z", 1, "const/4 v0, ${if (tintLight) "0x1" else "0x0"}\nreturn v0")
+        managerClass.replaceStaticStub("shouldWaitForPlayback", emptyList(), "Z", 1, "const/4 v0, ${if (waitForPlayback) "0x1" else "0x0"}\nreturn v0")
 
-        // 2) Full-screen Canvas.drawRect hook (do NOT skip Landroidx/ so Compose AndroidCanvas is caught even if un-obfuscated).
-        replaceVirtualCalls(
-            hooks = CANVAS_SDK_HOOKS,
-            skipAndroidX = false,
-            allowSupportMedia = false,
-            alreadyHookedCheck = { ref ->
-                ref.definingClass == DYNAMIC_THEME_MANAGER && ref.name == "onDrawRect"
-            },
-            errorMessage = "Could not hook Canvas.drawRect for Jetpack Compose backgrounds.",
-        )
-
-        // 3) Bootstrap lifecycle callbacks on Application.onCreate().
-        hookApplicationOnCreate()
+        wireComposeInteropStubs(managerClass, inheritance)
+        hookComposeColorResources()
+        hookMaterialThemeColors()
+        hookSoundCloudThemeKt()
+        hookPaletteSdkCalls()
+        hookApplicationOnCreate(inheritance)
     }
 }
