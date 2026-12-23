@@ -175,11 +175,6 @@ public final class LiquidGlassTabBar {
         }
     }
 
-    public static void wakeMiniPlayerVisualizer() {
-        Controller ctrl = ACTIVE_CONTROLLER.get();
-        if (ctrl != null) ctrl.wakeMiniVisualizer();
-    }
-
     public static boolean isActive() {
     Controller ctrl = ACTIVE_CONTROLLER.get();
     return ctrl != null && ctrl.attached;
