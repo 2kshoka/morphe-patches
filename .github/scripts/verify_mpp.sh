@@ -32,7 +32,7 @@ data = json.loads(Path("patches-list.json").read_text(encoding="utf-8"))
 patches = data.get("patches", [])
 names = sorted(p["name"] for p in patches)
 expected = sorted([
-    "AMOLED dark theme",
+    "AMOLED theme & colors",
     "Dynamic cover theme",
     "Disable analytics",
     "Download tracks from anywhere",
