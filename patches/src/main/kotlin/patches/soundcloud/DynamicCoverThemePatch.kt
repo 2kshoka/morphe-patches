@@ -16,6 +16,7 @@ import com.android.tools.smali.dexlib2.builder.BuilderInstruction
 import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
+import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
@@ -28,6 +29,7 @@ private const val DYNAMIC_THEME_MANAGER = "Lnl/johninnl/soundcloud/DynamicCoverT
 private const val COVER_PALETTE_TRACKER = "Lnl/johninnl/soundcloud/CoverPaletteTracker;"
 
 private const val COMPOSER = "Landroidx/compose/runtime/Composer;"
+private const val STATE = "Landroidx/compose/runtime/State;"
 private const val MUTABLE_STATE = "Landroidx/compose/runtime/MutableState;"
 private const val MUTABLE_LONG_STATE = "Landroidx/compose/runtime/MutableLongState;"
 private const val MUTATION_POLICY = "Landroidx/compose/runtime/SnapshotMutationPolicy;"
@@ -45,6 +47,14 @@ private data class SdkHookTarget(
     val returnType: String,
     val replacementRef: ImmutableMethodReference,
 )
+
+private data class ResolvedMethod(
+    val owner: String,
+    val name: String,
+    val isInterface: Boolean,
+) {
+    val invokeOp: String get() = if (isInterface) "invoke-interface" else "invoke-virtual"
+}
 
 private val PALETTE_SDK_HOOKS = listOf(
     SdkHookTarget(
@@ -139,24 +149,95 @@ private fun implementsOrExtends(
     return false
 }
 
+/**
+ * Walks [startType] and all its superclasses / superinterfaces in BFS order.
+ * Runs [preferred] across the whole hierarchy before falling back to [fallback],
+ * so inherited methods like State.getValue() beat unrelated methods like MutableState.component1().
+ */
+private fun BytecodePatchContext.findMethodInHierarchy(
+    startType: String,
+    inheritance: Map<String, Pair<String?, List<String>>>,
+    preferred: (owner: String, method: Method) -> Boolean,
+    fallback: (owner: String, method: Method) -> Boolean,
+): ResolvedMethod? {
+    val orderedTypes = ArrayList<String>()
+    val queue = ArrayDeque<String>()
+    val visited = HashSet<String>()
+    queue.add(startType)
+    while (queue.isNotEmpty()) {
+        val cur = queue.removeFirst()
+        if (!visited.add(cur)) continue
+        orderedTypes.add(cur)
+        val entry = inheritance[cur] ?: continue
+        entry.first?.let { if (it != "Ljava/lang/Object;") queue.add(it) }
+        for (iface in entry.second) queue.add(iface)
+    }
+
+    for (owner in orderedTypes) {
+        val cls = mutableClassDefByOrNull(owner) ?: continue
+        val m = cls.methods.firstOrNull { !AccessFlags.STATIC.isSet(it.accessFlags) && preferred(owner, it) }
+        if (m != null) {
+            return ResolvedMethod(owner, m.name, AccessFlags.INTERFACE.isSet(cls.accessFlags))
+        }
+    }
+    for (owner in orderedTypes) {
+        val cls = mutableClassDefByOrNull(owner) ?: continue
+        val m = cls.methods.firstOrNull { !AccessFlags.STATIC.isSet(it.accessFlags) && fallback(owner, it) }
+        if (m != null) {
+            return ResolvedMethod(owner, m.name, AccessFlags.INTERFACE.isSet(cls.accessFlags))
+        }
+    }
+    return null
+}
+
 private fun BytecodePatchContext.wireComposeInteropStubs(
     managerClass: MutableClass,
     inheritance: Map<String, Pair<String?, List<String>>>,
 ) {
-    // 1) MutableState getValue / setValue
-    val mutableStateCls = mutableClassDefByOrNull(MUTABLE_STATE)
-        ?: throw PatchException("Compose class $MUTABLE_STATE not found.")
-    val getValueMethod = mutableStateCls.methods.firstOrNull {
-        it.name == "getValue" && it.parameters.isEmpty() && it.returnType == "Ljava/lang/Object;"
-    } ?: mutableStateCls.methods.firstOrNull {
-        !AccessFlags.STATIC.isSet(it.accessFlags) && it.parameters.isEmpty() && it.returnType == "Ljava/lang/Object;"
-    } ?: throw PatchException("Could not find MutableState.getValue().")
+    // 1) MutableState / State getValue & setValue (getValue is typically declared on superinterface State).
+    if (mutableClassDefByOrNull(MUTABLE_STATE) == null) {
+        throw PatchException("Compose class $MUTABLE_STATE not found.")
+    }
 
-    val setValueMethod = mutableStateCls.methods.firstOrNull {
-        it.name == "setValue" && it.parameters.size == 1 && it.parameters[0].type == "Ljava/lang/Object;" && it.returnType == "V"
-    } ?: mutableStateCls.methods.firstOrNull {
-        !AccessFlags.STATIC.isSet(it.accessFlags) && it.parameters.size == 1 && it.parameters[0].type == "Ljava/lang/Object;" && it.returnType == "V"
-    } ?: throw PatchException("Could not find MutableState.setValue(Object).")
+    val getValueMethod = findMethodInHierarchy(
+        startType = MUTABLE_STATE,
+        inheritance = inheritance,
+        preferred = { _, m ->
+            m.name == "getValue" && m.parameters.isEmpty() && m.returnType == "Ljava/lang/Object;"
+        },
+        fallback = { owner, m ->
+            owner == STATE && m.parameters.isEmpty() && m.returnType == "Ljava/lang/Object;"
+        },
+    ) ?: findMethodInHierarchy(
+        startType = MUTABLE_STATE,
+        inheritance = inheritance,
+        preferred = { _, m ->
+            m.parameters.isEmpty()
+                && m.returnType == "Ljava/lang/Object;"
+                && m.name != "component1"
+                && m.name != "toString"
+                && m.name != "clone"
+        },
+        fallback = { _, m ->
+            m.parameters.isEmpty() && m.returnType == "Ljava/lang/Object;" && m.name != "toString"
+        },
+    ) ?: throw PatchException("Could not find MutableState/State.getValue().")
+
+    val setValueMethod = findMethodInHierarchy(
+        startType = MUTABLE_STATE,
+        inheritance = inheritance,
+        preferred = { _, m ->
+            m.name == "setValue"
+                && m.parameters.size == 1
+                && m.parameters[0].type == "Ljava/lang/Object;"
+                && m.returnType == "V"
+        },
+        fallback = { _, m ->
+            m.parameters.size == 1
+                && m.parameters[0].type == "Ljava/lang/Object;"
+                && m.returnType == "V"
+        },
+    ) ?: throw PatchException("Could not find MutableState.setValue(Object).")
 
     managerClass.replaceStaticStub(
         name = "isMutableState",
@@ -175,7 +256,7 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
         registerCount = 2,
         bodySmali = """
             check-cast p0, $MUTABLE_STATE
-            invoke-interface {p0}, $MUTABLE_STATE->${getValueMethod.name}()Ljava/lang/Object;
+            ${getValueMethod.invokeOp} {p0}, ${getValueMethod.owner}->${getValueMethod.name}()Ljava/lang/Object;
             move-result-object v0
             return-object v0
         """,
@@ -187,12 +268,12 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
         registerCount = 2,
         bodySmali = """
             check-cast p0, $MUTABLE_STATE
-            invoke-interface {p0, p1}, $MUTABLE_STATE->${setValueMethod.name}(Ljava/lang/Object;)V
+            ${setValueMethod.invokeOp} {p0, p1}, ${setValueMethod.owner}->${setValueMethod.name}(Ljava/lang/Object;)V
             return-void
         """,
     )
 
-    // 2) androidx.compose.ui.graphics.Color box-impl / unbox-impl
+    // 2) androidx.compose.ui.graphics.Color box-impl / unbox-impl (or direct J field fallback)
     val colorCls = mutableClassDefByOrNull(COMPOSE_COLOR)
         ?: throw PatchException("Compose class $COMPOSE_COLOR not found.")
     val boxMethod = colorCls.methods.firstOrNull {
@@ -209,7 +290,11 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
     } ?: colorCls.methods.firstOrNull {
         !AccessFlags.STATIC.isSet(it.accessFlags)
             && it.parameters.isEmpty() && it.returnType == "J"
-    } ?: throw PatchException("Could not find Color.unbox-impl().")
+    }
+    val colorValueField = if (unboxMethod == null) {
+        colorCls.fields.firstOrNull { !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "J" }
+            ?: throw PatchException("Could not find Color.unbox-impl() or backing long field.")
+    } else null
 
     managerClass.replaceStaticStub(
         name = "boxComposeColor",
@@ -222,6 +307,14 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
             return-object v0
         """,
     )
+    val unboxReadInsn = if (unboxMethod != null) {
+        """
+            invoke-virtual {p0}, $COMPOSE_COLOR->${unboxMethod.name}()J
+            move-result-wide v0
+        """
+    } else {
+        "iget-wide v0, p0, $COMPOSE_COLOR->${colorValueField!!.name}:J"
+    }
     managerClass.replaceStaticStub(
         name = "unboxComposeColor",
         params = listOf("Ljava/lang/Object;"),
@@ -231,8 +324,7 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
             instance-of v0, p0, $COMPOSE_COLOR
             if-eqz v0, :not_color
             check-cast p0, $COMPOSE_COLOR
-            invoke-virtual {p0}, $COMPOSE_COLOR->${unboxMethod.name}()J
-            move-result-wide v0
+            ${unboxReadInsn.trimIndent()}
             return-wide v0
             :not_color
             const-wide/16 v0, -0x1
@@ -241,18 +333,32 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
     )
 
     // 3) Reactive color state (prefer primitive MutableLongState on Compose 1.6+, fallback to MutableState<Long>).
-    val mutableLongCls = mutableClassDefByOrNull(MUTABLE_LONG_STATE)
-    if (mutableLongCls != null) {
-        val getLong = mutableLongCls.methods.firstOrNull {
-            it.name == "getLongValue" && it.parameters.isEmpty() && it.returnType == "J"
-        } ?: mutableLongCls.methods.firstOrNull {
-            !AccessFlags.STATIC.isSet(it.accessFlags) && it.parameters.isEmpty() && it.returnType == "J"
-        }
-        val setLong = mutableLongCls.methods.firstOrNull {
-            it.name == "setLongValue" && it.parameters.size == 1 && it.parameters[0].type == "J" && it.returnType == "V"
-        } ?: mutableLongCls.methods.firstOrNull {
-            !AccessFlags.STATIC.isSet(it.accessFlags) && it.parameters.size == 1 && it.parameters[0].type == "J" && it.returnType == "V"
-        }
+    if (mutableClassDefByOrNull(MUTABLE_LONG_STATE) != null) {
+        val getLong = findMethodInHierarchy(
+            startType = MUTABLE_LONG_STATE,
+            inheritance = inheritance,
+            preferred = { _, m ->
+                m.name == "getLongValue" && m.parameters.isEmpty() && m.returnType == "J"
+            },
+            fallback = { _, m ->
+                m.parameters.isEmpty() && m.returnType == "J"
+            },
+        )
+        val setLong = findMethodInHierarchy(
+            startType = MUTABLE_LONG_STATE,
+            inheritance = inheritance,
+            preferred = { _, m ->
+                m.name == "setLongValue"
+                    && m.parameters.size == 1
+                    && m.parameters[0].type == "J"
+                    && m.returnType == "V"
+            },
+            fallback = { _, m ->
+                m.parameters.size == 1
+                    && m.parameters[0].type == "J"
+                    && m.returnType == "V"
+            },
+        )
 
         var longFactory: Pair<String, String>? = null
         var longCtorClass: String? = null
@@ -308,7 +414,7 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
                 4,
                 """
                     check-cast p0, $MUTABLE_LONG_STATE
-                    invoke-interface {p0}, $MUTABLE_LONG_STATE->${getLong.name}()J
+                    ${getLong.invokeOp} {p0}, ${getLong.owner}->${getLong.name}()J
                     move-result-wide v0
                     return-wide v0
                 """,
@@ -320,7 +426,7 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
                 4,
                 """
                     check-cast p0, $MUTABLE_LONG_STATE
-                    invoke-interface {p0, p1, p2}, $MUTABLE_LONG_STATE->${setLong.name}(J)V
+                    ${setLong.invokeOp} {p0, p1, p2}, ${setLong.owner}->${setLong.name}(J)V
                     return-void
                 """,
             )
@@ -427,7 +533,7 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
         4,
         """
             check-cast p0, $MUTABLE_STATE
-            invoke-interface {p0}, $MUTABLE_STATE->${getValueMethod.name}()Ljava/lang/Object;
+            ${getValueMethod.invokeOp} {p0}, ${getValueMethod.owner}->${getValueMethod.name}()Ljava/lang/Object;
             move-result-object v0
             check-cast v0, Ljava/lang/Long;
             invoke-virtual {v0}, Ljava/lang/Long;->longValue()J
@@ -444,7 +550,7 @@ private fun BytecodePatchContext.wireComposeInteropStubs(
             check-cast p0, $MUTABLE_STATE
             invoke-static {p1, p2}, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;
             move-result-object v0
-            invoke-interface {p0, v0}, $MUTABLE_STATE->${setValueMethod.name}(Ljava/lang/Object;)V
+            ${setValueMethod.invokeOp} {p0, v0}, ${setValueMethod.owner}->${setValueMethod.name}(Ljava/lang/Object;)V
             return-void
         """,
     )
