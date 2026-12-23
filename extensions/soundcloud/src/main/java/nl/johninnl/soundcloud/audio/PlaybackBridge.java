@@ -140,6 +140,54 @@ public final class PlaybackBridge {
         return res;
     }
   
+    public static String[] resolveOnlineWebStreamForUrn(Object trackUrn, long[] durOut) {
+        lastOnlineResolveError = "";
+        if (trackUrn == null) { lastOnlineResolveError = "NO_URN"; return null; }
+        Object ops = playbackItemOpsRef.get();
+        if (ops == null) { lastOnlineResolveError = "NO_OPS"; return null; }
+
+        Object activeItem = activePlaybackItem.get();
+        Object sourceInfo = activeItem != null ? extractItemSourceInfo(activeItem) : null;
+        if (sourceInfo == null) { lastOnlineResolveError = "NO_SRCINFO"; return null; }
+
+        Class<?>[] rxClasses = getRxObserverClasses();
+        if (rxClasses == null || rxClasses.length < 2 || rxClasses[0] == null || rxClasses[1] == null) {
+            lastOnlineResolveError = "NO_RX_CLS";
+            return null;
+        }
+
+        Object trackObs = fetchTrackObservable(ops, trackUrn);
+        if (trackObs == null) { lastOnlineResolveError = "NO_TRACK_OBS"; return null; }
+        String[] err = new String[1];
+        Object response = RxWaitProxy.awaitFirstObservable(trackObs, rxClasses[0], 12_000L, err);
+        if (response == null) {
+            lastOnlineResolveError = "TRACK_" + (err[0] != null ? err[0] : "NULL");
+            return null;
+        }
+        Object track = unwrapFoundTrack(response);
+        if (track == null) {
+            lastOnlineResolveError = "UNWRAP_NULL:" + response.getClass().getSimpleName();
+            return null;
+        }
+
+        Object onlineMaybe = fetchOnlinePlaybackItemMaybe(ops, sourceInfo, track);
+        if (onlineMaybe == null) { lastOnlineResolveError = "NO_ONLINE_MAYBE"; return null; }
+        err[0] = null;
+        Object onlineItem = RxWaitProxy.awaitMaybe(onlineMaybe, rxClasses[1], 12_000L, err);
+        if (onlineItem == null) {
+            lastOnlineResolveError = "MAYBE_" + (err[0] != null ? err[0] : "NULL");
+            return null;
+        }
+        if (durOut != null && durOut.length > 0) {
+            durOut[0] = extractItemDuration(onlineItem);
+        }
+        String[] res = getWebStreamFallback(onlineItem);
+        if (res == null) {
+            lastOnlineResolveError = "NO_WEB:" + onlineItem.getClass().getSimpleName();
+        }
+        return res;
+    }
+
     public static void attachActivity(Activity activity) {
         if (activity == null) return;
         currentActivity = new WeakReference<>(activity);
@@ -163,6 +211,19 @@ public final class PlaybackBridge {
 
     public static Object getActivePlaybackItem() {
         return activePlaybackItem.get();
+    }
+
+    public static void openAudioPanelForFragment(Object fragment) {
+        final Object urnObj = fragment != null ? extractUrnFromTrackSheet(fragment) : null;
+        final String urnStr = urnObj != null ? urnObj.toString() : null;
+        final String title = fragment != null ? extractTitleFromTrackSheet(fragment) : null;
+        final Activity act = currentActivity.get();
+        if (act == null || act.isFinishing() || act.isDestroyed()) return;
+        act.runOnUiThread(() -> {
+            Activity latest = currentActivity.get();
+            if (latest == null || latest.isFinishing() || latest.isDestroyed()) return;
+            AdvancedAudioBottomSheet.show(latest, urnObj, urnStr, title);
+        });
     }
 
     public static void openAudioPanel() {
@@ -705,6 +766,14 @@ public final class PlaybackBridge {
 
     public static Class<?>[] getRxObserverClasses() {
         return PlaybackBridge.class.getName().isEmpty() ? null : new Class<?>[2];
+    }
+
+    public static Object extractUrnFromTrackSheet(Object fragment) {
+        return fragment == null ? null : new Object();
+    }
+
+    public static String extractTitleFromTrackSheet(Object fragment) {
+        return fragment == null ? null : "";
     }
 
     public static void onProgressEvent(Object progressEvent) {

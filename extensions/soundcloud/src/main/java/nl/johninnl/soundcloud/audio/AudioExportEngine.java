@@ -65,18 +65,19 @@ final class AudioExportEngine {
 
     static final class TrackSnapshot {
         final String url;
-        final String kind; // "web", "file", "file_enc"
+        final String kind; // "web", "file", "file_enc", "remote_urn"
         final boolean isDrm;
         final String title;
         final long durationMs;
         final Object playbackItem;
+        final Object targetUrnObj;
         final Object directDsFactory;       // OkHttpDataSourceFactory (direct online stream, skips offline cache)
         final Object cacheDsFactory;        // fallback streaming CacheDataSource$Factory
         final AudioSettingsSnapshot settings;
 
         TrackSnapshot(
                 String url, String kind, boolean isDrm, String title, long durationMs,
-                Object playbackItem, Object directDsFactory, Object cacheDsFactory,
+                Object playbackItem, Object targetUrnObj, Object directDsFactory, Object cacheDsFactory,
                 AudioSettingsSnapshot settings
         ) {
             this.url = url;
@@ -85,6 +86,7 @@ final class AudioExportEngine {
             this.title = title;
             this.durationMs = durationMs;
             this.playbackItem = playbackItem;
+            this.targetUrnObj = targetUrnObj;
             this.directDsFactory = directDsFactory;
             this.cacheDsFactory = cacheDsFactory;
             this.settings = settings;
@@ -176,7 +178,26 @@ final class AudioExportEngine {
         if (title == null || title.trim().isEmpty()) {
             title = "SoundCloud_Track";
         }
-        return new TrackSnapshot(url, kind, drm || streamDrm, title.trim(), dur, item, directDf, cdf, AudioProfileStore.getActiveSettings());
+        return new TrackSnapshot(url, kind, drm || streamDrm, title.trim(), dur,
+                item, null, directDf, cdf, AudioProfileStore.getActiveSettings());
+    }
+
+    static TrackSnapshot captureForTargetTrack(
+            Object targetUrnObj, String targetTitle, AudioSettingsSnapshot targetSettings
+    ) {
+        if (targetUrnObj == null) return null;
+        Object base = PlaybackBridge.getActiveBaseExo();
+        if (base == null) return null;
+        Object exo = PlaybackBridge.getExoPlayerFromBase(base);
+        Object mediaItem = exo != null ? PlaybackBridge.getCurrentMediaItem(exo) : null;
+        Object[] caches = PlaybackBridge.getStreamCaches(base, mediaItem);
+        Object cdf = (caches != null && caches.length > 2) ? caches[2] : null;
+        Object directDf = (caches != null && caches.length > 4) ? caches[4] : null;
+        String safeTitle = (targetTitle != null && !targetTitle.trim().isEmpty())
+                ? targetTitle.trim()
+                : targetUrnObj.toString().replaceAll(".*:", "Track_");
+        return new TrackSnapshot("urn_pending", "remote_urn", false, safeTitle, 0L,
+                null, targetUrnObj, directDf, cdf, targetSettings);
     }
 
     /** Verifies no DRM/encryption and resolves direct online segments/URL with auto-loading. */
@@ -197,21 +218,26 @@ final class AudioExportEngine {
         new Thread(() -> {
             try {
                 TrackSnapshot effectiveSnap = snap;
-                if ("file_enc".equals(snap.kind)) {
-                    String[] online = PlaybackBridge.resolveOnlineWebStream(snap.playbackItem);
+                if ("file_enc".equals(snap.kind) || "remote_urn".equals(snap.kind)) {
+                    long[] durOut = new long[1];
+                    String[] online = "remote_urn".equals(snap.kind)
+                            ? PlaybackBridge.resolveOnlineWebStreamForUrn(snap.targetUrnObj, durOut)
+                            : PlaybackBridge.resolveOnlineWebStream(snap.playbackItem);
                     if (online == null || online.length < 3 || online[0] == null || online[0].isEmpty()) {
                         String reason = PlaybackBridge.getLastOnlineResolveError();
                         throw new IOException(str(activity, "morphe_audio_export_drm",
                                 "This track is stored in encrypted offline cache and its online stream could not be resolved.")
-                                + " [FILE_ENC" + (reason.isEmpty() ? "" : ": " + reason) + "]");
+                                + " [" + ("remote_urn".equals(snap.kind) ? "REMOTE" : "FILE_ENC")
+                                + (reason.isEmpty() ? "" : ": " + reason) + "]");
                     }
                     if ("1".equals(online[2])) {
                         throw new IOException(str(activity, "morphe_audio_export_drm",
                                 "This track is protected/encrypted and cannot be exported.") + " [DRM]");
                     }
+                    long resolvedDur = durOut[0] > 0L ? durOut[0] : snap.durationMs;
                     effectiveSnap = new TrackSnapshot(
-                            online[0], "web", false, snap.title, snap.durationMs,
-                            snap.playbackItem, snap.directDsFactory, snap.cacheDsFactory, snap.settings);
+                            online[0], "web", false, snap.title, resolvedDur,
+                            snap.playbackItem, snap.targetUrnObj, snap.directDsFactory, snap.cacheDsFactory, snap.settings);
                 }
                 final TrackSnapshot readySnap = effectiveSnap;
                 PreparedSource src = resolveDirectSource(activity, readySnap, cancelled);

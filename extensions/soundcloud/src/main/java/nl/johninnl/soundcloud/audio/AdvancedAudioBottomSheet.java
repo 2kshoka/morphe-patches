@@ -59,11 +59,15 @@ final class AdvancedAudioBottomSheet {
     private static WeakReference<Dialog> currentDialog = new WeakReference<>(null);
 
     static void show(Activity activity) {
+        show(activity, null, null, null);
+    }
+
+    static void show(Activity activity, Object targetUrnObj, String targetUrnStr, String targetTitle) {
         Dialog prev = currentDialog.get();
         if (prev != null && prev.isShowing()) {
             prev.dismiss();
         }
-        new AdvancedAudioBottomSheet(activity).display();
+        new AdvancedAudioBottomSheet(activity, targetUrnObj, targetUrnStr, targetTitle).display();
     }
 
     private final Activity activity;
@@ -151,13 +155,19 @@ final class AdvancedAudioBottomSheet {
     private View midSideRow;
     private View softKneeRow;
 
+    private final Object targetUrnObj;
+    private final String targetUrnStr;
+    private final String targetTrackTitle;
+    private boolean isRemoteTrack;
+    private AudioSettingsSnapshot draftSettings;
+
     private final AbLoopController.UiListener abLoopListener = (s, dur) -> {
-        if (abLoopSwitch != null) syncAbLoopUi(s);
+        if (!isRemoteTrack && abLoopSwitch != null) syncAbLoopUi(s);
     };
 
     private boolean syncingUi;
 
-    private AdvancedAudioBottomSheet(Activity activity) {
+    private AdvancedAudioBottomSheet(Activity activity, Object targetUrnObj, String targetUrnStr, String targetTitle) {
         this.activity = activity;
         this.app = activity.getApplicationContext();
         PatchStrings.init(activity);
@@ -178,6 +188,27 @@ final class AdvancedAudioBottomSheet {
         this.centerLabel = s("morphe_audio_center", "Center");
         this.offLabel = s("morphe_audio_off", "Off");
         this.secFmt = s("morphe_audio_sec_fmt", "%1$d s");
+
+        this.targetUrnObj = targetUrnObj;
+        this.targetUrnStr = (targetUrnStr != null && !targetUrnStr.isEmpty()) ? targetUrnStr : null;
+        this.targetTrackTitle = targetTitle;
+        String playingUrn = AudioProfileStore.getCurrentTrackUrn();
+        this.isRemoteTrack = this.targetUrnStr != null && !this.targetUrnStr.equals(playingUrn);
+        this.draftSettings = this.isRemoteTrack
+                ? AudioProfileStore.getProfileForTrackOrDefault(this.targetUrnStr)
+                : null;
+    }
+
+    private AudioSettingsSnapshot getEditingSettings() {
+        return isRemoteTrack ? draftSettings : AudioProfileStore.getActiveSettings();
+    }
+
+    private void applyEditingSettings(AudioSettingsSnapshot next, boolean speedOrPitchChanged) {
+        if (isRemoteTrack) {
+            draftSettings = next;
+        } else {
+            AudioProfileStore.updateLiveSettings(next, speedOrPitchChanged);
+        }
     }
 
     private String s(String resName, String english) {
@@ -284,11 +315,11 @@ final class AdvancedAudioBottomSheet {
             if (currentDialog.get() == dialog) currentDialog.clear();
         });
 
-        syncUiFromSnapshot(AudioProfileStore.getActiveSettings(), true);
+        syncUiFromSnapshot(getEditingSettings(), true);
         animateToTab(0, false);
 
         currentDialog = new WeakReference<>(dialog);
-        AbLoopController.addUiListener(abLoopListener);
+        if (!isRemoteTrack) AbLoopController.addUiListener(abLoopListener);
         dialog.show();
 
         sheetRoot.setTranslationY(dp(260));
@@ -321,24 +352,29 @@ final class AdvancedAudioBottomSheet {
         saveTrackButton.setPadding(dp(14), dp(8), dp(14), dp(8));
         saveTrackButton.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            if (AudioProfileStore.saveCurrentForTrack()) {
+            String saveKey = isRemoteTrack ? targetUrnStr : AudioProfileStore.getCurrentTrackUrn();
+            if (AudioProfileStore.saveProfileForTrack(saveKey, getEditingSettings())) {
                 refreshHeaderStatus();
                 toast(s("morphe_audio_saved_for_track_toast",
-                        "All settings (EQ, speed, effects) saved for this track"));
+                        "All settings (EQ, speed, effects, A–B loop) saved for this track"));
             } else {
                 toast(s("morphe_audio_play_track_first", "Play a track first to save for track"));
             }
         });
         saveTrackButton.setOnLongClickListener(v -> {
-            if (!AudioProfileStore.hasCurrentTrackProfile()) return false;
+            String saveKey = isRemoteTrack ? targetUrnStr : AudioProfileStore.getCurrentTrackUrn();
+            if (!AudioProfileStore.hasProfileForTrack(saveKey)) return false;
             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             confirmAction(
                     s("morphe_audio_remove_track_title", "Remove track profile?"),
                     s("morphe_audio_remove_track_msg",
                             "This track will revert to your global audio settings."),
                     () -> {
-                        AudioProfileStore.clearCurrentTrackProfile();
-                        syncUiFromSnapshot(AudioProfileStore.getActiveSettings(), true);
+                        AudioProfileStore.clearProfileForTrack(saveKey);
+                        if (isRemoteTrack) {
+                            draftSettings = AudioProfileStore.getProfileForTrackOrDefault(targetUrnStr);
+                        }
+                        syncUiFromSnapshot(getEditingSettings(), true);
                         toast(s("morphe_audio_track_removed", "Track profile removed"));
                     }
             );
@@ -350,6 +386,7 @@ final class AdvancedAudioBottomSheet {
         bar.addView(saveTrackButton, saveLp);
 
         abHoldButton = new AbHoldButton(activity);
+        if (isRemoteTrack) abHoldButton.setVisibility(View.GONE);
         bar.addView(abHoldButton, new LinearLayout.LayoutParams(dp(44), dp(36)));
 
         bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -358,7 +395,7 @@ final class AdvancedAudioBottomSheet {
         globalBtn.setContentDescription("Apply globally");
         globalBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            AudioProfileStore.saveCurrentAsGlobal();
+            AudioProfileStore.saveSettingsAsGlobal(getEditingSettings());
             refreshHeaderStatus();
             toast(s("morphe_audio_applied_globally", "Applied globally to all tracks"));
         });
@@ -565,10 +602,25 @@ final class AdvancedAudioBottomSheet {
         return Color.argb(a, r, g, b);
     }
 
+    private void addRemoteTrackBanner(LinearLayout col) {
+        if (!isRemoteTrack) return;
+        TextView banner = makeText(
+                targetTrackTitle != null && !targetTrackTitle.isEmpty() ? targetTrackTitle : targetUrnStr,
+                12, ACCENT_TEXT, true);
+        banner.setSingleLine(true);
+        banner.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        banner.setPadding(dp(12), dp(8), dp(12), dp(8));
+        GradientDrawable bg = rounded(dark ? 0xFF1A1411 : 0x1CFF6214, 12);
+        bg.setStroke(dp(1), 0xB8FF6214);
+        banner.setBackground(bg);
+        col.addView(banner, cardParams());
+    }
+
     // ---------------- Tab 1: Equalizer ----------------
 
     private View buildEqualizerTab() {
         LinearLayout col = makeTabContainer();
+        addRemoteTrackBanner(col);
 
         LinearLayout carouselCard = makeCard();
         presetCarousel = new PresetCarouselView(activity, dark, bgCard);
@@ -576,8 +628,24 @@ final class AdvancedAudioBottomSheet {
             @Override
             public void onPresetCentered(AudioProfileStore.EqPreset preset) {
                 if (syncingUi || preset == null) return;
-                AudioSettingsSnapshot next = AudioProfileStore.applyPreset(preset);
-                syncUiFromSnapshot(next, false);
+                if (isRemoteTrack) {
+                    AudioSettingsSnapshot.Builder b = draftSettings.toBuilder();
+                    System.arraycopy(preset.bandsDb, 0, b.eqBandsDb, 0, AudioSettingsSnapshot.NUM_BANDS);
+                    b.preampDb = preset.preampDb;
+                    b.bassBoostDb = preset.bassBoostDb;
+                    b.compressorEnabled = preset.compressorEnabled;
+                    b.compThresholdDb = preset.compThresholdDb;
+                    b.compRatio = preset.compRatio;
+                    b.compMakeupDb = preset.compMakeupDb;
+                    b.limiterEnabled = preset.limiterEnabled;
+                    b.limiterCeilingDb = preset.limiterCeilingDb;
+                    b.selectedPresetId = preset.id;
+                    draftSettings = b.build();
+                    syncUiFromSnapshot(draftSettings, false);
+                } else {
+                    AudioSettingsSnapshot next = AudioProfileStore.applyPreset(preset);
+                    syncUiFromSnapshot(next, false);
+                }
             }
 
             @Override
@@ -589,7 +657,7 @@ final class AdvancedAudioBottomSheet {
                         () -> {
                             AudioProfileStore.deletePresetById(preset.id);
                             presetCarousel.setPresets(AudioProfileStore.getPresets(),
-                                    AudioProfileStore.getActiveSettings().selectedPresetId);
+                                    getEditingSettings().selectedPresetId);
                         }
                 );
             }
@@ -607,11 +675,11 @@ final class AdvancedAudioBottomSheet {
         eqGraph = new EqualizerGraphView(activity, dark);
         eqGraph.setListener(bands -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.eqBandsDb = bands;
             b.selectedPresetId = "";
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             presetCarousel.setPresetMatched(isFlatEq(next));
         });
         eqCard.addView(eqGraph, new LinearLayout.LayoutParams(
@@ -627,9 +695,9 @@ final class AdvancedAudioBottomSheet {
             if (syncingUi) return;
             btn.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             eqGraph.setAdjacentBands(checked);
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.adjacentBands = checked;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
         });
         eqFooter.addView(makeText(s("morphe_audio_adjacent_bands", "Adjacent Bands"), 13, textPrimary, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -640,11 +708,11 @@ final class AdvancedAudioBottomSheet {
         resetEqBtn.setBackground(rounded(dark ? 0xFF1A1411 : 0x18FF6214, 12));
         resetEqBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.eqBandsDb = new float[AudioSettingsSnapshot.NUM_BANDS];
             b.selectedPresetId = isFlatEq(b.build()) ? "flat" : "";
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             syncUiFromSnapshot(next, isFlatEq(next));
         });
         LinearLayout.LayoutParams flatLp = new LinearLayout.LayoutParams(
@@ -662,11 +730,11 @@ final class AdvancedAudioBottomSheet {
                 v -> String.format(Locale.ROOT, (v >= 0 ? "+%.1f " : "%.1f ") + dbUnit, v));
         preampSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.preampDb = val;
             b.selectedPresetId = "";
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             presetCarousel.setPresetMatched(isFlatEq(next));
         });
         toneCard.addView(preampSlider, new LinearLayout.LayoutParams(
@@ -677,11 +745,11 @@ final class AdvancedAudioBottomSheet {
                 v -> String.format(Locale.ROOT, "+%.1f " + dbUnit, v));
         bassBoostSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.bassBoostDb = val;
             b.selectedPresetId = "";
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             presetCarousel.setPresetMatched(isFlatEq(next));
         });
         toneCard.addView(bassBoostSlider, sliderLp(6));
@@ -690,9 +758,9 @@ final class AdvancedAudioBottomSheet {
         LinearLayout compCard = makeCard();
         compSwitch = makeStyledSwitch();
         compCard.addView(makeSwitchRow(s("morphe_audio_compressor", "Compressor"), null, compSwitch, checked -> {
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.compressorEnabled = checked;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
             updateCompressorEnabledUi(checked);
         }));
 
@@ -705,27 +773,27 @@ final class AdvancedAudioBottomSheet {
                 s("morphe_audio_threshold", "Threshold"), dbUnit, -40f, 0f, 0.5f, -18f);
         compThreshKnob.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.compThresholdDb = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
         });
 
         compRatioKnob = new RotaryKnobView(activity, dark,
                 s("morphe_audio_ratio", "Ratio"), ":1", 1f, 20f, 0.5f, 3f);
         compRatioKnob.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.compRatio = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
         });
 
         compMakeupKnob = new RotaryKnobView(activity, dark,
                 s("morphe_audio_makeup_gain", "Makeup Gain"), dbUnit, 0f, 24f, 0.5f, 0f);
         compMakeupKnob.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.compMakeupDb = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
         });
 
         knobsRow.addView(compThreshKnob, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -737,9 +805,9 @@ final class AdvancedAudioBottomSheet {
         LinearLayout limCard = makeCard();
         limiterSwitch = makeStyledSwitch();
         limCard.addView(makeSwitchRow(s("morphe_audio_limiter", "Limiter"), null, limiterSwitch, checked -> {
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.limiterEnabled = checked;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
             limiterCeilingSlider.setEnabled(checked);
         }));
         limiterCeilingSlider = new SleekSliderView(activity, dark,
@@ -747,9 +815,9 @@ final class AdvancedAudioBottomSheet {
                 v -> String.format(Locale.ROOT, "%.1f " + dbUnit, v));
         limiterCeilingSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.limiterCeilingDb = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
         });
         limCard.addView(limiterCeilingSlider, sliderLp(4));
         col.addView(limCard, cardParams());
@@ -761,6 +829,7 @@ final class AdvancedAudioBottomSheet {
 
     private View buildSpeedPitchTab() {
         LinearLayout col = makeTabContainer();
+        addRemoteTrackBanner(col);
 
         LinearLayout splitCard = makeCard();
         LinearLayout splitRow = new LinearLayout(activity);
@@ -775,10 +844,10 @@ final class AdvancedAudioBottomSheet {
         speedPitchView = new SpeedPitchDualSliderView(activity, dark);
         speedPitchView.setListener((spd, pit) -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.speed = spd;
             b.pitch = pit;
-            AudioProfileStore.updateLiveSettings(b.build(), true);
+            applyEditingSettings(b.build(), true);
         });
         leftPane.addView(speedPitchView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -788,12 +857,12 @@ final class AdvancedAudioBottomSheet {
         linkButton.setPadding(dp(8), dp(7), dp(8), dp(7));
         linkButton.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            AudioSettingsSnapshot cur = AudioProfileStore.getActiveSettings();
+            AudioSettingsSnapshot cur = getEditingSettings();
             boolean nextLink = !cur.speedPitchLinked;
             AudioSettingsSnapshot.Builder b = cur.toBuilder();
             b.speedPitchLinked = nextLink;
             if (nextLink) b.pitch = cur.speed;
-            AudioProfileStore.updateLiveSettings(b.build(), true);
+            applyEditingSettings(b.build(), true);
             speedPitchView.setLinkedAnimated(nextLink);
             refreshLinkButton(nextLink);
         });
@@ -826,10 +895,10 @@ final class AdvancedAudioBottomSheet {
         });
         balanceSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.balance = val;
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             updateRoomVisualizer(next);
         });
         rightPane.addView(balanceSlider, sliderLp(0));
@@ -839,20 +908,20 @@ final class AdvancedAudioBottomSheet {
                 v -> Math.round(v * 100f) + "%");
         widthSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.stereoWidth = val;
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             updateRoomVisualizer(next);
         });
         rightPane.addView(widthSlider, sliderLp(4));
 
         monoSwitch = makeStyledSwitch();
         LinearLayout monoRow = makeSwitchRow(s("morphe_audio_mono", "Mono"), null, monoSwitch, checked -> {
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.mono = checked;
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             updateRoomVisualizer(next);
         });
         monoRow.setPadding(dp(2), dp(4), 0, dp(4));
@@ -863,10 +932,10 @@ final class AdvancedAudioBottomSheet {
                 v -> Math.round(v * 100f) + "%");
         reverbSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.reverbWet = val;
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             roomSizeSlider.setEnabled(val > 0.005f);
             updateRoomVisualizer(next);
         });
@@ -877,10 +946,10 @@ final class AdvancedAudioBottomSheet {
                 v -> Math.round(v * 100f) + "%");
         roomSizeSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.roomSize = val;
             AudioSettingsSnapshot next = b.build();
-            AudioProfileStore.updateLiveSettings(next, false);
+            applyEditingSettings(next, false);
             updateRoomVisualizer(next);
         });
         rightPane.addView(roomSizeSlider, sliderLp(4));
@@ -907,6 +976,7 @@ final class AdvancedAudioBottomSheet {
 
     private View buildSettingsTab() {
         LinearLayout col = makeTabContainer();
+        addRemoteTrackBanner(col);
 
         LinearLayout cfCard = makeCard();
         crossfadeSlider = new SleekSliderView(activity, dark,
@@ -918,9 +988,9 @@ final class AdvancedAudioBottomSheet {
                 });
         crossfadeSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.crossfadeSeconds = Math.round(val);
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
         });
         cfCard.addView(crossfadeSlider);
         col.addView(cfCard, cardParams());
@@ -931,9 +1001,9 @@ final class AdvancedAudioBottomSheet {
                 s("morphe_audio_skip_silence", "Skip Silence"),
                 s("morphe_audio_skip_silence_sub", "Gently skips long dead-air gaps (< -58 dB, > 1.2s)"),
                 skipSilenceSwitch, checked -> {
-                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
                     b.skipSilenceEnabled = checked;
-                    AudioProfileStore.updateLiveSettings(b.build(), false);
+                    applyEditingSettings(b.build(), false);
                 }));
         col.addView(silCard, cardParams());
 
@@ -942,9 +1012,9 @@ final class AdvancedAudioBottomSheet {
         normCard.addView(makeSwitchRow(
                 s("morphe_audio_loudness_norm", "Loudness Normalization"),
                 null, loudnessSwitch, checked -> {
-                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
                     b.loudnessNormEnabled = checked;
-                    AudioProfileStore.updateLiveSettings(b.build(), false);
+                    applyEditingSettings(b.build(), false);
                     lufsSlider.setEnabled(checked);
                 }));
         lufsSlider = new SleekSliderView(activity, dark,
@@ -952,9 +1022,9 @@ final class AdvancedAudioBottomSheet {
                 v -> String.format(Locale.ROOT, "%.1f LUFS", v));
         lufsSlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.targetLufs = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
         });
         normCard.addView(lufsSlider, sliderLp(6));
         col.addView(normCard, cardParams());
@@ -965,7 +1035,16 @@ final class AdvancedAudioBottomSheet {
         abCard.addView(makeSwitchRow(
                 s("morphe_audio_ab_loop", "A-B Loop"),
                 s("morphe_audio_ab_loop_sub", "Saved per track only (not global)"),
-                abLoopSwitch, checked -> AbLoopController.setEnabled(checked)));
+                abLoopSwitch, checked -> {
+                    if (isRemoteTrack) {
+                        AudioSettingsSnapshot.Builder b = draftSettings.toBuilder();
+                        b.abLoopEnabled = checked;
+                        draftSettings = b.build();
+                        syncAbLoopUi(draftSettings);
+                    } else {
+                        AbLoopController.setEnabled(checked);
+                    }
+                }));
 
         abPointsRow = new LinearLayout(activity);
         abPointsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -989,7 +1068,17 @@ final class AdvancedAudioBottomSheet {
 abLoopOnlyRow = makeSwitchRow(
         s("morphe_audio_ab_only", "Play only A–B"),
         s("morphe_audio_ab_only_sub", "Skip the rest of the track and dim it on waveform"),
-        abLoopOnlySwitch, checked -> AbLoopController.setLoopOnly(checked));
+        abLoopOnlySwitch, checked -> {
+            if (isRemoteTrack) {
+                AudioSettingsSnapshot.Builder b = draftSettings.toBuilder();
+                b.abLoopOnly = checked;
+                if (checked && b.abPasses == 0) b.abPasses = 1;
+                draftSettings = b.build();
+                syncAbLoopUi(draftSettings);
+            } else {
+                AbLoopController.setLoopOnly(checked);
+            }
+        });
 abCard.addView(abLoopOnlyRow);
 
         abCrossfadeSlider = new SleekSliderView(activity, dark,
@@ -997,7 +1086,13 @@ abCard.addView(abLoopOnlyRow);
                 v -> v < 0.05f ? offLabel : String.format(Locale.ROOT, "%.1f s", v));
         abCrossfadeSlider.setListener(val -> {
             if (syncingUi) return;
-            AbLoopController.setCrossfadeSec(val);
+            if (isRemoteTrack) {
+                AudioSettingsSnapshot.Builder b = draftSettings.toBuilder();
+                b.abCrossfadeSec = val;
+                draftSettings = b.build();
+            } else {
+                AbLoopController.setCrossfadeSec(val);
+            }
         });
         abCard.addView(abCrossfadeSlider, sliderLp(6));
 
@@ -1012,13 +1107,19 @@ abCard.addView(abLoopOnlyRow);
         abPassesSlider.setListener(val -> {
             if (syncingUi) return;
             int iv = Math.round(val);
-            AudioSettingsSnapshot cur = AudioProfileStore.getActiveSettings();
+            AudioSettingsSnapshot cur = getEditingSettings();
             if (cur.abLoopOnly && iv == 0) {
                 iv = 1;
                 abPassesSlider.setValue(1f);
             }
             int mapped = iv >= 21 ? AudioSettingsSnapshot.AB_PASSES_INFINITE : iv;
-            AbLoopController.setPasses(mapped);
+            if (isRemoteTrack) {
+                AudioSettingsSnapshot.Builder b = draftSettings.toBuilder();
+                b.abPasses = mapped;
+                draftSettings = b.build();
+            } else {
+                AbLoopController.setPasses(mapped);
+            }
         });
         abCard.addView(abPassesSlider, sliderLp(6));
         col.addView(abCard, cardParams());
@@ -1066,9 +1167,9 @@ abCard.addView(abLoopOnlyRow);
         enhCard.addView(makeSwitchRow(
                 s("morphe_audio_enhancement", "Audio Enhancement"),
                 null, enhanceMasterSwitch, checked -> {
-                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
                     b.enhancementEnabled = checked;
-                    AudioProfileStore.updateLiveSettings(b.build(), false);
+                    applyEditingSettings(b.build(), false);
                     updateEnhancementEnabledUi(checked);
                 }));
 
@@ -1077,9 +1178,9 @@ abCard.addView(abLoopOnlyRow);
                 v -> Math.round(v * 100f) + "%");
         enhanceIntensitySlider.setListener(val -> {
             if (syncingUi) return;
-            AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+            AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
             b.enhancementIntensity = val;
-            AudioProfileStore.updateLiveSettings(b.build(), false);
+            applyEditingSettings(b.build(), false);
         });
         enhCard.addView(enhanceIntensitySlider, sliderLp(6));
 
@@ -1088,9 +1189,9 @@ abCard.addView(abLoopOnlyRow);
                 s("morphe_audio_exciter", "1. Harmonic Exciter"),
                 s("morphe_audio_exciter_sub", "High-frequency harmonic generation"),
                 exciterSwitch, checked -> {
-                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
                     b.exciterEnabled = checked;
-                    AudioProfileStore.updateLiveSettings(b.build(), false);
+                    applyEditingSettings(b.build(), false);
                 });
         enhCard.addView(exciterRow);
 
@@ -1099,9 +1200,9 @@ abCard.addView(abLoopOnlyRow);
                 s("morphe_audio_transient", "2. Transient Shaper"),
                 s("morphe_audio_transient_sub", "Attack and transient punch shaping"),
                 transientSwitch, checked -> {
-                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
                     b.transientShaperEnabled = checked;
-                    AudioProfileStore.updateLiveSettings(b.build(), false);
+                    applyEditingSettings(b.build(), false);
                 });
         enhCard.addView(transientRow);
 
@@ -1110,9 +1211,9 @@ abCard.addView(abLoopOnlyRow);
                 s("morphe_audio_mid_side", "3. Mid/Side Processing"),
                 s("morphe_audio_mid_side_sub", "Stereo widening with mono bass anchor"),
                 midSideSwitch, checked -> {
-                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
                     b.midSideEnabled = checked;
-                    AudioProfileStore.updateLiveSettings(b.build(), false);
+                    applyEditingSettings(b.build(), false);
                 });
         enhCard.addView(midSideRow);
 
@@ -1121,9 +1222,9 @@ abCard.addView(abLoopOnlyRow);
                 s("morphe_audio_soft_knee", "4. Soft-Knee Limiter"),
                 s("morphe_audio_soft_knee_sub", "Final soft-knee peak protection"),
                 softKneeSwitch, checked -> {
-                    AudioSettingsSnapshot.Builder b = AudioProfileStore.getActiveSettings().toBuilder();
+                    AudioSettingsSnapshot.Builder b = getEditingSettings().toBuilder();
                     b.softKneeLimiterEnabled = checked;
-                    AudioProfileStore.updateLiveSettings(b.build(), false);
+                    applyEditingSettings(b.build(), false);
                 });
         enhCard.addView(softKneeRow);
         col.addView(enhCard, cardParams());
@@ -1235,7 +1336,8 @@ abCard.addView(abLoopOnlyRow);
     }
 
     private void refreshHeaderStatus() {
-        boolean hasTrack = AudioProfileStore.hasCurrentTrackProfile();
+        boolean hasTrack = AudioProfileStore.hasProfileForTrack(
+                isRemoteTrack ? targetUrnStr : AudioProfileStore.getCurrentTrackUrn());
         GradientDrawable saveBg = rounded(hasTrack ? (dark ? 0xFF1A1411 : 0x1CFF6214) : bgButton, 18);
         saveBg.setStroke(dp(1), hasTrack ? 0xB8FF6214 : btnStroke);
         saveTrackButton.setBackground(saveBg);
@@ -2008,6 +2110,7 @@ abCard.addView(abLoopOnlyRow);
             openAbPointEditor(isA);
         });
         tv.setOnLongClickListener(v -> {
+            if (isRemoteTrack) return false;
             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             long now = getCurrentPlaybackMs();
             if (isA) AbLoopController.setPointA(now);
@@ -2062,7 +2165,7 @@ abCard.addView(abLoopOnlyRow);
     }
 
     private void openAbPointEditor(boolean isA) {
-        AudioSettingsSnapshot cur = AudioProfileStore.getActiveSettings();
+        AudioSettingsSnapshot cur = getEditingSettings();
         long existing = isA ? cur.abPointAMs : cur.abPointBMs;
 
         final EditText input = new EditText(activity);
@@ -2071,7 +2174,8 @@ abCard.addView(abLoopOnlyRow);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_CLASS_NUMBER);
         input.setTextColor(dark ? Color.WHITE : Color.BLACK);
         input.setHintTextColor(dark ? 0x88FFFFFF : 0x88000000);
-        input.setText(existing >= 0L ? formatAbTime(existing) : formatAbTime(getCurrentPlaybackMs()));
+        input.setText(existing >= 0L ? formatAbTime(existing)
+                : formatAbTime(isRemoteTrack ? 0L : getCurrentPlaybackMs()));
         input.setSelection(input.getText().length());
 
         LinearLayout wrap = new LinearLayout(activity);
@@ -2085,7 +2189,7 @@ abCard.addView(abLoopOnlyRow);
             input.setText(formatAbTime(getCurrentPlaybackMs()));
             input.setSelection(input.getText().length());
         });
-        wrap.addView(nowBtn);
+        if (!isRemoteTrack) wrap.addView(nowBtn);
 
         int theme = dark ? android.R.style.Theme_DeviceDefault_Dialog_Alert
                 : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
@@ -2097,7 +2201,8 @@ abCard.addView(abLoopOnlyRow);
                 .setTitle(title)
                 .setView(wrap)
                 .setNeutralButton(s("morphe_audio_ab_clear", "Clear"), (d, w) -> {
-                    if (isA) AbLoopController.clearPointA();
+                    if (isRemoteTrack) setDraftAbPoint(isA, -1L);
+                    else if (isA) AbLoopController.clearPointA();
                     else AbLoopController.clearPointB();
                 })
                 .setNegativeButton(s("morphe_audio_btn_cancel", "Cancel"), null)
@@ -2107,7 +2212,8 @@ abCard.addView(abLoopOnlyRow);
                         toast(s("morphe_audio_ab_invalid_time", "Invalid time format (use mm:ss.cc)"));
                         return;
                     }
-                    if (isA) AbLoopController.setPointA(parsed);
+                    if (isRemoteTrack) setDraftAbPoint(isA, parsed);
+                    else if (isA) AbLoopController.setPointA(parsed);
                     else AbLoopController.setPointB(parsed);
                 })
                 .create();
@@ -2118,6 +2224,14 @@ abCard.addView(abLoopOnlyRow);
             }
         });
         dlg.show();
+    }
+
+    private void setDraftAbPoint(boolean isA, long ms) {
+        AudioSettingsSnapshot.Builder b = draftSettings.toBuilder();
+        if (isA) b.abPointAMs = ms;
+        else b.abPointBMs = ms;
+        draftSettings = b.build();
+        syncAbLoopUi(draftSettings);
     }
 
     private static String formatAbTime(long ms) {
@@ -2149,7 +2263,9 @@ abCard.addView(abLoopOnlyRow);
     }
 
     private void beginOriginalDownload() {
-        AudioExportEngine.TrackSnapshot snap = AudioExportEngine.captureCurrentTrackOnMain(activity);
+        AudioExportEngine.TrackSnapshot snap = isRemoteTrack
+                ? AudioExportEngine.captureForTargetTrack(targetUrnObj, targetTrackTitle, draftSettings)
+                : AudioExportEngine.captureCurrentTrackOnMain(activity);
         AudioExportEngine.verifyTrackReadyAsync(activity, snap, new AudioExportEngine.PrepareCallback() {
             @Override
             public void onReady(AudioExportEngine.TrackSnapshot readySnap, AudioExportEngine.PreparedSource src) {
@@ -2167,7 +2283,9 @@ abCard.addView(abLoopOnlyRow);
     }
 
     private void beginProcessedExportFlow() {
-        AudioExportEngine.TrackSnapshot snap = AudioExportEngine.captureCurrentTrackOnMain(activity);
+        AudioExportEngine.TrackSnapshot snap = isRemoteTrack
+                ? AudioExportEngine.captureForTargetTrack(targetUrnObj, targetTrackTitle, draftSettings)
+                : AudioExportEngine.captureCurrentTrackOnMain(activity);
         AudioExportEngine.verifyTrackReadyAsync(activity, snap, new AudioExportEngine.PrepareCallback() {
             @Override
             public void onReady(AudioExportEngine.TrackSnapshot readySnap, AudioExportEngine.PreparedSource src) {

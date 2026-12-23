@@ -413,6 +413,79 @@ public final class AudioProfileStore {
         return true;
     }
 
+    public static AudioSettingsSnapshot getProfileForTrackOrDefault(String trackUrn) {
+        synchronized (LOCK) {
+            ensureLoadedLocked();
+            if (trackUrn != null && trackProfiles.containsKey(trackUrn)) {
+                AudioSettingsSnapshot s = trackProfiles.get(trackUrn);
+                if (s != null) return s;
+            }
+            return globalProfile.withoutAbLoop();
+        }
+    }
+
+    public static boolean hasProfileForTrack(String trackUrn) {
+        synchronized (LOCK) {
+            ensureLoadedLocked();
+            return trackUrn != null && trackProfiles.containsKey(trackUrn);
+        }
+    }
+
+    public static boolean saveProfileForTrack(String trackUrn, AudioSettingsSnapshot settings) {
+        if (trackUrn == null || trackUrn.isEmpty() || settings == null) return false;
+        boolean isCurrent;
+        synchronized (LOCK) {
+            ensureLoadedLocked();
+            if (trackProfiles.size() >= MAX_TRACK_PROFILES && !trackProfiles.containsKey(trackUrn)) {
+                Iterator<String> it = trackProfiles.keySet().iterator();
+                if (it.hasNext()) {
+                    it.next();
+                    it.remove();
+                }
+            }
+            trackProfiles.put(trackUrn, settings);
+            saveTrackProfilesLocked();
+            isCurrent = trackUrn.equals(currentTrackUrn);
+            if (isCurrent) {
+                activeSettings = settings;
+            }
+        }
+        if (isCurrent) {
+            PlaybackBridge.onActiveSettingsChanged(settings, true);
+        }
+        return true;
+    }
+
+    public static boolean clearProfileForTrack(String trackUrn) {
+        if (trackUrn == null || trackUrn.isEmpty()) return false;
+        boolean isCurrent;
+        AudioSettingsSnapshot next;
+        synchronized (LOCK) {
+            ensureLoadedLocked();
+            if (!trackProfiles.containsKey(trackUrn)) return false;
+            trackProfiles.remove(trackUrn);
+            saveTrackProfilesLocked();
+            isCurrent = trackUrn.equals(currentTrackUrn);
+            next = globalProfile.withoutAbLoop();
+            if (isCurrent) activeSettings = next;
+        }
+        if (isCurrent) {
+            PlaybackBridge.onActiveSettingsChanged(next, true);
+        }
+        return true;
+    }
+
+    public static void saveSettingsAsGlobal(AudioSettingsSnapshot settings) {
+        if (settings == null) return;
+        synchronized (LOCK) {
+            ensureLoadedLocked();
+            globalProfile = settings.withoutAbLoop();
+            if (prefs != null) {
+                prefs.edit().putString(KEY_GLOBAL_PROFILE, globalProfile.toJson(false).toString()).apply();
+            }
+        }
+    }
+
     public static void saveCurrentAsGlobal() {
         synchronized (LOCK) {
             ensureLoadedLocked();
