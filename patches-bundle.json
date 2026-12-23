@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-23T14:43:59",
-  "description": "## [1.12.0-dev.24](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.23...v1.12.0-dev.24) (2026-12-23)\n\n### 🐛 Bug Fixes\n\n* export, dynamic theme, RAV, +custom accent and material ([4e1fea4](https://github.com/2kshoka/morphe-patches/commit/4e1fea4284c450c5f4fa3bb727fb28e8e84cf039))\n* liquidglass ([f08dc14](https://github.com/2kshoka/morphe-patches/commit/f08dc1483aa2a9fec5af78779e4690cff5a9b845))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.24/patches-1.12.0-dev.24.mpp",
+  "created_at": "2026-12-23T14:57:19",
+  "description": "## [1.12.0-dev.25](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.24...v1.12.0-dev.25) (2026-12-23)\n\n### 🐛 Bug Fixes\n\n* apk search bug ([a43b8c8](https://github.com/2kshoka/morphe-patches/commit/a43b8c8f3f6d91a8fc56bf3aab63e0e52ce265b7))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.25/patches-1.12.0-dev.25.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.24",
+  "version": "1.12.0-dev.25",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

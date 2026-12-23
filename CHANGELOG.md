@@ -1,3 +1,9 @@
+## [1.12.0-dev.25](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.24...v1.12.0-dev.25) (2026-12-23)
+
+### 🐛 Bug Fixes
+
+* apk search bug ([a43b8c8](https://github.com/2kshoka/morphe-patches/commit/a43b8c8f3f6d91a8fc56bf3aab63e0e52ce265b7))
+
 ## [1.12.0-dev.24](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.23...v1.12.0-dev.24) (2026-12-23)
 
 ### 🐛 Bug Fixes
