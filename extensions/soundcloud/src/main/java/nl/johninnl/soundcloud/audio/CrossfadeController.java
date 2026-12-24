@@ -8,13 +8,15 @@ import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
 /**
- * True overlapping Dual-ExoPlayer Crossfade controller (automatic track-end + faster manual skip).
+ * Dual-ExoPlayer Crossfade controller supporting:
+ * - Independent automatic end-of-track crossfade (0..15 s)
+ * - Independent manual skip crossfade (0..5 s, step 0.5 s)
+ * - Seamless Transitioning Between Songs (early preload + 200 ms equal-power gapless handoff + LUFS carryover)
  */
 public final class CrossfadeController {
 
     private static final long FADE_IN_WAIT_TTL_MS = 2500L;
-    private static final long MANUAL_MIN_FADE_MS = 500L;
-    private static final long MANUAL_MAX_FADE_MS = 2500L;
+    private static final long SEAMLESS_GAP_FADE_MS = 200L;
 
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -38,6 +40,7 @@ public final class CrossfadeController {
 
     private static volatile boolean pendingFadeIn;
     private static volatile long pendingFadeInMs;
+    private static volatile boolean pendingCopyLoudness;
     private static volatile long pendingFadeInSetAtMs;
     private static volatile AudioDspProcessor activeDsp;
 
@@ -57,6 +60,7 @@ public final class CrossfadeController {
         if (!pendingFadeIn) return 0L;
         if (SystemClock.uptimeMillis() - pendingFadeInSetAtMs > FADE_IN_WAIT_TTL_MS) {
             pendingFadeIn = false;
+            pendingCopyLoudness = false;
             return 0L;
         }
         return pendingFadeInMs;
@@ -64,19 +68,19 @@ public final class CrossfadeController {
 
     /**
      * Called from PlaybackBridge.onPlay() BEFORE notifyNewTrackAll() / onTrackChanged() so that:
-     * - We inspect the outgoing track's crossfade & A-B Loop state (not the new track's).
+     * - We inspect the outgoing track's manualCrossfadeSeconds & A-B Loop state (not the new track's).
      * - The outgoing DSP enters DECK_FADE_OUT before notifyNewTrackAll() runs, preserving its reverb/LUFS.
      */
     public static boolean prepareManualCrossfadeIfNeeded(Object baseExoPlayer, Object prevItem, Object newItem) {
         if (baseExoPlayer == null || prevItem == null || newItem == null) return false;
 
-        // If an automatic track-end crossfade is already pending, keep its full duration untouched.
+        // If an automatic track-end crossfade / seamless handoff is already pending, keep it untouched.
         if (pendingFadeIn && (SystemClock.uptimeMillis() - pendingFadeInSetAtMs) <= FADE_IN_WAIT_TTL_MS) {
             return false;
         }
 
         AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
-        if (s.crossfadeSeconds <= 0 || s.isAbLoopActive() || AudioProfileStore.isAbBypass()) {
+        if (s.manualCrossfadeSeconds < 0.05f || s.isAbLoopActive() || AudioProfileStore.isAbBypass()) {
             return false;
         }
         if (PlaybackBridge.isAdItem(prevItem) || PlaybackBridge.isAdItem(newItem)) {
@@ -94,14 +98,8 @@ public final class CrossfadeController {
             return false;
         }
 
-        long manualFadeMs = computeManualFadeMs(s.crossfadeSeconds);
-        return startManualOverlap(baseExoPlayer, oldExo, manualFadeMs);
-    }
-
-    private static long computeManualFadeMs(int crossfadeSeconds) {
-        long fullMs = crossfadeSeconds * 1000L;
-        long thirdMs = fullMs / 3L;
-        return Math.min(fullMs, Math.max(MANUAL_MIN_FADE_MS, Math.min(MANUAL_MAX_FADE_MS, thirdMs)));
+        long manualFadeMs = Math.max(50L, Math.min(5000L, Math.round(s.manualCrossfadeSeconds * 1000f)));
+        return startManualOverlap(baseExoPlayer, oldExo, manualFadeMs, s.seamlessTransitionEnabled);
     }
 
     public static void onPlay(Object baseExoPlayer, Object playbackItem) {
@@ -110,6 +108,7 @@ public final class CrossfadeController {
                 && (SystemClock.uptimeMillis() - pendingFadeInSetAtMs) <= FADE_IN_WAIT_TTL_MS;
         if (!activePending) {
             pendingFadeIn = false;
+            pendingCopyLoudness = false;
             cancelFadingOutFast(0L);
             AudioDspProcessor.clearFadeInAllExcept(fadingOutDsp);
         }
@@ -128,9 +127,12 @@ public final class CrossfadeController {
         if (pendingFadeIn) {
             boolean fresh = (SystemClock.uptimeMillis() - pendingFadeInSetAtMs) <= FADE_IN_WAIT_TTL_MS;
             long fadeMs = pendingFadeInMs;
+            boolean copyLoudness = pendingCopyLoudness;
             pendingFadeIn = false;
+            pendingCopyLoudness = false;
             if (fresh && fadeMs > 0L) {
-                AudioDspProcessor.startFadeInOnAllExcept(fadingOutDsp, fadeMs);
+                // Runs AFTER notifyNewTrackAll(), so LUFS carryover survives the new-track reset.
+                AudioDspProcessor.startFadeInOnAllExcept(fadingOutDsp, fadeMs, copyLoudness);
             }
         }
     }
@@ -197,6 +199,7 @@ public final class CrossfadeController {
             lastPauseOrStopAtMs = SystemClock.uptimeMillis();
         }
         pendingFadeIn = false;
+        pendingCopyLoudness = false;
         MAIN.removeCallbacks(MONITOR_TASK);
         cancelFadingOutFast(0L);
         AudioDspProcessor.clearFadeInAllExcept(null);
@@ -221,6 +224,7 @@ public final class CrossfadeController {
             lastPauseOrStopAtMs = SystemClock.uptimeMillis();
         }
         pendingFadeIn = false;
+        pendingCopyLoudness = false;
         MAIN.removeCallbacks(MONITOR_TASK);
         cancelFadingOutFast(0L);
         AudioDspProcessor.clearFadeInAllExcept(null);
@@ -240,6 +244,7 @@ public final class CrossfadeController {
         }
         if (wasActive) {
             pendingFadeIn = false;
+            pendingCopyLoudness = false;
             MAIN.removeCallbacks(MONITOR_TASK);
             cancelFadingOutFast(0L);
         }
@@ -289,8 +294,12 @@ public final class CrossfadeController {
         if (AbLoopController.shouldSuppressTrackCrossfade(posMs, durMs)) {
             return;
         }
-        int sec = AudioProfileStore.getActiveSettings().crossfadeSeconds;
-        if (sec <= 0) return;
+        AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
+        boolean seamless = s.seamlessTransitionEnabled;
+        long fadeMs = s.crossfadeSeconds > 0
+                ? s.crossfadeSeconds * 1000L
+                : (seamless ? SEAMLESS_GAP_FADE_MS : 0L);
+        if (fadeMs <= 0L) return;
 
         Object base;
         Object item;
@@ -303,8 +312,7 @@ public final class CrossfadeController {
 
         if (PlaybackBridge.isAdItem(item) || PlaybackBridge.hasItemBuiltInFade(item)) return;
 
-        float speed = Math.max(0.25f, AudioProfileStore.getActiveSettings().speed);
-        long fadeMs = sec * 1000L;
+        float speed = Math.max(0.25f, s.speed);
         long wallDurationMs = (long) (durMs / speed);
         if (wallDurationMs < Math.max(10_000L, fadeMs + 4_000L)) {
             return;
@@ -323,10 +331,12 @@ public final class CrossfadeController {
             return;
         }
 
-        triggerOverlap(base, fadeMs);
+        triggerOverlap(base, fadeMs, seamless);
     }
 
-    private static boolean startManualOverlap(final Object base, final Object oldExo, final long fadeMs) {
+    private static boolean startManualOverlap(
+            final Object base, final Object oldExo, final long fadeMs, final boolean copyLoudness
+    ) {
         MAIN.removeCallbacks(MONITOR_TASK);
         cancelFadingOutFast(0L);
 
@@ -341,7 +351,6 @@ public final class CrossfadeController {
             return false;
         }
 
-        // Release any stale override held by AbLoopController without killing oldExo.
         AbLoopController.detachOverrideWithoutRelease(base);
         PlaybackBridge.detachBaseListener(base, oldExo);
 
@@ -360,6 +369,7 @@ public final class CrossfadeController {
             oldDsp.configureFadeOut(fadeMs);
         }
         pendingFadeInMs = fadeMs;
+        pendingCopyLoudness = copyLoudness;
         pendingFadeInSetAtMs = SystemClock.uptimeMillis();
         pendingFadeIn = true;
 
@@ -367,7 +377,7 @@ public final class CrossfadeController {
         return true;
     }
 
-    private static void triggerOverlap(final Object base, final long fadeMs) {
+    private static void triggerOverlap(final Object base, final long fadeMs, final boolean copyLoudness) {
         Object oldExo = PlaybackBridge.getExoPlayerFromBase(base);
         if (oldExo == null) return;
 
@@ -407,6 +417,7 @@ public final class CrossfadeController {
             oldDsp.configureFadeOut(fadeMs);
         }
         pendingFadeInMs = fadeMs;
+        pendingCopyLoudness = copyLoudness;
         pendingFadeInSetAtMs = SystemClock.uptimeMillis();
         pendingFadeIn = true;
 
