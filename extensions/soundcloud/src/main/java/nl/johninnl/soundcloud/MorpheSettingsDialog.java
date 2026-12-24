@@ -1,5 +1,8 @@
 package nl.johninnl.soundcloud;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
@@ -13,17 +16,27 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -41,18 +54,21 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Full-width Patch settings sheet with dynamic feature registry and live Visualizer editor/preview.
+ * Theme-synced Patch settings sheet with swipe-to-dismiss header, animated transitions,
+ * smooth magnetic-snapping sliders, dynamic patch registry, and live Visualizer preview.
  */
 @SuppressWarnings("unused")
 final class MorpheSettingsDialog {
 
-    private static final int ACCENT = 0xFFFF5500;
     private static final int PAGE_MAIN = 0;
     private static final int PAGE_VISUALIZER = 1;
+    private static final int SLIDER_RESOLUTION = 1000;
+    private static final int BACKDROP_MAX_ALPHA = 0x99;
 
     private final Activity activity;
     private final boolean dark;
     private final float density;
+    private final int accent;
     private final int bgColor;
     private final int cardColor;
     private final int cardStroke;
@@ -61,17 +77,22 @@ final class MorpheSettingsDialog {
     private final int dividerColor;
 
     private final Dialog dialog;
+    private final FrameLayout backdrop;
+    private final ColorDrawable backdropBg;
     private final LinearLayout sheet;
+    private final int sheetHeight;
     private final TextView titleView;
     private final TextView navBtn;
     private final FrameLayout bodyContainer;
 
     private int currentPage = PAGE_MAIN;
+    private boolean dismissing;
 
     // Visualizer editor state
     private ScrollView vizScroll;
     private LinearLayout vizList;
     private PreviewStageView previewView;
+    private View vizStatusDot;
     private int previewMode; // 0=Live audio, 1=Line test, 2=Sine
     private float previewAngle = 45f;
     private float previewVolume = 0.6f;
@@ -88,18 +109,22 @@ final class MorpheSettingsDialog {
         this.dark = MorpheSettingsMenu.isDarkTheme(activity);
         this.density = activity.getResources().getDisplayMetrics().density;
 
-        this.bgColor = dark ? 0xFF101012 : 0xFFF2F2F7;
-        this.cardColor = dark ? 0xFF1C1C1F : Color.WHITE;
-        this.cardStroke = dark ? 0x1AFFFFFF : 0x14000000;
+        // Sync directly with ThemePatches.kt colors (AMOLED / custom hex / static accent / Material You)
+        this.accent = MorpheSettingsMenu.resolveAccentColor(activity);
+        this.bgColor = MorpheSettingsMenu.resolveSurfaceBg(activity, dark);
+        this.cardColor = MorpheSettingsMenu.resolveCardBg(bgColor, dark);
+        this.cardStroke = dark ? 0x1EFFFFFF : 0x14000000;
         this.ink = dark ? Color.WHITE : 0xFF141416;
         this.subInk = dark ? 0xFF9E9EA8 : 0xFF63636B;
-        this.dividerColor = dark ? 0x14FFFFFF : 0x12000000;
+        this.dividerColor = dark ? 0x16FFFFFF : 0x12000000;
 
         this.dialog = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
         this.dialog.setCanceledOnTouchOutside(true);
 
-        FrameLayout backdrop = new FrameLayout(activity);
-        backdrop.setOnClickListener(v -> dialog.dismiss());
+        this.backdrop = new FrameLayout(activity);
+        this.backdropBg = new ColorDrawable(Color.argb(0, 0, 0, 0));
+        backdrop.setBackground(backdropBg);
+        backdrop.setOnClickListener(v -> dismissAnimated());
 
         this.sheet = new LinearLayout(activity);
         sheet.setOrientation(LinearLayout.VERTICAL);
@@ -108,25 +133,33 @@ final class MorpheSettingsDialog {
         sheetBg.setColor(bgColor);
         float r = dp(24);
         sheetBg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
+        if (dark) {
+            sheetBg.setStroke(Math.max(1, dp(0.75f)), 0x1CFFFFFF);
+        }
         sheet.setBackground(sheetBg);
-        sheet.setPadding(0, dp(8), 0, 0);
 
-        // Handle pill
+        int screenH = activity.getResources().getDisplayMetrics().heightPixels;
+        this.sheetHeight = Math.round(screenH * 0.90f);
+
+        // Swipe-to-dismiss top handle & header container
+        SwipeDismissHeader topBar = new SwipeDismissHeader(activity);
+        topBar.setOrientation(LinearLayout.VERTICAL);
+        topBar.setPadding(0, dp(10), 0, 0);
+
         View handle = new View(activity);
         GradientDrawable handleBg = new GradientDrawable();
-        handleBg.setColor(dark ? 0x44FFFFFF : 0x33000000);
-        handleBg.setCornerRadius(dp(2));
+        handleBg.setColor(dark ? 0x55FFFFFF : 0x33000000);
+        handleBg.setCornerRadius(dp(2.5f));
         handle.setBackground(handleBg);
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(38), dp(4));
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(5));
         handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-        handleLp.bottomMargin = dp(6);
-        sheet.addView(handle, handleLp);
+        handleLp.bottomMargin = dp(8);
+        topBar.addView(handle, handleLp);
 
-        // Header toolbar
         LinearLayout header = new LinearLayout(activity);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(12), dp(4), dp(12), dp(10));
+        header.setPadding(dp(12), dp(2), dp(12), dp(10));
 
         this.navBtn = new TextView(activity);
         navBtn.setGravity(Gravity.CENTER);
@@ -134,8 +167,9 @@ final class MorpheSettingsDialog {
         navBtn.setTextColor(ink);
         navBtn.setBackground(ripple());
         navBtn.setOnClickListener(v -> {
-            if (currentPage == PAGE_MAIN) dialog.dismiss();
-            else showPage(PAGE_MAIN);
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            if (currentPage == PAGE_MAIN) dismissAnimated();
+            else showPage(PAGE_MAIN, true);
         });
         header.addView(navBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
@@ -146,17 +180,17 @@ final class MorpheSettingsDialog {
         titleView.setPadding(dp(8), 0, dp(8), 0);
         header.addView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        sheet.addView(header, new LinearLayout.LayoutParams(
+        topBar.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheet.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         this.bodyContainer = new FrameLayout(activity);
         sheet.addView(bodyContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        int screenH = activity.getResources().getDisplayMetrics().heightPixels;
-        int sheetH = Math.round(screenH * 0.90f);
         FrameLayout.LayoutParams sheetLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, sheetH, Gravity.BOTTOM);
+                ViewGroup.LayoutParams.MATCH_PARENT, sheetHeight, Gravity.BOTTOM);
         backdrop.addView(sheet, sheetLp);
 
         dialog.setContentView(backdrop);
@@ -164,10 +198,20 @@ final class MorpheSettingsDialog {
         if (w != null) {
             w.getDecorView().setPadding(0, 0, 0, 0);
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setDimAmount(0.55f);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
+
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                if (currentPage != PAGE_MAIN) {
+                    showPage(PAGE_MAIN, true);
+                } else {
+                    dismissAnimated();
+                }
+                return true;
+            }
+            return false;
+        });
 
         dialog.setOnDismissListener(d -> {
             MorphePrefs.removeListener(prefListener);
@@ -178,36 +222,212 @@ final class MorpheSettingsDialog {
         });
 
         MorphePrefs.addListener(prefListener);
-        showPage(PAGE_MAIN);
+        showPage(PAGE_MAIN, false);
     }
 
     static void show(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        new MorpheSettingsDialog(activity).dialog.show();
+        MorpheSettingsDialog instance = new MorpheSettingsDialog(activity);
+        instance.sheet.setTranslationY(instance.sheetHeight);
+        instance.backdropBg.setAlpha(0);
+        instance.dialog.show();
+        instance.sheet.post(() -> {
+            instance.sheet.animate()
+                    .translationY(0f)
+                    .setDuration(290L)
+                    .setInterpolator(new DecelerateInterpolator(2.4f))
+                    .start();
+            ObjectAnimator.ofInt(instance.backdropBg, "alpha", 0, BACKDROP_MAX_ALPHA)
+                    .setDuration(240L)
+                    .start();
+        });
     }
 
-    private void showPage(int page) {
+    private void dismissAnimated() {
+        if (dismissing) return;
+        dismissing = true;
+        if (previewView != null) previewView.stopLoop();
+        float startY = sheet.getTranslationY();
+        int curAlpha = backdropBg.getAlpha();
+        sheet.animate()
+                .translationY(sheetHeight)
+                .setDuration(230L)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        if (dialog.isShowing()) {
+                            try {
+                                dialog.dismiss();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                })
+                .start();
+        ObjectAnimator.ofInt(backdropBg, "alpha", curAlpha, 0)
+                .setDuration(200L)
+                .start();
+    }
+
+    private void showPage(int page, boolean animate) {
+        int prevPage = currentPage;
         currentPage = page;
+
         if (previewView != null) {
             previewView.stopLoop();
             previewView = null;
         }
-        bodyContainer.removeAllViews();
 
+        View newContent;
         if (page == PAGE_MAIN) {
             titleView.setText(s("morphe_settings_title", "Patch settings"));
             navBtn.setText("\u2715");
-            buildMainPage();
-        } else if (page == PAGE_VISUALIZER) {
+            newContent = buildMainPage();
+        } else {
             titleView.setText(s("morphe_viz_title", "Audio Visualizer"));
             navBtn.setText("\u2190");
-            buildVisualizerPage();
+            newContent = buildVisualizerPage();
+        }
+
+        if (!animate || bodyContainer.getChildCount() == 0) {
+            bodyContainer.removeAllViews();
+            bodyContainer.addView(newContent, matchParent());
+            return;
+        }
+
+        final View oldView = bodyContainer.getChildAt(0);
+        boolean forward = (page > prevPage);
+        float shift = dp(36) * (forward ? 1f : -1f);
+
+        newContent.setAlpha(0f);
+        newContent.setTranslationX(shift);
+        bodyContainer.addView(newContent, matchParent());
+
+        oldView.animate()
+                .alpha(0f)
+                .translationX(-shift * 0.6f)
+                .setDuration(170L)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        bodyContainer.removeView(oldView);
+                    }
+                })
+                .start();
+
+        newContent.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(230L)
+                .setInterpolator(new DecelerateInterpolator(2.2f))
+                .start();
+    }
+
+    // ── Swipe-to-dismiss Header Container ───────────────────────────────────
+
+    private final class SwipeDismissHeader extends LinearLayout {
+        private final int touchSlop;
+        private VelocityTracker vt;
+        private float downY;
+        private boolean dragging;
+
+        SwipeDismissHeader(Context context) {
+            super(context);
+            this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (dismissing) return true;
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downY = ev.getRawY();
+                dragging = false;
+                resetVt();
+                vt = VelocityTracker.obtain();
+                vt.addMovement(ev);
+                return false;
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (vt != null) vt.addMovement(ev);
+                float dy = ev.getRawY() - downY;
+                if (dy > touchSlop) {
+                    dragging = true;
+                    return true;
+                }
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                resetVt();
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (dismissing) return true;
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downY = ev.getRawY();
+                dragging = true;
+                resetVt();
+                vt = VelocityTracker.obtain();
+                vt.addMovement(ev);
+                return true;
+            }
+            if (vt != null) vt.addMovement(ev);
+            if (action == MotionEvent.ACTION_MOVE && dragging) {
+                float dy = Math.max(0f, ev.getRawY() - downY);
+                sheet.setTranslationY(dy);
+                float frac = Math.min(1f, dy / Math.max(1f, sheetHeight));
+                backdropBg.setAlpha(Math.round(BACKDROP_MAX_ALPHA * (1f - frac)));
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+                float dy = Math.max(0f, ev.getRawY() - downY);
+                float vy = 0f;
+                if (vt != null) {
+                    vt.computeCurrentVelocity(1000);
+                    vy = vt.getYVelocity();
+                    resetVt();
+                }
+                if (dy > sheetHeight * 0.20f || vy > 900f * density) {
+                    dismissAnimated();
+                } else {
+                    sheet.animate()
+                            .translationY(0f)
+                            .setDuration(230L)
+                            .setInterpolator(new DecelerateInterpolator(2.2f))
+                            .setListener(null)
+                            .start();
+                    ObjectAnimator.ofInt(backdropBg, "alpha", backdropBg.getAlpha(), BACKDROP_MAX_ALPHA)
+                            .setDuration(200L)
+                            .start();
+                }
+                return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        private void resetVt() {
+            if (vt != null) {
+                vt.recycle();
+                vt = null;
+            }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            resetVt();
+            super.onDetachedFromWindow();
         }
     }
 
-    // ── Main Menu Page ──────────────────────────────────────────────────────
+    // ── Main Menu Page (No Info block, icons + status dot instead of text) ──
 
-    private void buildMainPage() {
+    private View buildMainPage() {
         ScrollView scroll = new ScrollView(activity);
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -219,14 +439,13 @@ final class MorpheSettingsDialog {
         if (MorpheSettingsRegistry.isVisualizerEnabled()) {
             anyPatch = true;
             VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
-            String status = cfg.enabled
-                    ? s("morphe_common_on", "Enabled")
-                    : s("morphe_common_off", "Disabled");
-            addNavRow(
+            addPatchEntryRow(
                     patchesCard,
+                    new VisualizerBadgeView(activity, accent),
                     s("morphe_viz_title", "Audio Visualizer"),
-                    s("morphe_viz_subtitle", "Shapes, colors, bloom, beat pulse & DSP") + " \u00B7 " + status,
-                    () -> showPage(PAGE_VISUALIZER),
+                    s("morphe_viz_subtitle", "Shapes, colors, bloom, beat pulse & DSP"),
+                    cfg.enabled,
+                    () -> showPage(PAGE_VISUALIZER, true),
                     false);
         }
 
@@ -240,41 +459,122 @@ final class MorpheSettingsDialog {
                     s("morphe_settings_empty", "No configurable patches enabled in this build."));
         }
         content.addView(patchesCard);
-
-        // Footer card: About & License (GPLv3 §7(b))
-        addSectionTitle(content, s("morphe_settings_section_info", "Info"));
-        LinearLayout infoCard = makeCard();
-        addNavRow(
-                infoCard,
-                s("morphe_settings_about_title", "About & License"),
-                s("morphe_settings_about_sub", "Morphe patches \u00B7 GPLv3 license notice"),
-                this::showAboutDialog,
-                false);
-        content.addView(infoCard);
+        staggerAppear(patchesCard, 0);
 
         scroll.addView(content);
-        bodyContainer.addView(scroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return scroll;
     }
 
-    private void showAboutDialog() {
-        String msg = s("morphe_settings_about_body",
-                "Morphe patches for SoundCloud.\n\n"
-                        + "Distributed under the GNU General Public License v3.0 (GPLv3).\n"
-                        + "Visualizer settings & AVP1 preset format are inspired by and compatible with "
-                        + "the ExteraGram Audio Visualizer plugin.\n\n"
-                        + "Preferences are stored locally on your device.");
-        AlertDialog d = new AlertDialog.Builder(activity, alertTheme())
-                .setTitle(s("morphe_settings_about_title", "About & License"))
-                .setMessage(msg)
-                .setPositiveButton(android.R.string.ok, null)
-                .create();
-        showStyledDialog(d);
+    private void addPatchEntryRow(LinearLayout card, View iconBadge, String title, String sub,
+                                  boolean active, Runnable onClick, boolean dividerAfter) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(13), dp(14), dp(13));
+        row.setBackground(ripple());
+        row.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            v.animate().scaleX(0.985f).scaleY(0.985f).setDuration(70L).withEndAction(() ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()).start();
+            onClick.run();
+        });
+
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        iconLp.rightMargin = dp(13);
+        row.addView(iconBadge, iconLp);
+
+        LinearLayout texts = new LinearLayout(activity);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(activity);
+        t.setText(title);
+        t.setTextColor(ink);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        texts.addView(t);
+        if (sub != null && !sub.isEmpty()) {
+            TextView st = new TextView(activity);
+            st.setText(sub);
+            st.setTextColor(subInk);
+            st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            st.setMaxLines(2);
+            st.setEllipsize(TextUtils.TruncateAt.END);
+            st.setPadding(0, dp(2), 0, 0);
+            texts.addView(st);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Subtle status dot replacing "Enabled" / "Disabled" text
+        View dot = new View(activity);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        if (active) {
+            dotBg.setColor(accent);
+        } else {
+            dotBg.setColor(Color.TRANSPARENT);
+            dotBg.setStroke(dp(1.5f), dark ? 0x55FFFFFF : 0x44000000);
+        }
+        dot.setBackground(dotBg);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dotLp.leftMargin = dp(10);
+        dotLp.rightMargin = dp(8);
+        row.addView(dot, dotLp);
+        vizStatusDot = dot;
+
+        TextView arrow = new TextView(activity);
+        arrow.setText("\u203A");
+        arrow.setTextColor(subInk);
+        arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        row.addView(arrow);
+
+        card.addView(row);
+        if (dividerAfter) addDivider(card);
     }
 
-    // ── Visualizer Settings Page (Sticky Preview + Dynamic Sections) ────────
+    /** Crisp Canvas wave icon badge for the Audio Visualizer row. */
+    private static final class VisualizerBadgeView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int accentColor;
+        private final RectF bgRect = new RectF();
+        private final float[] heights = {0.38f, 0.78f, 0.56f, 0.96f, 0.44f};
 
-    private void buildVisualizerPage() {
+        VisualizerBadgeView(Context ctx, int accentColor) {
+            super(ctx);
+            this.accentColor = accentColor;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            bgRect.set(0f, 0f, w, h);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(WidgetPaletteExtractor.withAlpha(accentColor, 0x26));
+            canvas.drawRoundRect(bgRect, w * 0.28f, h * 0.28f, paint);
+
+            paint.setColor(accentColor);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float strokeW = w * 0.08f;
+            paint.setStrokeWidth(strokeW);
+
+            float padX = w * 0.22f;
+            float spanX = w - padX * 2f;
+            float step = spanX / (heights.length - 1);
+            float maxBarH = h * 0.54f;
+            float cy = h * 0.5f;
+
+            for (int i = 0; i < heights.length; i++) {
+                float x = padX + i * step;
+                float half = (maxBarH * heights[i]) * 0.5f;
+                canvas.drawLine(x, cy - half, x, cy + half, paint);
+            }
+        }
+    }
+
+    // ── Visualizer Settings Page ────────────────────────────────────────────
+
+    private View buildVisualizerPage() {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
 
@@ -314,6 +614,9 @@ final class MorpheSettingsDialog {
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             chip.setPadding(dp(10), dp(4), dp(10), dp(4));
             chip.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(60L).withEndAction(() ->
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()).start();
                 previewMode = idx;
                 stylePreviewChips(chips);
                 lineControls.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
@@ -332,7 +635,6 @@ final class MorpheSettingsDialog {
         previewCard.addView(previewView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Inline sliders for Line test mode
         addCompactSlider(lineControls, s("morphe_viz_preview_angle", "Angle"),
                 -85f, 85f, 1f, previewAngle, "%.0f\u00B0", v -> {
                     previewAngle = v;
@@ -355,11 +657,10 @@ final class MorpheSettingsDialog {
 
         root.addView(vizScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        bodyContainer.addView(root, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        rebuildVisualizerSections(false);
+        rebuildVisualizerSections(false, true);
         previewView.startLoop();
+        return root;
     }
 
     private void stylePreviewChips(TextView[] chips) {
@@ -367,18 +668,19 @@ final class MorpheSettingsDialog {
             boolean sel = i == previewMode;
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(10));
-            bg.setColor(sel ? ACCENT : (dark ? 0x1AFFFFFF : 0x14000000));
+            bg.setColor(sel ? accent : (dark ? 0x1AFFFFFF : 0x14000000));
             chips[i].setBackground(bg);
             chips[i].setTextColor(sel ? Color.WHITE : subInk);
         }
     }
 
-    private void rebuildVisualizerSections(boolean preserveScroll) {
+    private void rebuildVisualizerSections(boolean preserveScroll, boolean animateCards) {
         if (vizList == null || vizScroll == null) return;
         final int savedY = preserveScroll ? vizScroll.getScrollY() : 0;
         vizList.removeAllViews();
 
         VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
+        int cardIdx = 0;
 
         // ── General ──
         LinearLayout genCard = makeCard();
@@ -392,6 +694,7 @@ final class MorpheSettingsDialog {
                 },
                 false);
         vizList.addView(genCard);
+        if (animateCards) staggerAppear(genCard, cardIdx++);
 
         // ── Presets ──
         addSectionTitle(vizList, s("morphe_viz_section_presets", "Presets"));
@@ -406,7 +709,7 @@ final class MorpheSettingsDialog {
                 this::showSavePresetDialog, true);
         addNavRow(presetCard,
                 s("morphe_viz_preset_import", "Import AVP1 code"),
-                s("morphe_viz_preset_import_sub", "Works with ExteraGram preset codes"),
+                s("morphe_viz_preset_import_sub", "Import preset codes"),
                 this::showImportPresetDialog, true);
         addNavRow(presetCard,
                 s("morphe_viz_reset_defaults", "Reset to defaults"),
@@ -414,9 +717,10 @@ final class MorpheSettingsDialog {
                 () -> {
                     VisualizerConfig.applyPresetJson(VisualizerConfig.buildPresetJson(VisualizerConfig.PRESET_SC_GLASS));
                     toast(s("morphe_viz_toast_reset", "Visualizer settings reset"));
-                    rebuildVisualizerSections(true);
+                    rebuildVisualizerSections(true, false);
                 }, false);
         vizList.addView(presetCard);
+        if (animateCards) staggerAppear(presetCard, cardIdx++);
 
         // ── Appearance ──
         addSectionTitle(vizList, s("morphe_viz_section_appearance", "Appearance"));
@@ -428,48 +732,24 @@ final class MorpheSettingsDialog {
                 s("morphe_viz_shape_lasers", "Lasers"),
                 s("morphe_viz_shape_filled_wave", "Filled wave"),
                 s("morphe_viz_shape_wave", "Wave"),
-                s("morphe_viz_shape_radial", "Radial"),
                 s("morphe_viz_shape_circles", "Floating circles"),
         };
-        int uiShape = VisualizerConfig.engineShapeToUi(cfg.shapeMode);
         addSelectorRow(appCard,
                 s("morphe_viz_shape", "Shape"),
-                shapeNames, uiShape,
-                picked -> {
-                    MorphePrefs.putInt(VisualizerConfig.K_SHAPE_MODE, VisualizerConfig.uiShapeToEngine(picked));
-                    rebuildVisualizerSections(true);
-                }, true);
+                shapeNames, VisualizerConfig.engineToLocalUi(cfg.shapeMode),
+                picked -> MorphePrefs.putInt(VisualizerConfig.K_SHAPE_MODE, VisualizerConfig.localUiToEngine(picked)),
+                true);
 
-        if (cfg.shapeMode == VisualizerConfig.SHAPE_RADIAL) {
-            addSwitchRow(appCard,
-                    s("morphe_viz_radial_mirror", "Radial mirror"),
-                    s("morphe_viz_radial_mirror_sub", "Symmetrical 360\u00B0 reflection"),
-                    cfg.radialMirror,
-                    on -> MorphePrefs.putBoolean(VisualizerConfig.K_RADIAL_MIRROR, on), true);
-            String[] centers = {
-                    s("morphe_viz_radial_center_play", "Play button"),
-                    s("morphe_viz_radial_center_pill", "Capsule center"),
-            };
-            addSelectorRow(appCard,
-                    s("morphe_viz_radial_center", "Radial center"),
-                    centers, cfg.radialCenter,
-                    picked -> MorphePrefs.putInt(VisualizerConfig.K_RADIAL_CENTER, picked), true);
-        } else {
-            String[] dirs = {
-                    s("morphe_viz_dir_bottom_in", "Bottom inside"),
-                    s("morphe_viz_dir_top_in", "Top inside"),
-                    s("morphe_viz_dir_center", "Center"),
-                    s("morphe_viz_dir_bottom_out", "Bottom outside"),
-                    s("morphe_viz_dir_top_out", "Top outside"),
-            };
-            addSelectorRow(appCard,
-                    s("morphe_viz_direction", "Position"),
-                    dirs, cfg.renderDirection,
-                    picked -> {
-                        MorphePrefs.putInt(VisualizerConfig.K_RENDER_DIR, picked);
-                        rebuildVisualizerSections(true);
-                    }, true);
-        }
+        String[] dirs = {
+                s("morphe_viz_dir_bottom_in", "Bottom inside"),
+                s("morphe_viz_dir_top_in", "Top inside"),
+                s("morphe_viz_dir_center", "Center"),
+        };
+        addSelectorRow(appCard,
+                s("morphe_viz_direction", "Position"),
+                dirs, cfg.renderDirection,
+                picked -> MorphePrefs.putInt(VisualizerConfig.K_RENDER_DIR, picked),
+                true);
 
         String[] colorNames = {
                 s("morphe_viz_color_neon", "Neon (Cyan \u2192 Purple)"),
@@ -486,7 +766,7 @@ final class MorpheSettingsDialog {
                 colorNames, cfg.colorMode,
                 picked -> {
                     MorphePrefs.putInt(VisualizerConfig.K_COLOR_MODE, picked);
-                    rebuildVisualizerSections(true);
+                    rebuildVisualizerSections(true, false);
                 }, true);
 
         if (cfg.colorMode == VisualizerConfig.COLOR_CUSTOM) {
@@ -501,7 +781,7 @@ final class MorpheSettingsDialog {
                                 String cleaned = val.trim();
                                 if (cleaned.isEmpty()) cleaned = VisualizerConfig.DEFAULT_CUSTOM_HEX;
                                 MorphePrefs.putString(VisualizerConfig.K_CUSTOM_HEX, cleaned);
-                                rebuildVisualizerSections(true);
+                                rebuildVisualizerSections(true, false);
                             }), true);
         }
 
@@ -515,18 +795,17 @@ final class MorpheSettingsDialog {
                 orients, cfg.gradOrient,
                 picked -> {
                     MorphePrefs.putInt(VisualizerConfig.K_GRAD_ORIENT, picked);
-                    rebuildVisualizerSections(true);
+                    rebuildVisualizerSections(true, false);
                 }, true);
 
-        boolean canAnimate = cfg.gradOrient != VisualizerConfig.GRAD_BY_LEVEL;
-        if (canAnimate) {
+        if (cfg.gradOrient != VisualizerConfig.GRAD_BY_LEVEL) {
             addSwitchRow(appCard,
                     s("morphe_viz_grad_anim", "Animated gradient"),
                     null,
                     cfg.animatedGradient,
                     on -> {
                         MorphePrefs.putBoolean(VisualizerConfig.K_ANIM_GRAD, on);
-                        rebuildVisualizerSections(true);
+                        rebuildVisualizerSections(true, false);
                     }, true);
             if (cfg.animatedGradient) {
                 String[] animTypes = {
@@ -537,7 +816,8 @@ final class MorpheSettingsDialog {
                 addSelectorRow(appCard,
                         s("morphe_viz_grad_anim_type", "Animation type"),
                         animTypes, cfg.gradAnimType,
-                        picked -> MorphePrefs.putInt(VisualizerConfig.K_GRAD_ANIM_TYPE, picked), true);
+                        picked -> MorphePrefs.putInt(VisualizerConfig.K_GRAD_ANIM_TYPE, picked),
+                        true);
                 addSliderRow(appCard,
                         s("morphe_viz_grad_speed", "Cycle duration"),
                         s("morphe_viz_grad_speed_sub", "Lower = faster"),
@@ -552,8 +832,15 @@ final class MorpheSettingsDialog {
                 null,
                 8f, 120f, 1f, 4f, 400f,
                 cfg.maxHDp, "%.0f dp",
-                v -> MorphePrefs.putFloat(VisualizerConfig.K_MAX_H_DP, v), false);
+                v -> MorphePrefs.putFloat(VisualizerConfig.K_MAX_H_DP, v), true);
+        addSliderRow(appCard,
+                s("morphe_viz_opacity", "Opacity"),
+                null,
+                5f, 100f, 1f, 5f, 100f,
+                cfg.opacity * 100f, "%.0f%%",
+                v -> MorphePrefs.putFloat(VisualizerConfig.K_OPACITY, v / 100f), false);
         vizList.addView(appCard);
+        if (animateCards) staggerAppear(appCard, cardIdx++);
 
         // ── Beat Pulse ──
         addSectionTitle(vizList, s("morphe_viz_section_beat", "Beat pulse"));
@@ -564,7 +851,7 @@ final class MorpheSettingsDialog {
                 cfg.beatPulse,
                 on -> {
                     MorphePrefs.putBoolean(VisualizerConfig.K_BEAT_PULSE, on);
-                    rebuildVisualizerSections(true);
+                    rebuildVisualizerSections(true, false);
                 }, cfg.beatPulse);
         if (cfg.beatPulse) {
             String[] sources = {
@@ -577,7 +864,8 @@ final class MorpheSettingsDialog {
             addSelectorRow(beatCard,
                     s("morphe_viz_beat_source", "Reacts to"),
                     sources, cfg.beatSource,
-                    picked -> MorphePrefs.putInt(VisualizerConfig.K_BEAT_SOURCE, picked), true);
+                    picked -> MorphePrefs.putInt(VisualizerConfig.K_BEAT_SOURCE, picked),
+                    true);
             addSliderRow(beatCard,
                     s("morphe_viz_beat_strength", "Pulse strength"),
                     null,
@@ -586,28 +874,20 @@ final class MorpheSettingsDialog {
                     v -> MorphePrefs.putFloat(VisualizerConfig.K_BEAT_STRENGTH, v), false);
         }
         vizList.addView(beatCard);
+        if (animateCards) staggerAppear(beatCard, cardIdx++);
 
-        // ── Peak Hold ──
+        // ── Peak Hold (merged single toggle!) ──
         addSectionTitle(vizList, s("morphe_viz_section_peaks", "Peak hold"));
         LinearLayout peakCard = makeCard();
         addSwitchRow(peakCard,
                 s("morphe_viz_peak_hold", "Show peaks"),
-                s("morphe_viz_peak_hold_sub", "Floating markers or wave envelope"),
+                s("morphe_viz_peak_hold_sub", "Floating markers on bars, contour line on waves"),
                 cfg.peakHold,
                 on -> {
                     MorphePrefs.putBoolean(VisualizerConfig.K_PEAK_HOLD, on);
-                    rebuildVisualizerSections(true);
+                    rebuildVisualizerSections(true, false);
                 }, cfg.peakHold);
         if (cfg.peakHold) {
-            boolean isWave = cfg.shapeMode == VisualizerConfig.SHAPE_WAVE
-                    || cfg.shapeMode == VisualizerConfig.SHAPE_FILLED_WAVE;
-            if (isWave) {
-                addSwitchRow(peakCard,
-                        s("morphe_viz_peak_wave_line", "Wave peak contour"),
-                        s("morphe_viz_peak_wave_line_sub", "Connected glowing line above the wave"),
-                        cfg.peakWaveLine,
-                        on -> MorphePrefs.putBoolean(VisualizerConfig.K_PEAK_WAVE_LINE, on), true);
-            }
             addSliderRow(peakCard,
                     s("morphe_viz_peak_drop", "Peak fall speed"),
                     null,
@@ -616,6 +896,7 @@ final class MorpheSettingsDialog {
                     v -> MorphePrefs.putFloat(VisualizerConfig.K_PEAK_DROP, v), false);
         }
         vizList.addView(peakCard);
+        if (animateCards) staggerAppear(peakCard, cardIdx++);
 
         // ── Glow (Bloom) ──
         addSectionTitle(vizList, s("morphe_viz_section_bloom", "Glow (Bloom)"));
@@ -626,7 +907,7 @@ final class MorpheSettingsDialog {
                 cfg.bloom,
                 on -> {
                     MorphePrefs.putBoolean(VisualizerConfig.K_BLOOM, on);
-                    rebuildVisualizerSections(true);
+                    rebuildVisualizerSections(true, false);
                 }, cfg.bloom);
         if (cfg.bloom) {
             String[] bColors = {
@@ -636,7 +917,8 @@ final class MorpheSettingsDialog {
             addSelectorRow(bloomCard,
                     s("morphe_viz_bloom_color", "Glow color"),
                     bColors, cfg.bloomWhite ? 1 : 0,
-                    picked -> MorphePrefs.putBoolean(VisualizerConfig.K_BLOOM_WHITE, picked == 1), true);
+                    picked -> MorphePrefs.putBoolean(VisualizerConfig.K_BLOOM_WHITE, picked == 1),
+                    true);
             addSliderRow(bloomCard,
                     s("morphe_viz_bloom_radius", "Glow radius"),
                     null,
@@ -651,6 +933,7 @@ final class MorpheSettingsDialog {
                     v -> MorphePrefs.putInt(VisualizerConfig.K_BLOOM_ALPHA, Math.round(v)), false);
         }
         vizList.addView(bloomCard);
+        if (animateCards) staggerAppear(bloomCard, cardIdx++);
 
         // ── Audio Processing (DSP) ──
         addSectionTitle(vizList, s("morphe_viz_section_dsp", "Audio processing"));
@@ -716,15 +999,19 @@ final class MorpheSettingsDialog {
         addSelectorRow(dspCard,
                 s("morphe_viz_idle", "Idle animation"),
                 idles, cfg.idleMode,
-                picked -> MorphePrefs.putInt(VisualizerConfig.K_IDLE_MODE, picked), false);
+                picked -> {
+                    MorphePrefs.putInt(VisualizerConfig.K_IDLE_MODE, picked);
+                    if (previewView != null) previewView.onConfigChanged();
+                }, false);
         vizList.addView(dspCard);
+        if (animateCards) staggerAppear(dspCard, cardIdx);
 
         if (preserveScroll) {
             vizScroll.post(() -> vizScroll.scrollTo(0, savedY));
         }
     }
 
-    // ── Preset Dialogs ──────────────────────────────────────────────────────
+    // ── Preset Dialogs (no stars!) ──────────────────────────────────────────
 
     private void showPresetsDialog() {
         Map<String, JSONObject> user = VisualizerConfig.loadUserPresets();
@@ -732,7 +1019,7 @@ final class MorpheSettingsDialog {
         List<String> labels = new ArrayList<>();
         for (String id : VisualizerConfig.BUILTIN_IDS) {
             keys.add("builtin:" + id);
-            labels.add("\u2605 " + VisualizerConfig.builtinDisplayName(activity, id));
+            labels.add(VisualizerConfig.builtinDisplayName(activity, id));
         }
         for (String name : user.keySet()) {
             keys.add("user:" + name);
@@ -773,11 +1060,10 @@ final class MorpheSettingsDialog {
                         VisualizerConfig.applyPresetJson(data);
                         toast(String.format(Locale.ROOT,
                                 s("morphe_viz_toast_applied", "Applied preset: %1$s"), displayName));
-                        rebuildVisualizerSections(true);
+                        rebuildVisualizerSections(true, false);
                     } else if (which == 1) {
                         try {
-                            String code = VisualizerConfig.encodePresetCode(displayName, data);
-                            copyToClipboard(code);
+                            copyToClipboard(VisualizerConfig.encodePresetCode(displayName, data));
                             toast(s("morphe_viz_toast_copied", "Preset code copied"));
                         } catch (Exception e) {
                             toast(s("morphe_viz_toast_error", "Error") + ": " + e.getMessage());
@@ -835,14 +1121,14 @@ final class MorpheSettingsDialog {
                         VisualizerConfig.applyPresetJson(dec.settings);
                         toast(String.format(Locale.ROOT,
                                 s("morphe_viz_toast_applied", "Applied preset: %1$s"), dec.name));
-                        rebuildVisualizerSections(true);
+                        rebuildVisualizerSections(true, false);
                     } catch (Exception e) {
                         toast(s("morphe_viz_toast_import_fail", "Invalid preset code"));
                     }
                 });
     }
 
-    // ── Reusable UI Builders ────────────────────────────────────────────────
+    // ── UI Helpers (smooth snapping sliders, live-updating selectors) ───────
 
     private interface BoolConsumer {
         void accept(boolean value);
@@ -858,6 +1144,18 @@ final class MorpheSettingsDialog {
 
     private interface StringConsumer {
         void accept(String value);
+    }
+
+    private void staggerAppear(View v, int index) {
+        v.setAlpha(0f);
+        v.setTranslationY(dp(14));
+        v.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(Math.min(index, 6) * 35L)
+                .setDuration(240L)
+                .setInterpolator(new DecelerateInterpolator(2.2f))
+                .start();
     }
 
     private LinearLayout makeCard() {
@@ -878,10 +1176,10 @@ final class MorpheSettingsDialog {
     private void addSectionTitle(LinearLayout parent, String text) {
         TextView tv = new TextView(activity);
         tv.setText(text.toUpperCase(Locale.ROOT));
-        tv.setTextColor(ACCENT);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTextColor(accent);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setLetterSpacing(0.04f);
+        tv.setLetterSpacing(0.05f);
         tv.setPadding(dp(12), dp(14), dp(12), dp(6));
         parent.addView(tv);
     }
@@ -905,13 +1203,16 @@ final class MorpheSettingsDialog {
         card.addView(tv);
     }
 
-    private void addNavRow(LinearLayout card, String title, String sub, Runnable onClick, boolean dividerAfter) {
+    private TextView addNavRow(LinearLayout card, String title, String sub, Runnable onClick, boolean dividerAfter) {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(16), dp(13), dp(14), dp(13));
         row.setBackground(ripple());
-        row.setOnClickListener(v -> onClick.run());
+        row.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            onClick.run();
+        });
 
         LinearLayout texts = new LinearLayout(activity);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -920,16 +1221,19 @@ final class MorpheSettingsDialog {
         t.setTextColor(ink);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         texts.addView(t);
+        TextView st = new TextView(activity);
+        st.setTextColor(subInk);
+        st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        st.setMaxLines(2);
+        st.setEllipsize(TextUtils.TruncateAt.END);
+        st.setPadding(0, dp(2), 0, 0);
         if (sub != null && !sub.isEmpty()) {
-            TextView st = new TextView(activity);
             st.setText(sub);
-            st.setTextColor(subInk);
-            st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            st.setMaxLines(2);
-            st.setEllipsize(TextUtils.TruncateAt.END);
-            st.setPadding(0, dp(2), 0, 0);
-            texts.addView(st);
+            st.setVisibility(View.VISIBLE);
+        } else {
+            st.setVisibility(View.GONE);
         }
+        texts.addView(st);
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView arrow = new TextView(activity);
@@ -941,6 +1245,7 @@ final class MorpheSettingsDialog {
 
         card.addView(row);
         if (dividerAfter) addDivider(card);
+        return st;
     }
 
     private void addSwitchRow(LinearLayout card, String title, String sub, boolean checked,
@@ -972,11 +1277,14 @@ final class MorpheSettingsDialog {
         sw.setChecked(checked);
         sw.setThumbTintList(new ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{ACCENT, dark ? 0xFFB0B0BA : 0xFFCCCCCC}));
+                new int[]{accent, dark ? 0xFFB0B0BA : 0xFFCCCCCC}));
         sw.setTrackTintList(new ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{0x66FF5500, dark ? 0x33FFFFFF : 0x22000000}));
-        sw.setOnCheckedChangeListener((b, on) -> onChange.accept(on));
+                new int[]{WidgetPaletteExtractor.withAlpha(accent, 0x66), dark ? 0x33FFFFFF : 0x22000000}));
+        sw.setOnCheckedChangeListener((b, on) -> {
+            b.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            onChange.accept(on);
+        });
         row.setOnClickListener(v -> sw.toggle());
         row.addView(sw);
 
@@ -984,15 +1292,25 @@ final class MorpheSettingsDialog {
         if (dividerAfter) addDivider(card);
     }
 
+    /** Self-updating selector row: always reflects picked value immediately & keeps checked index current. */
     private void addSelectorRow(LinearLayout card, String title, String[] options, int selected,
                                 IntConsumer onPick, boolean dividerAfter) {
-        int safe = Math.max(0, Math.min(options.length - 1, selected));
-        addNavRow(card, title, options[safe], () -> {
+        final int[] curSel = {Math.max(0, Math.min(options.length - 1, selected))};
+        final TextView[] subHolder = new TextView[1];
+        subHolder[0] = addNavRow(card, title, options[curSel[0]], () -> {
             AlertDialog d = new AlertDialog.Builder(activity, alertTheme())
                     .setTitle(title)
-                    .setSingleChoiceItems(options, safe, (di, which) -> {
+                    .setSingleChoiceItems(options, curSel[0], (di, which) -> {
                         di.dismiss();
-                        if (which != safe) onPick.accept(which);
+                        if (which != curSel[0]) {
+                            curSel[0] = which;
+                            if (subHolder[0] != null) {
+                                subHolder[0].setText(options[which]);
+                                subHolder[0].setVisibility(View.VISIBLE);
+                                pulseView(subHolder[0]);
+                            }
+                            onPick.accept(which);
+                        }
                     })
                     .setNegativeButton(android.R.string.cancel, null)
                     .create();
@@ -1004,6 +1322,7 @@ final class MorpheSettingsDialog {
                               float min, float max, float step, float hardMin, float hardMax,
                               float current, String fmt, FloatConsumer onChange, boolean dividerAfter) {
         final float[] liveVal = {current};
+        final ObjectAnimator[] snapAnim = new ObjectAnimator[1];
 
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -1031,37 +1350,49 @@ final class MorpheSettingsDialog {
 
         TextView valTv = new TextView(activity);
         valTv.setText(String.format(Locale.ROOT, fmt, current));
-        valTv.setTextColor(ACCENT);
+        valTv.setTextColor(accent);
         valTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         valTv.setTypeface(Typeface.DEFAULT_BOLD);
         valTv.setPadding(dp(10), dp(4), dp(4), dp(4));
         top.addView(valTv);
         box.addView(top);
 
-        int steps = Math.max(1, Math.round((max - min) / step));
-        SeekBar bar = new SeekBar(activity);
-        bar.setMax(steps);
-        bar.setProgress(clampStep(current, min, step, steps));
-        bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        bar.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(dark ? 0x33FFFFFF : 0x22000000));
+        final SeekBar bar = createSmoothSeekBar(min, max, current);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 if (!fromUser) return;
-                float val = Math.round((min + progress * step) / step) * step;
-                val = Math.max(hardMin, Math.min(hardMax, val));
-                liveVal[0] = val;
-                valTv.setText(String.format(Locale.ROOT, fmt, val));
-                onChange.accept(val);
+                float raw = progressToValue(progress, min, max);
+                float snapped = snapValue(raw, min, step, hardMin, hardMax);
+                liveVal[0] = snapped;
+                valTv.setText(String.format(Locale.ROOT, fmt, snapped));
+                // Push continuous value on fine sliders for buttery live preview
+                float emit = (step < 1f) ? Math.max(hardMin, Math.min(hardMax, raw)) : snapped;
+                onChange.accept(emit);
             }
 
             @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
+            public void onStartTrackingTouch(SeekBar sb) {
+                if (snapAnim[0] != null) {
+                    snapAnim[0].cancel();
+                    snapAnim[0] = null;
+                }
+                sb.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             }
 
             @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
+            public void onStopTrackingTouch(SeekBar sb) {
+                float raw = progressToValue(sb.getProgress(), min, max);
+                float snapped = snapValue(raw, min, step, hardMin, hardMax);
+                int targetProgress = valueToProgress(snapped, min, max);
+                liveVal[0] = snapped;
+                valTv.setText(String.format(Locale.ROOT, fmt, snapped));
+                onChange.accept(snapped);
+                pulseView(valTv);
+                snapAnim[0] = ObjectAnimator.ofInt(sb, "progress", sb.getProgress(), targetProgress);
+                snapAnim[0].setDuration(170L);
+                snapAnim[0].setInterpolator(new OvershootInterpolator(0.9f));
+                snapAnim[0].start();
             }
         });
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
@@ -1069,13 +1400,18 @@ final class MorpheSettingsDialog {
         blp.topMargin = dp(4);
         box.addView(bar, blp);
 
-        // Tap readout value to type exact number (e.g. 400 dp max height)
         valTv.setOnClickListener(v -> showNumberDialog(title, hardMin, hardMax,
                 String.valueOf(liveVal[0]), newVal -> {
                     liveVal[0] = newVal;
-                    bar.setProgress(clampStep(newVal, min, step, steps));
                     valTv.setText(String.format(Locale.ROOT, fmt, newVal));
                     onChange.accept(newVal);
+                    pulseView(valTv);
+                    int target = valueToProgress(newVal, min, max);
+                    if (snapAnim[0] != null) snapAnim[0].cancel();
+                    snapAnim[0] = ObjectAnimator.ofInt(bar, "progress", bar.getProgress(), target);
+                    snapAnim[0].setDuration(180L);
+                    snapAnim[0].setInterpolator(new DecelerateInterpolator(2f));
+                    snapAnim[0].start();
                 }));
 
         card.addView(box);
@@ -1084,6 +1420,7 @@ final class MorpheSettingsDialog {
 
     private void addCompactSlider(LinearLayout parent, String label, float min, float max, float step,
                                   float current, String fmt, FloatConsumer onChange) {
+        final ObjectAnimator[] snapAnim = new ObjectAnimator[1];
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1101,32 +1438,93 @@ final class MorpheSettingsDialog {
         valTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         valTv.setGravity(Gravity.END);
 
-        int steps = Math.max(1, Math.round((max - min) / step));
-        SeekBar bar = new SeekBar(activity);
-        bar.setMax(steps);
-        bar.setProgress(clampStep(current, min, step, steps));
-        bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
-        bar.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        SeekBar bar = createSmoothSeekBar(min, max, current);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
                 if (!fromUser) return;
-                float val = min + p * step;
-                valTv.setText(String.format(Locale.ROOT, fmt, val));
-                onChange.accept(val);
+                float raw = progressToValue(p, min, max);
+                valTv.setText(String.format(Locale.ROOT, fmt, raw));
+                onChange.accept(raw);
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar sb) {
+                if (snapAnim[0] != null) snapAnim[0].cancel();
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
+                float raw = progressToValue(sb.getProgress(), min, max);
+                float snapped = snapValue(raw, min, step, min, max);
+                valTv.setText(String.format(Locale.ROOT, fmt, snapped));
+                onChange.accept(snapped);
+                snapAnim[0] = ObjectAnimator.ofInt(sb, "progress", sb.getProgress(), valueToProgress(snapped, min, max));
+                snapAnim[0].setDuration(150L);
+                snapAnim[0].setInterpolator(new OvershootInterpolator(0.8f));
+                snapAnim[0].start();
             }
         });
         row.addView(bar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(valTv, new LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT));
         parent.addView(row);
+    }
+
+    private SeekBar createSmoothSeekBar(float min, float max, float current) {
+        SeekBar bar = new SeekBar(activity);
+        bar.setMax(SLIDER_RESOLUTION);
+        bar.setProgress(valueToProgress(current, min, max));
+        bar.setSplitTrack(false);
+
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setColor(dark ? 0x2EFFFFFF : 0x22000000);
+        trackBg.setCornerRadius(dp(2));
+
+        GradientDrawable trackFill = new GradientDrawable();
+        trackFill.setColor(accent);
+        trackFill.setCornerRadius(dp(2));
+
+        LayerDrawable layers = new LayerDrawable(new Drawable[]{
+                trackBg,
+                new ClipDrawable(trackFill, Gravity.START, ClipDrawable.HORIZONTAL)
+        });
+        layers.setId(0, android.R.id.background);
+        layers.setId(1, android.R.id.progress);
+        layers.setLayerHeight(0, dp(4));
+        layers.setLayerGravity(0, Gravity.CENTER_VERTICAL);
+        layers.setLayerHeight(1, dp(4));
+        layers.setLayerGravity(1, Gravity.CENTER_VERTICAL);
+        bar.setProgressDrawable(layers);
+
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setColor(accent);
+        thumb.setSize(dp(18), dp(18));
+        thumb.setStroke(dp(2.5f), cardColor);
+        bar.setThumb(thumb);
+        bar.setPadding(dp(10), dp(6), dp(10), dp(6));
+        return bar;
+    }
+
+    private static float progressToValue(int progress, float min, float max) {
+        return min + (progress / (float) SLIDER_RESOLUTION) * (max - min);
+    }
+
+    private static int valueToProgress(float value, float min, float max) {
+        if (max <= min) return 0;
+        float t = Math.max(0f, Math.min(1f, (value - min) / (max - min)));
+        return Math.round(t * SLIDER_RESOLUTION);
+    }
+
+    private static float snapValue(float raw, float min, float step, float hardMin, float hardMax) {
+        float snapped = min + Math.round((raw - min) / step) * step;
+        return Math.max(hardMin, Math.min(hardMax, snapped));
+    }
+
+    private static void pulseView(View v) {
+        v.animate().scaleX(1.12f).scaleY(1.12f).setDuration(80L).withEndAction(() ->
+                v.animate().scaleX(1f).scaleY(1f).setDuration(130L)
+                        .setInterpolator(new DecelerateInterpolator(2f)).start()).start();
     }
 
     private void showTextDialog(String title, String hint, String initial, StringConsumer onDone) {
@@ -1136,6 +1534,7 @@ final class MorpheSettingsDialog {
         edit.setSingleLine(true);
         edit.setTextColor(ink);
         edit.setHintTextColor(subInk);
+        edit.setBackgroundTintList(ColorStateList.valueOf(accent));
         FrameLayout wrap = new FrameLayout(activity);
         wrap.setPadding(dp(20), dp(12), dp(20), dp(4));
         wrap.addView(edit);
@@ -1157,6 +1556,7 @@ final class MorpheSettingsDialog {
                 | InputType.TYPE_NUMBER_FLAG_DECIMAL
                 | InputType.TYPE_NUMBER_FLAG_SIGNED);
         edit.setTextColor(ink);
+        edit.setBackgroundTintList(ColorStateList.valueOf(accent));
         edit.selectAll();
         FrameLayout wrap = new FrameLayout(activity);
         wrap.setPadding(dp(20), dp(12), dp(20), dp(4));
@@ -1187,14 +1587,22 @@ final class MorpheSettingsDialog {
 
     private void showStyledDialog(AlertDialog d) {
         d.setOnShowListener(di -> {
+            if (d.getWindow() != null) {
+                GradientDrawable card = new GradientDrawable();
+                card.setColor(cardColor);
+                card.setCornerRadius(dp(20));
+                if (dark) card.setStroke(Math.max(1, dp(0.75f)), cardStroke);
+                d.getWindow().setBackgroundDrawable(card);
+            }
             int btnColor = dark ? 0xFFFFFFFF : 0xFF161616;
-            for (int which : new int[]{
-                    AlertDialog.BUTTON_POSITIVE,
-                    AlertDialog.BUTTON_NEGATIVE,
-                    AlertDialog.BUTTON_NEUTRAL}) {
-                if (d.getButton(which) != null) {
-                    d.getButton(which).setTextColor(btnColor);
-                }
+            if (d.getButton(AlertDialog.BUTTON_POSITIVE) != null) {
+                d.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(accent);
+            }
+            if (d.getButton(AlertDialog.BUTTON_NEGATIVE) != null) {
+                d.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(btnColor);
+            }
+            if (d.getButton(AlertDialog.BUTTON_NEUTRAL) != null) {
+                d.getButton(AlertDialog.BUTTON_NEUTRAL).setTextColor(btnColor);
             }
         });
         d.show();
@@ -1205,6 +1613,11 @@ final class MorpheSettingsDialog {
                 ColorStateList.valueOf(dark ? 0x22FFFFFF : 0x1A000000),
                 null,
                 new ColorDrawable(Color.WHITE));
+    }
+
+    private FrameLayout.LayoutParams matchParent() {
+        return new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
     }
 
     private void copyToClipboard(String text) {
@@ -1226,11 +1639,6 @@ final class MorpheSettingsDialog {
         return Math.round(v * density);
     }
 
-    private static int clampStep(float val, float min, float step, int maxSteps) {
-        int p = Math.round((val - min) / step);
-        return Math.max(0, Math.min(maxSteps, p));
-    }
-
     // ── Live Preview Stage View (uses real MiniPlayerVisualizer) ────────────
 
     private final class PreviewStageView extends View {
@@ -1240,8 +1648,6 @@ final class MorpheSettingsDialog {
         private final Path triPath = new Path();
         private final float[] buf = new float[RealtimeAudioAnalyzer.MAX_BARS];
         private boolean running;
-        private int lastPadTop;
-        private int lastPadBottom;
 
         private final Runnable tick = new Runnable() {
             @Override
@@ -1254,11 +1660,11 @@ final class MorpheSettingsDialog {
         PreviewStageView(Context ctx) {
             super(ctx);
             setWillNotDraw(false);
+            viz.allowIdleWithoutPlayback = true;
         }
 
         void startLoop() {
             running = true;
-            requestLayout();
             invalidate();
         }
 
@@ -1269,11 +1675,11 @@ final class MorpheSettingsDialog {
 
         void setMode(int mode) {
             previewMode = mode;
+            viz.allowIdleWithoutPlayback = (mode == 0);
             invalidate();
         }
 
         void onConfigChanged() {
-            requestLayout();
             invalidate();
         }
 
@@ -1285,26 +1691,8 @@ final class MorpheSettingsDialog {
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
-            int pillH = dp(56);
-            int small = dp(12);
-            int cappedExtra = Math.min(dp(86), dp(cfg.maxHDp + Math.min(14f, cfg.bloomRadius) + 6f));
-            if (cfg.shapeMode == VisualizerConfig.SHAPE_RADIAL) {
-                int radialPad = Math.max(small, Math.min(dp(72), dp(cfg.maxHDp + 12f - 28f + 6f)));
-                lastPadTop = radialPad;
-                lastPadBottom = radialPad;
-            } else if (cfg.renderDirection == VisualizerConfig.DIR_BOTTOM_OUT) {
-                lastPadTop = small;
-                lastPadBottom = cappedExtra;
-            } else if (cfg.renderDirection == VisualizerConfig.DIR_TOP_OUT) {
-                lastPadTop = cappedExtra;
-                lastPadBottom = small;
-            } else {
-                lastPadTop = small;
-                lastPadBottom = small;
-            }
             int w = MeasureSpec.getSize(widthMeasureSpec);
-            int h = lastPadTop + pillH + lastPadBottom;
+            int h = dp(56) + dp(24);
             setMeasuredDimension(w, h);
         }
 
@@ -1317,16 +1705,19 @@ final class MorpheSettingsDialog {
             VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
             float left = dp(14);
             float right = w - dp(14);
-            float top = lastPadTop;
-            float bottom = h - lastPadBottom;
+            float top = dp(12);
+            float bottom = h - dp(12);
             float radius = (bottom - top) * 0.5f;
             pillRect.set(left, top, right, bottom);
 
-            // Mock mini-player pill surface
+            // Mock mini-player pill surface synced to theme
+            int pillBg = dark
+                    ? VisualizerConfig.lerpColor(cardColor, Color.WHITE, 0.06f)
+                    : 0xFFE5E5EC;
             p.reset();
             p.setAntiAlias(true);
             p.setStyle(Paint.Style.FILL);
-            p.setColor(dark ? 0xFF28282E : 0xFFE5E5EC);
+            p.setColor(pillBg);
             canvas.drawRoundRect(pillRect, radius, radius, p);
 
             p.setStyle(Paint.Style.STROKE);
@@ -1334,12 +1725,6 @@ final class MorpheSettingsDialog {
             p.setColor(dark ? 0x22FFFFFF : 0x1A000000);
             canvas.drawRoundRect(pillRect, radius, radius, p);
 
-            // Mock play button circle on left
-            float playCx = left + dp(28);
-            float playCy = (top + bottom) * 0.5f;
-            float playR = dp(14);
-
-            // Signal source
             float[] signal = null;
             if (previewMode == 1) {
                 fillLineSignal(cfg.numBars);
@@ -1349,17 +1734,14 @@ final class MorpheSettingsDialog {
                 signal = buf;
             }
 
-            if (cfg.shapeMode == VisualizerConfig.SHAPE_RADIAL && cfg.radialCenter == 0) {
-                viz.setOverrideCenter(playCx, playCy, playR + dp(2));
-            } else {
-                viz.clearOverrideCenter();
-            }
-
             boolean forceAnim = previewMode == 2
                     || (previewMode == 1 && cfg.animatedGradient && cfg.gradOrient != VisualizerConfig.GRAD_BY_LEVEL);
-            boolean drawAgain = viz.draw(canvas, this, pillRect, radius, density, signal, forceAnim, cfg.isOverflow());
+            boolean drawAgain = viz.draw(canvas, this, pillRect, radius, density, signal, forceAnim, false);
 
-            // Subtle mock mini-player foreground (play circle + title bars)
+            // Subtle mock mini-player foreground (play circle + track bars)
+            float playCx = left + dp(28);
+            float playCy = (top + bottom) * 0.5f;
+            float playR = dp(14);
             p.reset();
             p.setAntiAlias(true);
             p.setColor(dark ? 0xCCFFFFFF : 0xCC161616);
@@ -1379,8 +1761,7 @@ final class MorpheSettingsDialog {
             p.setColor(dark ? 0x33FFFFFF : 0x26000000);
             canvas.drawRoundRect(barX, playCy + dp(2), Math.min(right - dp(96), barX + dp(84)), playCy + dp(6.5f), dp(2.5f), dp(2.5f), p);
 
-            // Hint when live preview has no active audio
-            if (previewMode == 0 && !RealtimeAudioAnalyzer.isPlaying()) {
+            if (previewMode == 0 && !RealtimeAudioAnalyzer.isPlaying() && cfg.idleMode == 0) {
                 p.setColor(subInk);
                 p.setTextSize(12f * activity.getResources().getDisplayMetrics().scaledDensity);
                 p.setTextAlign(Paint.Align.RIGHT);

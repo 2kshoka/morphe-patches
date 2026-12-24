@@ -5,13 +5,11 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.util.TypedValue;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -21,7 +19,7 @@ import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
 /**
- * Immutable snapshot config, ExteraGram-compatible palettes & AVP1 presets for MiniPlayerVisualizer.
+ * Immutable snapshot config, palettes & AVP1 presets for MiniPlayerVisualizer.
  */
 @SuppressWarnings("unused")
 public final class VisualizerConfig {
@@ -30,14 +28,13 @@ public final class VisualizerConfig {
 
     // Core keys
     public static final String K_ENABLED = "viz_enabled";
-    public static final String K_SHAPE_MODE = "viz_shape_mode";           // engine id: 0..6
-    public static final String K_RADIAL_MIRROR = "viz_radial_mirror";
-    public static final String K_RADIAL_CENTER = "viz_radial_center";     // 0=play button, 1=capsule center
-    public static final String K_RENDER_DIR = "viz_render_direction";     // 0..4
+    public static final String K_SHAPE_MODE = "viz_shape_mode";           // engine id: 0,1,2,3,5,6
+    public static final String K_RENDER_DIR = "viz_render_direction";     // 0=bottom, 1=top, 2=center
     public static final String K_COLOR_MODE = "viz_color_mode";           // 0..7
     public static final String K_CUSTOM_HEX = "viz_custom_hex";
     public static final String K_GRAD_ORIENT = "viz_gradient_orientation";// 0=horiz, 1=vert, 2=by level
     public static final String K_MAX_H_DP = "viz_max_height_dp";
+    public static final String K_OPACITY = "viz_opacity";                 // 0.05..1.0
     public static final String K_ANIM_GRAD = "viz_animated_gradient";
     public static final String K_GRAD_ANIM_TYPE = "viz_grad_anim_type";   // 0=shift, 1=ping-pong, 2=rotate
     public static final String K_GRAD_SPEED = "viz_grad_speed";           // cycle seconds
@@ -47,10 +44,9 @@ public final class VisualizerConfig {
     public static final String K_BEAT_SOURCE = "viz_beat_source";         // 0..4
     public static final String K_BEAT_STRENGTH = "viz_beat_strength";
 
-    // Peak hold
+    // Peak hold (single merged toggle: floating caps on bars/lasers, contour line on waves)
     public static final String K_PEAK_HOLD = "viz_peak_hold";
     public static final String K_PEAK_DROP = "viz_peak_drop_speed";
-    public static final String K_PEAK_WAVE_LINE = "viz_peak_wave_line";   // SoundCloud unique
 
     // Bloom
     public static final String K_BLOOM = "viz_bloom_effect";
@@ -63,31 +59,28 @@ public final class VisualizerConfig {
     public static final String K_SENSITIVITY = "viz_sensitivity";
     public static final String K_PREEMPHASIS = "viz_preemphasis";
     public static final String K_TILT_MAX = "viz_tilt_max";
-    public static final String K_MIN_DB = "viz_min_db";                   // SoundCloud unique
-    public static final String K_ATTACK_MS = "viz_attack_ms";             // SoundCloud unique
-    public static final String K_RELEASE_MS = "viz_release_ms";           // SoundCloud unique
-    public static final String K_SPATIAL_SMOOTH = "viz_spatial_smooth";   // SoundCloud unique
-    public static final String K_SILENCE_GATE = "viz_silence_gate";       // SoundCloud unique
+    public static final String K_MIN_DB = "viz_min_db";
+    public static final String K_ATTACK_MS = "viz_attack_ms";
+    public static final String K_RELEASE_MS = "viz_release_ms";
+    public static final String K_SPATIAL_SMOOTH = "viz_spatial_smooth";
+    public static final String K_SILENCE_GATE = "viz_silence_gate";
     public static final String K_IDLE_MODE = "viz_idle_mode";             // 0..3
 
     // User presets JSON map
     public static final String K_USER_PRESETS = "viz_user_presets";
 
-    // ExteraGram shape IDs
+    // Shape IDs (Radial removed)
     public static final int SHAPE_SQUARE = 0;
     public static final int SHAPE_ROUNDED = 1;
     public static final int SHAPE_WAVE = 2;
     public static final int SHAPE_LASERS = 3;
-    public static final int SHAPE_RADIAL = 4;
     public static final int SHAPE_CIRCLES = 5;
     public static final int SHAPE_FILLED_WAVE = 6;
 
-    // Direction IDs
+    // Direction IDs (Outside positions removed)
     public static final int DIR_BOTTOM_IN = 0;
     public static final int DIR_TOP_IN = 1;
     public static final int DIR_CENTER_IN = 2;
-    public static final int DIR_BOTTOM_OUT = 3;
-    public static final int DIR_TOP_OUT = 4;
 
     // Color mode IDs
     public static final int COLOR_NEON = 0;
@@ -108,11 +101,12 @@ public final class VisualizerConfig {
     public static final String PRESET_CODE_PREFIX = "AVP1:";
     private static final int MAX_DECOMPRESSED_BYTES = 65536;
 
-    // UI order <-> engine shape id mapping from ExteraGram main.py (_SHAPE_MAP)
-    private static final int[] UI_TO_ENGINE_SHAPE = {0, 1, 3, 6, 2, 4, 5};
-    private static final int[] ENGINE_TO_UI_SHAPE = {0, 1, 4, 2, 5, 6, 3};
+    // Local dialog UI order (6 shapes): Square, Rounded, Lasers, Filled wave, Wave, Circles
+    private static final int[] LOCAL_UI_TO_ENGINE = {0, 1, 3, 6, 2, 5};
 
-    // Exact ExteraGram palettes
+    // ExteraGram AVP1 compatibility (UI index 5=Radial maps to Rounded; UI index 6=Circles -> engine 5)
+    private static final int[] AVP_UI_TO_ENGINE = {0, 1, 3, 6, 2, 1, 5};
+
     public static final int[] PAL_NEON = {0xDC00E5FF, 0xDCA855F7};
     public static final int[] PAL_LAVA = {0xDCFF2A55, 0xDCFFD600};
     public static final int[] PAL_SUNSET = {0xDCFF458A, 0xDCFF7A00};
@@ -134,14 +128,13 @@ public final class VisualizerConfig {
         public final int version;
         public final boolean enabled;
         public final int shapeMode;
-        public final boolean radialMirror;
-        public final int radialCenter;
         public final int renderDirection;
         public final int colorMode;
         public final String customHex;
         public final int[] customColors;
         public final int gradOrient;
         public final float maxHDp;
+        public final float opacity;
         public final boolean animatedGradient;
         public final int gradAnimType;
         public final float gradSpeed;
@@ -150,7 +143,6 @@ public final class VisualizerConfig {
         public final float beatStrength;
         public final boolean peakHold;
         public final float peakDrop;
-        public final boolean peakWaveLine;
         public final boolean bloom;
         public final boolean bloomWhite;
         public final float bloomRadius;
@@ -171,14 +163,13 @@ public final class VisualizerConfig {
             if (p == null) {
                 enabled = true;
                 shapeMode = SHAPE_FILLED_WAVE;
-                radialMirror = false;
-                radialCenter = 0;
                 renderDirection = DIR_BOTTOM_IN;
                 colorMode = COLOR_COVER;
                 customHex = DEFAULT_CUSTOM_HEX;
                 customColors = parseCustomColors(DEFAULT_CUSTOM_HEX);
                 gradOrient = GRAD_BY_LEVEL;
                 maxHDp = 48.0f;
+                opacity = 1.0f;
                 animatedGradient = false;
                 gradAnimType = 0;
                 gradSpeed = 10.0f;
@@ -187,7 +178,6 @@ public final class VisualizerConfig {
                 beatStrength = 0.5f;
                 peakHold = true;
                 peakDrop = 0.015f;
-                peakWaveLine = true;
                 bloom = true;
                 bloomWhite = false;
                 bloomRadius = 8.0f;
@@ -205,16 +195,15 @@ public final class VisualizerConfig {
                 return;
             }
             enabled = p.getBoolean(K_ENABLED, true);
-            shapeMode = clampInt(p.getInt(K_SHAPE_MODE, SHAPE_FILLED_WAVE), 0, 6);
-            radialMirror = p.getBoolean(K_RADIAL_MIRROR, false);
-            radialCenter = clampInt(p.getInt(K_RADIAL_CENTER, 0), 0, 1);
-            renderDirection = clampInt(p.getInt(K_RENDER_DIR, DIR_BOTTOM_IN), 0, 4);
+            shapeMode = sanitizeShape(p.getInt(K_SHAPE_MODE, SHAPE_FILLED_WAVE));
+            renderDirection = sanitizeDirection(p.getInt(K_RENDER_DIR, DIR_BOTTOM_IN));
             colorMode = clampInt(p.getInt(K_COLOR_MODE, COLOR_COVER), 0, 7);
             String hex = p.getString(K_CUSTOM_HEX, DEFAULT_CUSTOM_HEX);
             customHex = (hex != null && !hex.trim().isEmpty()) ? hex : DEFAULT_CUSTOM_HEX;
             customColors = parseCustomColors(customHex);
             gradOrient = clampInt(p.getInt(K_GRAD_ORIENT, GRAD_BY_LEVEL), 0, 2);
             maxHDp = clampFloat(p.getFloat(K_MAX_H_DP, 48.0f), 4.0f, 400.0f);
+            opacity = clampFloat(p.getFloat(K_OPACITY, 1.0f), 0.05f, 1.0f);
             animatedGradient = p.getBoolean(K_ANIM_GRAD, false);
             gradAnimType = clampInt(p.getInt(K_GRAD_ANIM_TYPE, 0), 0, 2);
             gradSpeed = clampFloat(p.getFloat(K_GRAD_SPEED, 10.0f), 0.1f, 120.0f);
@@ -223,7 +212,6 @@ public final class VisualizerConfig {
             beatStrength = clampFloat(p.getFloat(K_BEAT_STRENGTH, 0.5f), 0.0f, 5.0f);
             peakHold = p.getBoolean(K_PEAK_HOLD, true);
             peakDrop = clampFloat(p.getFloat(K_PEAK_DROP, 0.015f), 0.0f, 0.5f);
-            peakWaveLine = p.getBoolean(K_PEAK_WAVE_LINE, true);
             bloom = p.getBoolean(K_BLOOM, true);
             bloomWhite = p.getBoolean(K_BLOOM_WHITE, false);
             bloomRadius = clampFloat(p.getFloat(K_BLOOM_RADIUS, 8.0f), 0.0f, 32.0f);
@@ -238,10 +226,6 @@ public final class VisualizerConfig {
             spatialSmooth = p.getBoolean(K_SPATIAL_SMOOTH, true);
             silenceGate = p.getBoolean(K_SILENCE_GATE, true);
             idleMode = clampInt(p.getInt(K_IDLE_MODE, 0), 0, 3);
-        }
-
-        public boolean isOverflow() {
-            return shapeMode == SHAPE_RADIAL || renderDirection >= DIR_BOTTOM_OUT;
         }
     }
 
@@ -279,8 +263,8 @@ public final class VisualizerConfig {
 
     public static int resolveThemeAccent(Context ctx) {
         if (themeAccentResolved && cachedThemeAccent != 0) return cachedThemeAccent;
-        int color = 0xFFFF5500;
-        if (ctx != null) {
+        int color = MorpheSettingsMenu.resolveAccentColor(ctx);
+        if (color == 0 && ctx != null) {
             try {
                 TypedValue tv = new TypedValue();
                 if (ctx.getTheme().resolveAttribute(android.R.attr.colorAccent, tv, true)
@@ -291,15 +275,12 @@ public final class VisualizerConfig {
             } catch (Throwable ignored) {
             }
         }
-        int r = Color.red(color);
-        int g = Color.green(color);
-        int b = Color.blue(color);
-        if (r == 0 && g == 0 && b == 0) {
+        if (Color.red(color) == 0 && Color.green(color) == 0 && Color.blue(color) == 0) {
             color = 0xFFFF5500;
         }
-        cachedThemeAccent = color;
+        cachedThemeAccent = color | 0xFF000000;
         themeAccentResolved = true;
-        return color;
+        return cachedThemeAccent;
     }
 
     public static int[] parseCustomColors(String raw) {
@@ -361,39 +342,102 @@ public final class VisualizerConfig {
                 (int) (ab + (bb - ab) * t));
     }
 
-    public static int uiShapeToEngine(int uiIndex) {
-        if (uiIndex < 0 || uiIndex >= UI_TO_ENGINE_SHAPE.length) return SHAPE_SQUARE;
-        return UI_TO_ENGINE_SHAPE[uiIndex];
+    private static int sanitizeShape(int engineShape) {
+        if (engineShape == SHAPE_SQUARE || engineShape == SHAPE_ROUNDED
+                || engineShape == SHAPE_WAVE || engineShape == SHAPE_LASERS
+                || engineShape == SHAPE_CIRCLES || engineShape == SHAPE_FILLED_WAVE) {
+            return engineShape;
+        }
+        // Gracefully map removed Radial (4) to Rounded bars
+        return SHAPE_ROUNDED;
     }
 
-    public static int engineShapeToUi(int engineShape) {
-        if (engineShape < 0 || engineShape >= ENGINE_TO_UI_SHAPE.length) return 0;
-        return ENGINE_TO_UI_SHAPE[engineShape];
+    private static int sanitizeDirection(int dir) {
+        if (dir == 3) return DIR_BOTTOM_IN;
+        if (dir == 4) return DIR_TOP_IN;
+        return clampInt(dir, 0, 2);
     }
 
-    // ── Built-in & User Presets (AVP1: compatible with ExteraGram) ──────────
+    public static int localUiToEngine(int uiIndex) {
+        if (uiIndex < 0 || uiIndex >= LOCAL_UI_TO_ENGINE.length) return SHAPE_SQUARE;
+        return LOCAL_UI_TO_ENGINE[uiIndex];
+    }
+
+    public static int engineToLocalUi(int engineShape) {
+        switch (engineShape) {
+            case SHAPE_SQUARE: return 0;
+            case SHAPE_ROUNDED: return 1;
+            case SHAPE_LASERS: return 2;
+            case SHAPE_FILLED_WAVE: return 3;
+            case SHAPE_WAVE: return 4;
+            case SHAPE_CIRCLES: return 5;
+            default: return 1;
+        }
+    }
+
+    private static int avpUiToEngine(int avpIndex) {
+        if (avpIndex < 0 || avpIndex >= AVP_UI_TO_ENGINE.length) return SHAPE_SQUARE;
+        return AVP_UI_TO_ENGINE[avpIndex];
+    }
+
+    private static int engineToAvpUi(int engineShape) {
+        switch (engineShape) {
+            case SHAPE_SQUARE: return 0;
+            case SHAPE_ROUNDED: return 1;
+            case SHAPE_LASERS: return 2;
+            case SHAPE_FILLED_WAVE: return 3;
+            case SHAPE_WAVE: return 4;
+            case SHAPE_CIRCLES: return 6;
+            default: return 1;
+        }
+    }
+
+    // ── Built-in & User Presets (AVP1 compatible) ───────────────────────────
 
     public static final String PRESET_SC_GLASS = "sc_glass";
-    public static final String PRESET_EXTERA_STD = "extera_standard";
-    public static final String PRESET_NEON_LASERS = "neon_lasers";
-    public static final String PRESET_RADIAL_COVER = "radial_cover";
+    public static final String PRESET_STANDARD = "standard";
+    public static final String PRESET_MIRROR_WAVE = "mirror_wave";
+    public static final String PRESET_NEON_HORIZON = "neon_horizon";
+    public static final String PRESET_SUNSET_RIBBON = "sunset_ribbon";
+    public static final String PRESET_MINIMAL_DOTS = "minimal_dots";
+    public static final String PRESET_LAVA_BARS = "lava_bars";
+    public static final String PRESET_EMERALD_SILK = "emerald_silk";
 
     public static final String[] BUILTIN_IDS = {
-            PRESET_SC_GLASS, PRESET_EXTERA_STD, PRESET_NEON_LASERS, PRESET_RADIAL_COVER
+            PRESET_SC_GLASS,
+            PRESET_STANDARD,
+            PRESET_MIRROR_WAVE,
+            PRESET_NEON_HORIZON,
+            PRESET_SUNSET_RIBBON,
+            PRESET_MINIMAL_DOTS,
+            PRESET_LAVA_BARS,
+            PRESET_EMERALD_SILK,
     };
 
     public static String builtinDisplayName(Context ctx, String id) {
         if (PRESET_SC_GLASS.equals(id)) {
-            return PatchStrings.get(ctx, "morphe_viz_preset_sc_glass", "SoundCloud Glass (Default)");
+            return PatchStrings.get(ctx, "morphe_viz_preset_sc_glass", "SoundCloud Glass");
         }
-        if (PRESET_EXTERA_STD.equals(id)) {
-            return PatchStrings.get(ctx, "morphe_viz_preset_extera_std", "Standard (ExteraGram)");
+        if (PRESET_STANDARD.equals(id)) {
+            return PatchStrings.get(ctx, "morphe_viz_preset_standard", "Standard");
         }
-        if (PRESET_NEON_LASERS.equals(id)) {
-            return PatchStrings.get(ctx, "morphe_viz_preset_neon_lasers", "Neon Lasers");
+        if (PRESET_MIRROR_WAVE.equals(id)) {
+            return PatchStrings.get(ctx, "morphe_viz_preset_mirror_wave", "Mirror Wave");
         }
-        if (PRESET_RADIAL_COVER.equals(id)) {
-            return PatchStrings.get(ctx, "morphe_viz_preset_radial_cover", "Radial Cover");
+        if (PRESET_NEON_HORIZON.equals(id)) {
+            return PatchStrings.get(ctx, "morphe_viz_preset_neon_horizon", "Neon Horizon");
+        }
+        if (PRESET_SUNSET_RIBBON.equals(id)) {
+            return PatchStrings.get(ctx, "morphe_viz_preset_sunset_ribbon", "Sunset Ribbon");
+        }
+        if (PRESET_MINIMAL_DOTS.equals(id)) {
+            return PatchStrings.get(ctx, "morphe_viz_preset_minimal_dots", "Minimal Dots");
+        }
+        if (PRESET_LAVA_BARS.equals(id)) {
+            return PatchStrings.get(ctx, "morphe_viz_preset_lava_bars", "Lava Bars");
+        }
+        if (PRESET_EMERALD_SILK.equals(id)) {
+            return PatchStrings.get(ctx, "morphe_viz_preset_emerald_silk", "Emerald Silk");
         }
         return id;
     }
@@ -401,15 +445,15 @@ public final class VisualizerConfig {
     public static JSONObject buildPresetJson(String id) {
         JSONObject o = new JSONObject();
         try {
-            if (PRESET_EXTERA_STD.equals(id)) {
+            if (PRESET_STANDARD.equals(id)) {
                 o.put("shape_mode", 1); // Rounded bars
                 o.put("render_direction", DIR_BOTTOM_IN);
                 o.put("color_mode", COLOR_COVER);
                 o.put("gradient_orientation", GRAD_BY_LEVEL);
                 o.put("max_height_dp", "32");
+                o.put("opacity", "1.0");
                 o.put("peak_hold", true);
                 o.put("peak_drop_speed", "0.015");
-                o.put("peak_wave_line", false);
                 o.put("bloom_effect", true);
                 o.put("bloom_color", 1); // White
                 o.put("bloom_radius", "8.0");
@@ -421,58 +465,132 @@ public final class VisualizerConfig {
                 o.put("sensitivity", "1.1");
                 o.put("preemphasis", "0.85");
                 o.put("tilt_max", "10.0");
-            } else if (PRESET_NEON_LASERS.equals(id)) {
-                o.put("shape_mode", 2); // Lasers (UI index 2 -> engine 3)
-                o.put("render_direction", DIR_BOTTOM_IN);
+            } else if (PRESET_MIRROR_WAVE.equals(id)) {
+                o.put("shape_mode", 3); // Filled wave
+                o.put("render_direction", DIR_CENTER_IN);
+                o.put("color_mode", COLOR_COVER);
+                o.put("gradient_orientation", GRAD_BY_LEVEL);
+                o.put("max_height_dp", "46");
+                o.put("opacity", "0.92");
+                o.put("peak_hold", true);
+                o.put("peak_drop_speed", "0.014");
+                o.put("bloom_effect", true);
+                o.put("bloom_color", 0);
+                o.put("bloom_radius", "9.0");
+                o.put("bloom_alpha", "140");
+                o.put("beat_pulse", true);
+                o.put("beat_source", RealtimeAudioAnalyzer.SRC_KICK);
+                o.put("beat_strength", "0.75");
+                o.put("num_bars", "48");
+                o.put("sensitivity", "1.05");
+            } else if (PRESET_NEON_HORIZON.equals(id)) {
+                o.put("shape_mode", 2); // Lasers
+                o.put("render_direction", DIR_CENTER_IN);
                 o.put("color_mode", COLOR_NEON);
                 o.put("gradient_orientation", GRAD_HORIZ);
                 o.put("animated_gradient", true);
                 o.put("gradient_animation_type", 0);
-                o.put("gradient_speed", "6");
+                o.put("gradient_speed", "6.0");
                 o.put("max_height_dp", "42");
+                o.put("opacity", "0.95");
                 o.put("peak_hold", true);
                 o.put("peak_drop_speed", "0.02");
                 o.put("bloom_effect", true);
                 o.put("bloom_color", 0);
                 o.put("bloom_radius", "10.0");
-                o.put("bloom_alpha", "160");
+                o.put("bloom_alpha", "165");
                 o.put("beat_pulse", true);
-                o.put("beat_source", 1); // Kick
-                o.put("beat_strength", "0.8");
-                o.put("num_bars", "48");
+                o.put("beat_source", RealtimeAudioAnalyzer.SRC_KICK);
+                o.put("beat_strength", "0.85");
+                o.put("num_bars", "56");
                 o.put("sensitivity", "1.15");
-            } else if (PRESET_RADIAL_COVER.equals(id)) {
-                o.put("shape_mode", 5); // Radial (UI index 5 -> engine 4)
-                o.put("radial_mirror", true);
-                o.put("radial_center", 0);
-                o.put("color_mode", COLOR_COVER);
-                o.put("gradient_orientation", GRAD_BY_LEVEL);
-                o.put("max_height_dp", "28");
+            } else if (PRESET_SUNSET_RIBBON.equals(id)) {
+                o.put("shape_mode", 4); // Wave
+                o.put("render_direction", DIR_CENTER_IN);
+                o.put("color_mode", COLOR_SUNSET);
+                o.put("gradient_orientation", GRAD_HORIZ);
+                o.put("animated_gradient", true);
+                o.put("gradient_animation_type", 1); // Ping-pong
+                o.put("gradient_speed", "8.0");
+                o.put("max_height_dp", "42");
+                o.put("opacity", "0.95");
                 o.put("peak_hold", true);
+                o.put("peak_drop_speed", "0.012");
+                o.put("bloom_effect", true);
+                o.put("bloom_color", 0);
+                o.put("bloom_radius", "11.0");
+                o.put("bloom_alpha", "150");
+                o.put("beat_pulse", true);
+                o.put("beat_source", RealtimeAudioAnalyzer.SRC_ALL);
+                o.put("beat_strength", "0.6");
+                o.put("num_bars", "48");
+            } else if (PRESET_MINIMAL_DOTS.equals(id)) {
+                o.put("shape_mode", 6); // AVP UI 6 -> Circles (engine 5)
+                o.put("render_direction", DIR_CENTER_IN);
+                o.put("color_mode", COLOR_WHITE);
+                o.put("gradient_orientation", GRAD_BY_LEVEL);
+                o.put("max_height_dp", "36");
+                o.put("opacity", "0.85");
+                o.put("peak_hold", false);
                 o.put("bloom_effect", true);
                 o.put("bloom_color", 1);
-                o.put("bloom_radius", "8.0");
+                o.put("bloom_radius", "6.0");
+                o.put("bloom_alpha", "95");
+                o.put("beat_pulse", true);
+                o.put("beat_source", RealtimeAudioAnalyzer.SRC_HIHAT);
+                o.put("beat_strength", "0.55");
+                o.put("num_bars", "32");
+            } else if (PRESET_LAVA_BARS.equals(id)) {
+                o.put("shape_mode", 0); // Square bars
+                o.put("render_direction", DIR_BOTTOM_IN);
+                o.put("color_mode", COLOR_LAVA);
+                o.put("gradient_orientation", GRAD_VERT);
+                o.put("max_height_dp", "44");
+                o.put("opacity", "0.90");
+                o.put("peak_hold", true);
+                o.put("peak_drop_speed", "0.018");
+                o.put("bloom_effect", true);
+                o.put("bloom_color", 0);
+                o.put("bloom_radius", "7.0");
                 o.put("bloom_alpha", "130");
                 o.put("beat_pulse", true);
-                o.put("beat_source", 0);
-                o.put("beat_strength", "0.9");
-                o.put("num_bars", "36");
+                o.put("beat_source", RealtimeAudioAnalyzer.SRC_SNARE);
+                o.put("beat_strength", "0.7");
+                o.put("num_bars", "44");
+            } else if (PRESET_EMERALD_SILK.equals(id)) {
+                o.put("shape_mode", 3); // Filled wave
+                o.put("render_direction", DIR_BOTTOM_IN);
+                o.put("color_mode", COLOR_EMERALD);
+                o.put("gradient_orientation", GRAD_HORIZ);
+                o.put("animated_gradient", true);
+                o.put("gradient_animation_type", 0);
+                o.put("gradient_speed", "9.0");
+                o.put("max_height_dp", "46");
+                o.put("opacity", "0.80");
+                o.put("peak_hold", true);
+                o.put("peak_drop_speed", "0.012");
+                o.put("bloom_effect", true);
+                o.put("bloom_color", 0);
+                o.put("bloom_radius", "10.0");
+                o.put("bloom_alpha", "135");
+                o.put("beat_pulse", true);
+                o.put("beat_source", RealtimeAudioAnalyzer.SRC_BASS);
+                o.put("beat_strength", "0.65");
+                o.put("num_bars", "52");
             } else {
                 // SoundCloud Glass default
-                o.put("shape_mode", 3); // Filled wave (UI index 3 -> engine 6)
-                o.put("radial_mirror", false);
-                o.put("radial_center", 0);
+                o.put("shape_mode", 3); // Filled wave
                 o.put("render_direction", DIR_BOTTOM_IN);
                 o.put("color_mode", COLOR_COVER);
                 o.put("gradient_orientation", GRAD_BY_LEVEL);
                 o.put("custom_hex", DEFAULT_CUSTOM_HEX);
                 o.put("max_height_dp", "48");
+                o.put("opacity", "1.0");
                 o.put("animated_gradient", false);
                 o.put("gradient_animation_type", 0);
                 o.put("gradient_speed", "10");
                 o.put("peak_hold", true);
                 o.put("peak_drop_speed", "0.015");
-                o.put("peak_wave_line", true);
                 o.put("bloom_effect", true);
                 o.put("bloom_color", 0);
                 o.put("bloom_radius", "8.0");
@@ -499,20 +617,18 @@ public final class VisualizerConfig {
     public static JSONObject snapshotToPresetJson(Snapshot s) {
         JSONObject o = new JSONObject();
         try {
-            o.put("shape_mode", engineShapeToUi(s.shapeMode));
-            o.put("radial_mirror", s.radialMirror);
-            o.put("radial_center", s.radialCenter);
+            o.put("shape_mode", engineToAvpUi(s.shapeMode));
             o.put("render_direction", s.renderDirection);
             o.put("color_mode", s.colorMode);
             o.put("gradient_orientation", s.gradOrient);
             o.put("custom_hex", s.customHex);
             o.put("max_height_dp", String.valueOf(s.maxHDp));
+            o.put("opacity", String.valueOf(s.opacity));
             o.put("animated_gradient", s.animatedGradient);
             o.put("gradient_animation_type", s.gradAnimType);
             o.put("gradient_speed", String.valueOf(s.gradSpeed));
             o.put("peak_hold", s.peakHold);
             o.put("peak_drop_speed", String.valueOf(s.peakDrop));
-            o.put("peak_wave_line", s.peakWaveLine);
             o.put("bloom_effect", s.bloom);
             o.put("bloom_color", s.bloomWhite ? 1 : 0);
             o.put("bloom_radius", String.valueOf(s.bloomRadius));
@@ -552,21 +668,19 @@ public final class VisualizerConfig {
             }
         }
         SharedPreferences.Editor ed = p.edit();
-        ed.putInt(K_SHAPE_MODE, uiShapeToEngine(optInt(base, "shape_mode", 3, 0, 6)));
-        ed.putBoolean(K_RADIAL_MIRROR, base.optBoolean("radial_mirror", false));
-        ed.putInt(K_RADIAL_CENTER, optInt(base, "radial_center", 0, 0, 1));
-        ed.putInt(K_RENDER_DIR, optInt(base, "render_direction", 0, 0, 4));
+        ed.putInt(K_SHAPE_MODE, sanitizeShape(avpUiToEngine(optInt(base, "shape_mode", 3, 0, 6))));
+        ed.putInt(K_RENDER_DIR, sanitizeDirection(optInt(base, "render_direction", 0, 0, 4)));
         ed.putInt(K_COLOR_MODE, optInt(base, "color_mode", COLOR_COVER, 0, 7));
         ed.putInt(K_GRAD_ORIENT, optInt(base, "gradient_orientation", GRAD_BY_LEVEL, 0, 2));
         String hex = base.isNull("custom_hex") ? DEFAULT_CUSTOM_HEX : base.optString("custom_hex", DEFAULT_CUSTOM_HEX);
         ed.putString(K_CUSTOM_HEX, hex.trim().isEmpty() ? DEFAULT_CUSTOM_HEX : hex.trim());
         ed.putFloat(K_MAX_H_DP, optFloat(base, "max_height_dp", 48f, 4f, 400f));
+        ed.putFloat(K_OPACITY, optFloat(base, "opacity", 1.0f, 0.05f, 1.0f));
         ed.putBoolean(K_ANIM_GRAD, base.optBoolean("animated_gradient", false));
         ed.putInt(K_GRAD_ANIM_TYPE, optInt(base, "gradient_animation_type", 0, 0, 2));
         ed.putFloat(K_GRAD_SPEED, optFloat(base, "gradient_speed", 10f, 0.1f, 120f));
         ed.putBoolean(K_PEAK_HOLD, base.optBoolean("peak_hold", true));
         ed.putFloat(K_PEAK_DROP, optFloat(base, "peak_drop_speed", 0.015f, 0f, 0.5f));
-        ed.putBoolean(K_PEAK_WAVE_LINE, base.optBoolean("peak_wave_line", true));
         ed.putBoolean(K_BLOOM, base.optBoolean("bloom_effect", true));
         ed.putBoolean(K_BLOOM_WHITE, optInt(base, "bloom_color", 0, 0, 1) == 1);
         ed.putFloat(K_BLOOM_RADIUS, optFloat(base, "bloom_radius", 8f, 0f, 32f));

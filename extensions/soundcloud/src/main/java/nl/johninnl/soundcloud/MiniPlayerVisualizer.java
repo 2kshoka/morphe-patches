@@ -9,12 +9,11 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.view.View;
-import android.view.ViewParent;
 
 /**
- * Renders all 7 ExteraGram shapes, 5 directions, 8 color schemes, animated gradients,
- * colored/white bloom, peaks (caps + connected wave contour), multi-source beat pulse,
- * and idle animations. Zero per-frame heap allocations during steady playback.
+ * Renders 6 visualizer shapes, 3 inside-capsule directions (Bottom, Top, mirrored Center),
+ * 8 color schemes, animated gradients, colored/white bloom, unified peaks, multi-source
+ * beat pulse, global opacity, and idle animations. Zero per-frame heap allocations.
  */
 final class MiniPlayerVisualizer {
 
@@ -25,7 +24,7 @@ final class MiniPlayerVisualizer {
     private static final double FALL_ENV_TAU_SEC = 0.150;
     private static final double BAR_RELEASE_TAU_SEC = 0.090;
 
-    // Exact ExteraGram BeatDetector constants for [BASS, KICK, SNARE, HIHAT, ALL]
+    // BeatDetector constants for [BASS, KICK, SNARE, HIHAT, ALL]
     private static final double BEAT_AVG_TAU_SEC = 0.6;
     private static final double[] BEAT_LAG_TAU = {0.07, 0.05, 0.07, 0.05, 0.07};
     private static final float[] BEAT_MIN_RISE = {0.035f, 0.09f, 0.15f, 0.035f, 0.06f};
@@ -42,8 +41,11 @@ final class MiniPlayerVisualizer {
     private final int[] waveColors3 = new int[3];
 
     private final Path wavePath = new Path();
+    private final Path wavePathMirror = new Path();
     private final Path peakPath = new Path();
+    private final Path peakPathMirror = new Path();
     private final Path clipPath = new Path();
+
     private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint peakPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -55,21 +57,13 @@ final class MiniPlayerVisualizer {
     private Shader cachedShader;
     private int shaderHash;
     private int shaderCfgVersion = -1;
-    private boolean shaderAnimated;
+    private boolean shaderMirror;
     private float shaderX0;
     private float shaderY0;
     private float shaderX1;
     private float shaderY1;
 
-    // Optional preview override for Radial center
-    private boolean hasOverrideCenter;
-    private float overrideCx;
-    private float overrideCy;
-    private float overrideRInner;
-
-    // Play button id cache for Radial mode on real mini-player
-    private int cachedPlayBtnId = -1;
-    private boolean playBtnIdResolved;
+    boolean allowIdleWithoutPlayback;
 
     // Envelope & beat detector state
     private float activityEnv;
@@ -102,17 +96,6 @@ final class MiniPlayerVisualizer {
         pulsePaint.setStyle(Paint.Style.STROKE);
     }
 
-    void setOverrideCenter(float cx, float cy, float rInner) {
-        hasOverrideCenter = true;
-        overrideCx = cx;
-        overrideCy = cy;
-        overrideRInner = rInner;
-    }
-
-    void clearOverrideCenter() {
-        hasOverrideCenter = false;
-    }
-
     /** Legacy 5-arg overload kept for LiquidGlassTabBar binary compatibility. */
     boolean draw(Canvas canvas, View page, RectF rect, float radius, float density) {
         return draw(canvas, page, rect, radius, density, null, false, false);
@@ -123,7 +106,10 @@ final class MiniPlayerVisualizer {
         VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
         boolean isPreview = (previewBars != null);
 
-        if (!isPreview && (!RealtimeAudioAnalyzer.isEnabled() || !cfg.enabled)) {
+        if (!isPreview && !allowIdleWithoutPlayback && (!RealtimeAudioAnalyzer.isEnabled() || !cfg.enabled)) {
+            return false;
+        }
+        if (allowIdleWithoutPlayback && !cfg.enabled && !isPreview) {
             return false;
         }
         if (rect.width() <= 0f || rect.height() <= 0f) return false;
@@ -190,20 +176,20 @@ final class MiniPlayerVisualizer {
                 activityEnv = 0f;
             }
 
-            boolean wantsIdle = !audible && cfg.idleMode != 0 && RealtimeAudioAnalyzer.isPlaying();
+            boolean wantsIdle = !audible && cfg.idleMode != 0
+                    && (RealtimeAudioAnalyzer.isPlaying() || allowIdleWithoutPlayback);
             float targetIdle = wantsIdle ? 1.0f : 0.0f;
-            idleEnv += (targetIdle - idleEnv) * (float) (1.0 - Math.exp(-dtSec / 0.16));
+            idleEnv += (targetIdle - idleEnv) * (float) (1.0 - Math.exp(-dtSec / 0.14));
             if (idleEnv < 0.004f && targetIdle == 0f) idleEnv = 0f;
             idleActive = idleEnv > 0.004f;
         }
 
-        // Fill smoothed bars array
+        // Populate bars array
         if (hasAudio && (audible || !idleActive)) {
             if (cfg.spatialSmooth && !isPreview) {
-                boolean wrap = (cfg.shapeMode == VisualizerConfig.SHAPE_RADIAL);
                 for (int i = 0; i < n; i++) {
-                    int li = i > 0 ? i - 1 : (wrap ? n - 1 : 0);
-                    int ri = i < n - 1 ? i + 1 : (wrap ? 0 : n - 1);
+                    int li = i > 0 ? i - 1 : 0;
+                    int ri = i < n - 1 ? i + 1 : n - 1;
                     float smoothed = 0.15f * rawBars[li] + 0.70f * rawBars[i] + 0.15f * rawBars[ri];
                     bars[i] = smoothed * activityEnv;
                 }
@@ -254,18 +240,16 @@ final class MiniPlayerVisualizer {
         for (int i = 0; i < n; i++) {
             float clamped = clamp01(bars[i]);
             bars[i] = clamped;
-            if (isPreview) {
-                peaks[i] = Math.max(clamped, Math.max(0f, peaks[i] - drop));
-            } else {
-                peaks[i] = Math.max(0f, Math.max(clamped, peaks[i] - drop));
-            }
+            peaks[i] = Math.max(0f, Math.max(clamped, peaks[i] - drop));
             if (peaks[i] > 0.002f) hasPeaks = true;
         }
 
-        float renderEnv = isPreview ? 1f : Math.max(activityEnv, idleEnv);
-        if (renderEnv <= 0f && !hasPeaks && pulse <= 0f) {
+        float baseEnv = isPreview ? 1f : Math.max(activityEnv, idleEnv);
+        if (baseEnv <= 0f && !hasPeaks && pulse <= 0f) {
             return !isPreview && RealtimeAudioAnalyzer.isPlaying();
         }
+
+        float renderEnv = baseEnv * cfg.opacity;
 
         // Palette selection
         WidgetPaletteExtractor.PaletteColors coverPal = (cfg.colorMode == VisualizerConfig.COLOR_COVER)
@@ -280,52 +264,17 @@ final class MiniPlayerVisualizer {
         boolean perBarColor = (cfg.gradOrient == VisualizerConfig.GRAD_BY_LEVEL) && !isWaveShape;
         boolean floor = (idleActive && cfg.idleMode == 3);
 
-        // Geometry
-        float maxHPx = cfg.isOverflow()
-                ? (cfg.maxHDp * density)
-                : Math.min(rect.height(), cfg.maxHDp * density);
-        float minHPx = Math.min(maxHPx, MIN_HEIGHT_DP * density * renderEnv);
+        // Edge-to-edge capsule width for ALL shapes (no abrupt floating cut-off inside pill)
+        float maxHPx = Math.min(rect.height(), cfg.maxHDp * density);
+        float minHPx = Math.min(maxHPx, MIN_HEIGHT_DP * density * baseEnv);
         float spanHPx = Math.max(0f, maxHPx - minHPx);
 
-        float sideMargin;
-        if (shape == VisualizerConfig.SHAPE_FILLED_WAVE && dir <= VisualizerConfig.DIR_CENTER_IN) {
-            sideMargin = 0f;
-        } else if (dir <= VisualizerConfig.DIR_TOP_IN) {
-            sideMargin = Math.min(radius * 0.4f, 8f * density);
-        } else {
-            sideMargin = 10f * density;
-        }
-
-        float availW = Math.max(1f, rect.width() - sideMargin * 2f);
+        float availW = Math.max(1f, rect.width());
         float rawGap = 2f * density;
         float gap = (n > 1 && rawGap * (n - 1) > availW * 0.45f)
                 ? (availW * 0.45f) / (n - 1)
                 : rawGap;
         float barW = Math.max(1f, (availW - gap * Math.max(0, n - 1)) / n);
-
-        // Radial center resolution
-        float cx = rect.centerX();
-        float cy = rect.centerY();
-        float rInner = Math.min(12f * density, rect.height() * 0.28f);
-        if (shape == VisualizerConfig.SHAPE_RADIAL) {
-            if (hasOverrideCenter) {
-                cx = overrideCx;
-                cy = overrideCy;
-                rInner = overrideRInner;
-            } else if (cfg.radialCenter == 0 && page != null) {
-                View playBtn = findPlayButton(page);
-                if (playBtn != null && playBtn.getVisibility() == View.VISIBLE && playBtn.getWidth() > 0) {
-                    float[] off = computeRelativeCenter(playBtn, page);
-                    cx = rect.left + off[0];
-                    cy = rect.top + off[1];
-                    rInner = Math.min(playBtn.getWidth(), playBtn.getHeight()) * 0.5f + 1.5f * density;
-                } else {
-                    cx = rect.left + 26f * density;
-                    cy = rect.centerY();
-                    rInner = 11f * density;
-                }
-            }
-        }
 
         // Bloom setup
         float glowR = cfg.bloom
@@ -340,7 +289,7 @@ final class MiniPlayerVisualizer {
             wavePaint.setShader(null);
             wavePaint.clearShadowLayer();
         } else {
-            updateShader(cfg, rect, dir, shape, cx, cy, maxHPx, sideMargin, activePal, palHash, nowNanos / 1e9);
+            updateShader(cfg, rect, dir, maxHPx, activePal, palHash, nowNanos / 1e9);
             wavePaint.setShader(cachedShader);
             wavePaint.setColor(Color.WHITE);
             wavePaint.setAlpha(Math.max(0, Math.min(255, Math.round(255f * renderEnv))));
@@ -353,7 +302,7 @@ final class MiniPlayerVisualizer {
             }
         }
 
-        // 1. Beat pulse ring around the capsule (inside pill edge)
+        // 1. Beat pulse ring around the capsule edge
         if (cfg.beatPulse && pulse > 0.01f && renderEnv > 0.02f) {
             float pStrength = Math.min(1f, pulse * cfg.beatStrength * renderEnv);
             if (pStrength > 0.005f) {
@@ -370,33 +319,30 @@ final class MiniPlayerVisualizer {
             }
         }
 
-        // 2. Clip when drawing inside pill (caller can pass skipClip=true if already clipped)
-        boolean doClip = !skipClip && !cfg.isOverflow();
+        // 2. Clip to capsule outline unless caller already clipped
         int save = -1;
-        if (doClip) {
+        if (!skipClip) {
             save = canvas.save();
             clipPath.reset();
             clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
             canvas.clipPath(clipPath);
         }
 
-        // 3. White bloom under-pass (two-pass so white glow sits evenly behind colored gradient)
+        // 3. White bloom under-pass
         if (drawBloom && cfg.bloomWhite) {
             glowPaint.setShader(null);
             glowPaint.setColor(0x01000000);
             glowPaint.setShadowLayer(glowR, 0f, 0f, Color.argb(bloomAlpha, 255, 255, 255));
             drawShapes(canvas, glowPaint, false, cfg, n, shape, dir, rect,
-                    sideMargin, gap, barW, minHPx, spanHPx, cx, cy, rInner,
-                    activePal, false, false, floor, renderEnv, density);
+                    gap, barW, minHPx, spanHPx, activePal, false, false, floor, renderEnv, density);
         }
 
-        // 4. Main color pass
+        // 4. Main pass
         drawShapes(canvas, wavePaint, true, cfg, n, shape, dir, rect,
-                sideMargin, gap, barW, minHPx, spanHPx, cx, cy, rInner,
-                activePal, perBarColor, shadowPerBar, floor, renderEnv, density);
+                gap, barW, minHPx, spanHPx, activePal, perBarColor, shadowPerBar, floor, renderEnv, density);
 
-        // 5. Connected glowing peak contour on Wave / Filled wave (SoundCloud unique feature)
-        if (isWaveShape && cfg.peakHold && cfg.peakWaveLine) {
+        // 5. Connected glowing peak contour on Wave / Filled wave (unified peakHold switch)
+        if (isWaveShape && cfg.peakHold) {
             int peakAlpha = Math.round(185f * renderEnv);
             if (peakAlpha > 1) {
                 int peakColor = (coverPal != null)
@@ -415,10 +361,13 @@ final class MiniPlayerVisualizer {
                     peakPaint.clearShadowLayer();
                 }
                 canvas.drawPath(peakPath, peakPaint);
+                if (dir == VisualizerConfig.DIR_CENTER_IN) {
+                    canvas.drawPath(peakPathMirror, peakPaint);
+                }
             }
         }
 
-        if (doClip) {
+        if (!skipClip) {
             canvas.restoreToCount(save);
         }
 
@@ -435,139 +384,122 @@ final class MiniPlayerVisualizer {
 
     private void drawShapes(Canvas canvas, Paint paint, boolean colorPass,
                             VisualizerConfig.Snapshot cfg, int n, int shape, int dir,
-                            RectF rect, float sideMargin, float gap, float barW,
-                            float minHPx, float spanHPx, float cx, float cy, float rInner,
+                            RectF rect, float gap, float barW,
+                            float minHPx, float spanHPx,
                             int[] pal, boolean perBarColor, boolean shadowPerBar,
                             boolean floor, float renderEnv, float density) {
-        int bloomAlpha = Math.round(cfg.bloomAlpha * renderEnv);
+        int rawBloomAlpha = cfg.bloomAlpha;
         float glowR = cfg.bloom
                 ? (cfg.bloomRadius * (1.0f + 0.8f * pulse * cfg.beatStrength)) * density
                 : 0f;
-
-        if (shape == VisualizerConfig.SHAPE_RADIAL) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1f, 2f * density));
-            float capLen = 2f * density;
-            int sides = cfg.radialMirror ? 2 : 1;
-
-            for (int i = 0; i < n; i++) {
-                float lvl = bars[i];
-                float pk = peaks[i];
-                boolean hasPk = cfg.peakHold && pk > 0.001f;
-                if (lvl <= 0.001f && !floor && !hasPk) continue;
-
-                float h = minHPx + lvl * spanHPx;
-                if (colorPass && perBarColor) {
-                    int c = applyEnvAlpha(VisualizerConfig.samplePalette(pal, lvl), renderEnv);
-                    setBarColor(paint, c, shadowPerBar, glowR, bloomAlpha);
-                }
-
-                for (int s = 0; s < sides; s++) {
-                    double angle;
-                    if (cfg.radialMirror) {
-                        double step = Math.PI / n;
-                        angle = (s == 0)
-                                ? (i * step - Math.PI * 0.5)
-                                : ((n - 1 - i) * step + Math.PI * 0.5);
-                    } else {
-                        angle = (i * (2.0 * Math.PI / n)) - Math.PI * 0.5;
-                    }
-                    float cos = (float) Math.cos(angle);
-                    float sin = (float) Math.sin(angle);
-
-                    if (lvl > 0.001f || floor) {
-                        canvas.drawLine(
-                                cx + rInner * cos, cy + rInner * sin,
-                                cx + (rInner + h) * cos, cy + (rInner + h) * sin,
-                                paint);
-                    }
-                    if (hasPk) {
-                        if (colorPass && perBarColor) {
-                            int pc = applyEnvAlpha(VisualizerConfig.samplePalette(pal, pk), renderEnv);
-                            setBarColor(paint, pc, shadowPerBar, glowR, bloomAlpha);
-                        }
-                        float pr = rInner + minHPx + pk * spanHPx;
-                        canvas.drawLine(
-                                cx + pr * cos, cy + pr * sin,
-                                cx + (pr + capLen) * cos, cy + (pr + capLen) * sin,
-                                paint);
-                    }
-                }
-            }
-            return;
-        }
 
         if (shape == VisualizerConfig.SHAPE_WAVE || shape == VisualizerConfig.SHAPE_FILLED_WAVE) {
             float top = rect.top;
             float bottom = rect.bottom;
             float mid = rect.centerY();
-            float baseY;
-            if (dir == VisualizerConfig.DIR_BOTTOM_IN || dir == VisualizerConfig.DIR_BOTTOM_OUT) {
-                baseY = bottom;
-            } else if (dir == VisualizerConfig.DIR_TOP_IN || dir == VisualizerConfig.DIR_TOP_OUT) {
-                baseY = top;
-            } else {
-                baseY = mid;
-            }
+            float baseY = (dir == VisualizerConfig.DIR_TOP_IN) ? top
+                    : (dir == VisualizerConfig.DIR_CENTER_IN ? mid : bottom);
+            boolean centered = (dir == VisualizerConfig.DIR_CENTER_IN);
+            boolean filled = (shape == VisualizerConfig.SHAPE_FILLED_WAVE);
+
+            float startX = rect.left;
+            float endX = rect.right;
+            float stepX = n > 1 ? (endX - startX) / (n - 1) : (endX - startX);
 
             wavePath.reset();
-            if (colorPass) peakPath.reset();
+            if (!filled) wavePathMirror.reset();
+            if (colorPass) {
+                peakPath.reset();
+                peakPathMirror.reset();
+            }
 
-            float startX = (shape == VisualizerConfig.SHAPE_FILLED_WAVE && dir <= VisualizerConfig.DIR_CENTER_IN)
-                    ? rect.left
-                    : (rect.left + sideMargin);
-            float endX = (shape == VisualizerConfig.SHAPE_FILLED_WAVE && dir <= VisualizerConfig.DIR_CENTER_IN)
-                    ? rect.right
-                    : (rect.right - sideMargin);
-            float spanW = Math.max(1f, endX - startX);
-            float stepX = n > 1 ? spanW / (n - 1) : spanW;
-
-            float firstX = startX;
-            float lastX = startX;
             float prevX = startX;
             float prevY = baseY;
+            float prevMY = mid;
             float prevPY = baseY;
+            float prevMPY = mid;
 
+            // Forward pass: primary curve (top half in Center mode)
             for (int i = 0; i < n; i++) {
                 float x = (i == n - 1) ? endX : (startX + i * stepX);
                 float h = minHPx + bars[i] * spanHPx;
                 float y = barY(dir, h, top, bottom, mid);
+                float my = mid + h * 0.5f;
+
                 float ph = minHPx + peaks[i] * spanHPx;
                 float py = barY(dir, ph, top, bottom, mid);
+                float mpy = mid + ph * 0.5f;
 
                 if (i == 0) {
-                    firstX = x;
-                    if (shape == VisualizerConfig.SHAPE_FILLED_WAVE) {
-                        wavePath.moveTo(x, baseY);
+                    if (filled && !centered) {
+                        wavePath.moveTo(startX, baseY);
                         wavePath.lineTo(x, y);
                     } else {
                         wavePath.moveTo(x, y);
                     }
-                    if (colorPass) peakPath.moveTo(x, py);
+                    if (!filled && centered) wavePathMirror.moveTo(x, my);
+                    if (colorPass) {
+                        peakPath.moveTo(x, py);
+                        if (centered) peakPathMirror.moveTo(x, mpy);
+                    }
                 } else if (i == n - 1) {
                     wavePath.quadTo(prevX, prevY, x, y);
-                    if (colorPass) peakPath.quadTo(prevX, prevPY, x, py);
+                    if (!filled && centered) wavePathMirror.quadTo(prevX, prevMY, x, my);
+                    if (colorPass) {
+                        peakPath.quadTo(prevX, prevPY, x, py);
+                        if (centered) peakPathMirror.quadTo(prevX, prevMPY, x, mpy);
+                    }
                 } else {
                     float mx = (prevX + x) * 0.5f;
                     wavePath.quadTo(prevX, prevY, mx, (prevY + y) * 0.5f);
-                    if (colorPass) peakPath.quadTo(prevX, prevPY, mx, (prevPY + py) * 0.5f);
+                    if (!filled && centered) wavePathMirror.quadTo(prevX, prevMY, mx, (prevMY + my) * 0.5f);
+                    if (colorPass) {
+                        peakPath.quadTo(prevX, prevPY, mx, (prevPY + py) * 0.5f);
+                        if (centered) peakPathMirror.quadTo(prevX, prevMPY, mx, (prevMPY + mpy) * 0.5f);
+                    }
                 }
                 prevX = x;
                 prevY = y;
+                prevMY = my;
                 prevPY = py;
-                lastX = x;
+                prevMPY = mpy;
             }
 
-            if (shape == VisualizerConfig.SHAPE_FILLED_WAVE) {
+            if (filled) {
+                if (centered) {
+                    // Reverse pass: seamless mirrored bottom curve forming one closed silhouette
+                    float bPrevX = endX;
+                    float bPrevY = mid + (minHPx + bars[n - 1] * spanHPx) * 0.5f;
+                    wavePath.lineTo(bPrevX, bPrevY);
+                    for (int i = n - 2; i >= 0; i--) {
+                        float x = (i == 0) ? startX : (startX + i * stepX);
+                        float h = minHPx + bars[i] * spanHPx;
+                        float by = mid + h * 0.5f;
+                        if (i == 0) {
+                            wavePath.quadTo(bPrevX, bPrevY, x, by);
+                        } else {
+                            float mx = (bPrevX + x) * 0.5f;
+                            wavePath.quadTo(bPrevX, bPrevY, mx, (bPrevY + by) * 0.5f);
+                        }
+                        bPrevX = x;
+                        bPrevY = by;
+                    }
+                    wavePath.close();
+                } else {
+                    wavePath.lineTo(endX, baseY);
+                    wavePath.lineTo(startX, baseY);
+                    wavePath.close();
+                }
                 paint.setStyle(Paint.Style.FILL);
-                wavePath.lineTo(lastX, baseY);
-                wavePath.lineTo(firstX, baseY);
-                wavePath.close();
+                canvas.drawPath(wavePath, paint);
             } else {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(Math.max(1f, 2f * density));
+                canvas.drawPath(wavePath, paint);
+                if (centered) {
+                    canvas.drawPath(wavePathMirror, paint);
+                }
             }
-            canvas.drawPath(wavePath, paint);
             return;
         }
 
@@ -576,17 +508,22 @@ final class MiniPlayerVisualizer {
             float top = rect.top;
             float bottom = rect.bottom;
             float mid = rect.centerY();
+            boolean centered = (dir == VisualizerConfig.DIR_CENTER_IN);
             for (int i = 0; i < n; i++) {
                 float lvl = bars[i];
                 if (colorPass && perBarColor) {
                     int c = applyEnvAlpha(VisualizerConfig.samplePalette(pal, lvl), renderEnv);
-                    setBarColor(paint, c, shadowPerBar, glowR, bloomAlpha);
+                    setBarColor(paint, c, shadowPerBar, glowR, rawBloomAlpha);
                 }
-                float cxBar = rect.left + sideMargin + i * (barW + gap) + barW * 0.5f;
+                float cxBar = rect.left + i * (barW + gap) + barW * 0.5f;
                 float h = minHPx + lvl * spanHPx;
                 float cyBar = barY(dir, h, top, bottom, mid);
                 float cr = (1f + 3f * lvl) * density;
                 canvas.drawCircle(cxBar, cyBar, cr, paint);
+                if (centered) {
+                    float mirrorCy = mid + h * 0.5f;
+                    canvas.drawCircle(cxBar, mirrorCy, cr, paint);
+                }
             }
             return;
         }
@@ -608,13 +545,13 @@ final class MiniPlayerVisualizer {
             boolean hasPk = cfg.peakHold && pk > 0.001f;
             if (lvl <= 0.001f && !floor && !hasPk) continue;
 
-            float xLeft = rect.left + sideMargin + i * (barW + gap) + (barW - drawW) * 0.5f;
+            float xLeft = rect.left + i * (barW + gap) + (barW - drawW) * 0.5f;
             float xRight = xLeft + drawW;
 
             if (lvl > 0.001f || floor) {
                 if (colorPass && perBarColor) {
                     int c = applyEnvAlpha(VisualizerConfig.samplePalette(pal, lvl), renderEnv);
-                    setBarColor(paint, c, shadowPerBar, glowR, bloomAlpha);
+                    setBarColor(paint, c, shadowPerBar, glowR, rawBloomAlpha);
                 }
                 float h = minHPx + lvl * spanHPx;
                 float bTop;
@@ -625,12 +562,6 @@ final class MiniPlayerVisualizer {
                 } else if (dir == VisualizerConfig.DIR_CENTER_IN) {
                     bTop = mid - h * 0.5f;
                     bBot = mid + h * 0.5f;
-                } else if (dir == VisualizerConfig.DIR_BOTTOM_OUT) {
-                    bTop = bottom;
-                    bBot = bottom + h;
-                } else if (dir == VisualizerConfig.DIR_TOP_OUT) {
-                    bTop = top - h;
-                    bBot = top;
                 } else {
                     bTop = bottom - h;
                     bBot = bottom;
@@ -641,7 +572,7 @@ final class MiniPlayerVisualizer {
             if (hasPk) {
                 if (colorPass && perBarColor) {
                     int pc = applyEnvAlpha(VisualizerConfig.samplePalette(pal, pk), renderEnv);
-                    setBarColor(paint, pc, shadowPerBar, glowR, bloomAlpha);
+                    setBarColor(paint, pc, shadowPerBar, glowR, rawBloomAlpha);
                 }
                 float ph = minHPx + pk * spanHPx;
                 if (dir == VisualizerConfig.DIR_TOP_IN) {
@@ -651,10 +582,6 @@ final class MiniPlayerVisualizer {
                     float pb = mid + ph * 0.5f;
                     drawRectBar(canvas, paint, xLeft, pt, xRight, pt + capH, cornerR);
                     drawRectBar(canvas, paint, xLeft, pb - capH, xRight, pb, cornerR);
-                } else if (dir == VisualizerConfig.DIR_BOTTOM_OUT) {
-                    drawRectBar(canvas, paint, xLeft, bottom + ph, xRight, bottom + ph + capH, cornerR);
-                } else if (dir == VisualizerConfig.DIR_TOP_OUT) {
-                    drawRectBar(canvas, paint, xLeft, top - ph - capH, xRight, top - ph, cornerR);
                 } else {
                     drawRectBar(canvas, paint, xLeft, bottom - ph - capH, xRight, bottom - ph, cornerR);
                 }
@@ -674,15 +601,14 @@ final class MiniPlayerVisualizer {
     private static float barY(int dir, float h, float top, float bottom, float mid) {
         if (dir == VisualizerConfig.DIR_TOP_IN) return top + h;
         if (dir == VisualizerConfig.DIR_CENTER_IN) return mid - h * 0.5f;
-        if (dir == VisualizerConfig.DIR_BOTTOM_OUT) return bottom + h;
-        if (dir == VisualizerConfig.DIR_TOP_OUT) return top - h;
         return bottom - h;
     }
 
-    private void setBarColor(Paint p, int color, boolean shadowPerBar, float glowR, int bloomAlpha) {
+    private void setBarColor(Paint p, int color, boolean shadowPerBar, float glowR, int rawBloomAlpha) {
         p.setColor(color);
         if (shadowPerBar) {
-            int sa = (Color.alpha(color) * bloomAlpha) / 255;
+            // color already has renderEnv (opacity * activityEnv) applied, so multiply only by rawBloomAlpha
+            int sa = (Color.alpha(color) * rawBloomAlpha) / 255;
             p.setShadowLayer(glowR, 0f, 0f, WidgetPaletteExtractor.withAlpha(color, sa));
         }
     }
@@ -728,50 +654,47 @@ final class MiniPlayerVisualizer {
         }
     }
 
-    private void updateShader(VisualizerConfig.Snapshot cfg, RectF rect, int dir, int shape,
-                              float cx, float cy, float maxHPx, float sideMargin,
+    private void updateShader(VisualizerConfig.Snapshot cfg, RectF rect, int dir, float maxHPx,
                               int[] pal, int palHash, double nowSec) {
         float x0;
         float y0;
         float x1;
         float y1;
+        boolean centerByLevel = (cfg.gradOrient == VisualizerConfig.GRAD_BY_LEVEL
+                && dir == VisualizerConfig.DIR_CENTER_IN);
+
         if (cfg.gradOrient == VisualizerConfig.GRAD_BY_LEVEL) {
-            boolean upward = (dir != VisualizerConfig.DIR_TOP_IN && dir != VisualizerConfig.DIR_BOTTOM_OUT);
-            float baseY;
-            if (dir == VisualizerConfig.DIR_BOTTOM_IN || dir == VisualizerConfig.DIR_BOTTOM_OUT) {
-                baseY = rect.bottom;
-            } else if (dir == VisualizerConfig.DIR_TOP_IN || dir == VisualizerConfig.DIR_TOP_OUT) {
-                baseY = rect.top;
-            } else {
-                baseY = rect.centerY();
-            }
             x0 = rect.centerX();
             x1 = x0;
-            y0 = baseY;
-            y1 = upward ? (baseY - maxHPx) : (baseY + maxHPx);
-        } else if (shape == VisualizerConfig.SHAPE_RADIAL) {
-            float rad = Math.max(20f, maxHPx + 12f);
-            x0 = cx - rad;
-            x1 = cx + rad;
-            y0 = cy;
-            y1 = cy;
+            if (dir == VisualizerConfig.DIR_TOP_IN) {
+                y0 = rect.top;
+                y1 = rect.top + maxHPx;
+            } else if (dir == VisualizerConfig.DIR_CENTER_IN) {
+                y0 = rect.centerY();
+                y1 = rect.centerY() - maxHPx * 0.5f;
+            } else {
+                y0 = rect.bottom;
+                y1 = rect.bottom - maxHPx;
+            }
         } else if (cfg.gradOrient == VisualizerConfig.GRAD_VERT) {
             x0 = rect.centerX();
             x1 = x0;
             y0 = rect.bottom;
             y1 = rect.top;
         } else {
-            x0 = rect.left + sideMargin;
-            x1 = rect.right - sideMargin;
+            x0 = rect.left;
+            x1 = rect.right;
             y0 = rect.centerY();
             y1 = y0;
         }
 
         boolean anim = cfg.animatedGradient && cfg.gradOrient != VisualizerConfig.GRAD_BY_LEVEL;
+        boolean useMirror = anim || centerByLevel;
+
         if (cachedShader == null
                 || shaderHash != palHash
                 || shaderCfgVersion != cfg.version
-                || shaderAnimated != anim
+                || shaderMirror != useMirror
                 || Float.compare(shaderX0, x0) != 0
                 || Float.compare(shaderY0, y0) != 0
                 || Float.compare(shaderX1, x1) != 0
@@ -779,10 +702,10 @@ final class MiniPlayerVisualizer {
             cachedShader = new LinearGradient(
                     x0, y0, x1, y1,
                     pal, null,
-                    anim ? Shader.TileMode.MIRROR : Shader.TileMode.CLAMP);
+                    useMirror ? Shader.TileMode.MIRROR : Shader.TileMode.CLAMP);
             shaderHash = palHash;
             shaderCfgVersion = cfg.version;
-            shaderAnimated = anim;
+            shaderMirror = useMirror;
             shaderX0 = x0;
             shaderY0 = y0;
             shaderX1 = x1;
@@ -793,13 +716,11 @@ final class MiniPlayerVisualizer {
             gradMatrix.reset();
             float span = (cfg.gradOrient == VisualizerConfig.GRAD_VERT)
                     ? Math.max(1f, rect.height())
-                    : Math.max(1f, rect.width() - sideMargin * 2f);
+                    : Math.max(1f, rect.width());
             float speed = Math.max(0.1f, cfg.gradSpeed);
             float phase = (float) ((nowSec % speed) / speed);
             if (cfg.gradAnimType == 2) {
-                float rCx = (shape == VisualizerConfig.SHAPE_RADIAL) ? cx : rect.centerX();
-                float rCy = (shape == VisualizerConfig.SHAPE_RADIAL) ? cy : rect.centerY();
-                gradMatrix.setRotate(phase * 360f, rCx, rCy);
+                gradMatrix.setRotate(phase * 360f, rect.centerX(), rect.centerY());
             } else {
                 float shift = (cfg.gradAnimType == 0)
                         ? (phase * span * 2f)
@@ -891,38 +812,6 @@ final class MiniPlayerVisualizer {
         float sum = 0f;
         for (int i = start; i < end; i++) sum += arr[i];
         return sum / (end - start);
-    }
-
-    private View findPlayButton(View page) {
-        if (!playBtnIdResolved) {
-            playBtnIdResolved = true;
-            try {
-                cachedPlayBtnId = page.getResources().getIdentifier(
-                        "footer_play_pause", "id", page.getContext().getPackageName());
-            } catch (Throwable ignored) {
-            }
-        }
-        return cachedPlayBtnId > 0 ? page.findViewById(cachedPlayBtnId) : null;
-    }
-
-    private static float[] computeRelativeCenter(View child, View ancestor) {
-        float x = child.getWidth() * 0.5f;
-        float y = child.getHeight() * 0.5f;
-        View cur = child;
-        for (int d = 0; d < 8 && cur != null && cur != ancestor; d++) {
-            x += cur.getLeft() + cur.getTranslationX();
-            y += cur.getTop() + cur.getTranslationY();
-            ViewParent p = cur.getParent();
-            if (p instanceof View) {
-                View pv = (View) p;
-                x -= pv.getScrollX();
-                y -= pv.getScrollY();
-                cur = pv;
-            } else {
-                break;
-            }
-        }
-        return new float[]{x, y};
     }
 
     private static int applyEnvAlpha(int color, float env) {

@@ -22,8 +22,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Injects the "Patch settings" entry row at the top of SoundCloud's Settings screen.
- * Preserves CoordinatorLayout / collapsing AppBarLayout behavior by wrapping only the ComposeView.
+ * Injects the clean "Patch settings" row at the top of SoundCloud's Settings screen
+ * and provides ThemePatches-synced color resolvers (AMOLED / custom hex / Material You).
  */
 @SuppressWarnings("unused")
 public final class MorpheSettingsMenu {
@@ -42,7 +42,7 @@ public final class MorpheSettingsMenu {
         MorphePrefs.init(c);
 
         boolean night = isDarkTheme(c);
-        int bgColor = night ? 0xFF171717 : Color.WHITE;
+        int bgColor = resolveSurfaceBg(c, night);
         int inkColor = night ? Color.WHITE : 0xFF161616;
         int dividerColor = night ? 0x1AFFFFFF : 0x14000000;
 
@@ -58,13 +58,11 @@ public final class MorpheSettingsMenu {
         entry.setTypeface(Typeface.DEFAULT_BOLD);
         entry.setGravity(Gravity.CENTER_VERTICAL);
         entry.setPaddingRelative(dp(c, 16), dp(c, 4), dp(c, 16), dp(c, 4));
-        entry.setCompoundDrawablePadding(dp(c, 14));
 
         int heightId = resId(c, "dimen", "placeholder_52");
         int minH = heightId != 0 ? c.getResources().getDimensionPixelSize(heightId) : dp(c, 52);
         entry.setMinHeight(Math.max(dp(c, 52), minH));
 
-        Drawable lead = slidersIcon(c, 0xFFFF5500);
         int chevronId = resId(c, "drawable", "ic_actions_chevron_right");
         Drawable chevron = chevronId != 0 ? c.getDrawable(chevronId) : null;
         if (chevron == null) {
@@ -73,7 +71,8 @@ public final class MorpheSettingsMenu {
             chevron = chevron.mutate();
             chevron.setTint(inkColor);
         }
-        entry.setCompoundDrawablesRelativeWithIntrinsicBounds(lead, null, chevron, null);
+        // Clean row: no leading icon, trailing chevron only
+        entry.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, chevron, null);
         entry.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(night ? 0x26FFFFFF : 0x1F000000),
                 null,
@@ -150,6 +149,48 @@ public final class MorpheSettingsMenu {
         return (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    /** Reads ThemePatches.kt's dark_mode_surface (AMOLED black / custom dark hex). */
+    static int resolveSurfaceBg(Context c, boolean dark) {
+        if (!dark) return 0xFFF2F2F7;
+        if (c != null) {
+            int id = resId(c, "color", "dark_mode_surface");
+            if (id != 0) {
+                try {
+                    return c.getResources().getColor(id, c.getTheme()) | 0xFF000000;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return 0xFF101012;
+    }
+
+    static int resolveCardBg(int bgColor, boolean dark) {
+        if (!dark) return Color.WHITE;
+        if (Color.luminance(bgColor) < 0.01f) {
+            return 0xFF0E0E10;
+        }
+        return VisualizerConfig.lerpColor(bgColor, Color.WHITE, 0.07f);
+    }
+
+    /** Reads ThemePatches.kt's shared_colors_special_action (static accent or Material You Monet). */
+    static int resolveAccentColor(Context c) {
+        if (c != null) {
+            for (String name : new String[]{"shared_colors_special_action", "soundcloud_orange"}) {
+                int id = resId(c, "color", name);
+                if (id != 0) {
+                    try {
+                        int col = c.getResources().getColor(id, c.getTheme()) | 0xFF000000;
+                        if (Color.red(col) != 0 || Color.green(col) != 0 || Color.blue(col) != 0) {
+                            return col;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return 0xFFFF5500;
+    }
+
     static Activity findActivity(Context c) {
         for (int i = 0; i < 10 && c != null; i++) {
             if (c instanceof Activity) return (Activity) c;
@@ -168,26 +209,6 @@ public final class MorpheSettingsMenu {
 
     private static int dp(Context c, float n) {
         return Math.round(c.getResources().getDisplayMetrics().density * n);
-    }
-
-    private static Drawable slidersIcon(Context c, int color) {
-        int size = dp(c, 22);
-        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bmp);
-        canvas.scale(size / 24f, size / 24f);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(color);
-        p.setStrokeWidth(2f);
-        p.setStrokeCap(Paint.Cap.ROUND);
-        // Three horizontal slider lines with knobs
-        canvas.drawLine(3f, 6f, 21f, 6f, p);
-        canvas.drawLine(3f, 12f, 21f, 12f, p);
-        canvas.drawLine(3f, 18f, 21f, 18f, p);
-        p.setStyle(Paint.Style.FILL);
-        canvas.drawCircle(8f, 6f, 2.4f, p);
-        canvas.drawCircle(16f, 12f, 2.4f, p);
-        canvas.drawCircle(10f, 18f, 2.4f, p);
-        return new BitmapDrawable(c.getResources(), bmp);
     }
 
     private static Drawable chevronIcon(Context c, int color) {
