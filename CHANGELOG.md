@@ -1,3 +1,10 @@
+## [1.12.0-dev.26](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.25...v1.12.0-dev.26) (2026-12-24)
+
+### 🐛 Bug Fixes
+
+* add file ([03ee324](https://github.com/2kshoka/morphe-patches/commit/03ee32492fc9e23c2355970e1d7e48c6c7a42159))
+* crossfade, seamless songs, settings ([26a6ce5](https://github.com/2kshoka/morphe-patches/commit/26a6ce5c3c32143c76203c03aa7fcfb80f449d0e))
+
 ## [1.12.0-dev.25](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.24...v1.12.0-dev.25) (2026-12-23)
 
 ### 🐛 Bug Fixes

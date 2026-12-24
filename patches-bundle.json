@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-23T14:57:19",
-  "description": "## [1.12.0-dev.25](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.24...v1.12.0-dev.25) (2026-12-23)\n\n### 🐛 Bug Fixes\n\n* apk search bug ([a43b8c8](https://github.com/2kshoka/morphe-patches/commit/a43b8c8f3f6d91a8fc56bf3aab63e0e52ce265b7))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.25/patches-1.12.0-dev.25.mpp",
+  "created_at": "2026-12-24T13:37:09",
+  "description": "## [1.12.0-dev.26](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.25...v1.12.0-dev.26) (2026-12-24)\n\n### 🐛 Bug Fixes\n\n* add file ([03ee324](https://github.com/2kshoka/morphe-patches/commit/03ee32492fc9e23c2355970e1d7e48c6c7a42159))\n* crossfade, seamless songs, settings ([26a6ce5](https://github.com/2kshoka/morphe-patches/commit/26a6ce5c3c32143c76203c03aa7fcfb80f449d0e))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.26/patches-1.12.0-dev.26.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.25",
+  "version": "1.12.0-dev.26",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
