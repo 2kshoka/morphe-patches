@@ -27,17 +27,6 @@ private const val VIEW_TYPE = "Landroid/view/View;"
 private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_settings_title" to "Patch settings",
     "morphe_settings_empty" to "No configurable patches enabled in this build.",
-    "morphe_settings_section_info" to "Info",
-    "morphe_settings_about_title" to "About & License",
-    "morphe_settings_about_sub" to "Morphe patches · GPLv3 license notice",
-    "morphe_settings_about_body" to
-        "Morphe patches for SoundCloud.\\n\\n" +
-        "Distributed under the GNU General Public License v3.0 (GPLv3).\\n" +
-        "Visualizer settings & AVP1 preset format are inspired by and compatible with " +
-        "the ExteraGram Audio Visualizer plugin.\\n\\n" +
-        "Preferences are stored locally on your device.",
-    "morphe_common_on" to "Enabled",
-    "morphe_common_off" to "Disabled",
     "morphe_viz_title" to "Audio Visualizer",
     "morphe_viz_subtitle" to "Shapes, colors, bloom, beat pulse & DSP",
     "morphe_viz_preview" to "Preview",
@@ -55,14 +44,18 @@ private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_viz_preset_save" to "Save current look",
     "morphe_viz_preset_name_hint" to "Preset name",
     "morphe_viz_preset_import" to "Import AVP1 code",
-    "morphe_viz_preset_import_sub" to "Works with ExteraGram preset codes",
+    "morphe_viz_preset_import_sub" to "Import preset codes",
     "morphe_viz_preset_apply" to "Apply",
     "morphe_viz_preset_copy" to "Copy AVP1 code",
     "morphe_viz_preset_delete" to "Delete",
-    "morphe_viz_preset_sc_glass" to "SoundCloud Glass (Default)",
-    "morphe_viz_preset_extera_std" to "Standard (ExteraGram)",
-    "morphe_viz_preset_neon_lasers" to "Neon Lasers",
-    "morphe_viz_preset_radial_cover" to "Radial Cover",
+    "morphe_viz_preset_sc_glass" to "SoundCloud Glass",
+    "morphe_viz_preset_standard" to "Standard",
+    "morphe_viz_preset_mirror_wave" to "Mirror Wave",
+    "morphe_viz_preset_neon_horizon" to "Neon Horizon",
+    "morphe_viz_preset_sunset_ribbon" to "Sunset Ribbon",
+    "morphe_viz_preset_minimal_dots" to "Minimal Dots",
+    "morphe_viz_preset_lava_bars" to "Lava Bars",
+    "morphe_viz_preset_emerald_silk" to "Emerald Silk",
     "morphe_viz_reset_defaults" to "Reset to defaults",
     "morphe_viz_toast_reset" to "Visualizer settings reset",
     "morphe_viz_toast_applied" to "Applied preset: %1\$s",
@@ -78,19 +71,11 @@ private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_viz_shape_lasers" to "Lasers",
     "morphe_viz_shape_filled_wave" to "Filled wave",
     "morphe_viz_shape_wave" to "Wave",
-    "morphe_viz_shape_radial" to "Radial",
     "morphe_viz_shape_circles" to "Floating circles",
-    "morphe_viz_radial_mirror" to "Radial mirror",
-    "morphe_viz_radial_mirror_sub" to "Symmetrical 360° reflection",
-    "morphe_viz_radial_center" to "Radial center",
-    "morphe_viz_radial_center_play" to "Play button",
-    "morphe_viz_radial_center_pill" to "Capsule center",
     "morphe_viz_direction" to "Position",
     "morphe_viz_dir_bottom_in" to "Bottom inside",
     "morphe_viz_dir_top_in" to "Top inside",
     "morphe_viz_dir_center" to "Center",
-    "morphe_viz_dir_bottom_out" to "Bottom outside",
-    "morphe_viz_dir_top_out" to "Top outside",
     "morphe_viz_color_scheme" to "Color scheme",
     "morphe_viz_color_neon" to "Neon (Cyan → Purple)",
     "morphe_viz_color_lava" to "Lava (Red → Yellow)",
@@ -114,6 +99,7 @@ private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_viz_grad_speed" to "Cycle duration",
     "morphe_viz_grad_speed_sub" to "Lower = faster",
     "morphe_viz_max_height" to "Max height",
+    "morphe_viz_opacity" to "Opacity",
     "morphe_viz_section_beat" to "Beat pulse",
     "morphe_viz_beat_pulse" to "Beat pulse",
     "morphe_viz_beat_pulse_sub" to "Capsule flashes on rhythm hits",
@@ -126,9 +112,7 @@ private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_viz_beat_strength" to "Pulse strength",
     "morphe_viz_section_peaks" to "Peak hold",
     "morphe_viz_peak_hold" to "Show peaks",
-    "morphe_viz_peak_hold_sub" to "Floating markers or wave envelope",
-    "morphe_viz_peak_wave_line" to "Wave peak contour",
-    "morphe_viz_peak_wave_line_sub" to "Connected glowing line above the wave",
+    "morphe_viz_peak_hold_sub" to "Floating markers on bars, contour line on waves",
     "morphe_viz_peak_drop" to "Peak fall speed",
     "morphe_viz_section_bloom" to "Glow (Bloom)",
     "morphe_viz_bloom" to "Enable glow",
@@ -225,8 +209,6 @@ internal val morpheSettingsPatch = bytecodePatch {
     extendWith("extensions/soundcloud.mpe")
 
     execute {
-        // 1. Initialize MorphePrefs immediately after SoundCloudApplication.super.onCreate()
-        //    (safe against R8 reusing p0 later in onCreate).
         val appCls = mutableClassDefByOrNull("Lcom/soundcloud/android/SoundCloudApplication;")
             ?: throw PatchException("SoundCloud: SoundCloudApplication not found")
         val appOnCreate = appCls.methods.singleOrNull {
@@ -256,8 +238,6 @@ internal val morpheSettingsPatch = bytecodePatch {
             "invoke-static/range { v$receiverReg .. v$receiverReg }, $MORPHE_PREFS->init(Landroid/content/Context;)V",
         )
 
-        // 2. Wrap SettingsFragment.onCreateView() return value to insert the "Patch settings" row.
-        //    Replace every return-object instruction so jumps targeting return-object still run wrap().
         val settingsCls = mutableClassDefByOrNull("Lcom/soundcloud/android/settings/main/SettingsFragment;")
             ?: throw PatchException("SoundCloud: SettingsFragment not found")
         val onCreateView = settingsCls.methods.singleOrNull {
