@@ -1,6 +1,7 @@
 package nl.johninnl.soundcloud;
 
 import android.graphics.Canvas;
+import android.graphics.ColorFilter;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -22,8 +23,8 @@ import java.util.WeakHashMap;
 
 /**
  * Renders MiniPlayerVisualizer directly on SoundCloud's stock mini-player (footer_controls)
- * when LiquidGlassTabBar is not active. Wraps the original background in a DrawableWrapper so
- * rounded corners, AMOLED colors, and DynamicCoverThemeManager tints remain intact behind the wave.
+ * when LiquidGlassTabBar is not active. Supports both clipped pill background rendering and
+ * unclipped ViewGroupOverlay spill rendering for Radial and outside-capsule positions.
  */
 @SuppressWarnings("unused")
 public final class StandaloneMiniPlayerVisualizer {
@@ -42,6 +43,7 @@ public final class StandaloneMiniPlayerVisualizer {
     public static void attach(View bar) {
         if (!(bar instanceof ViewGroup)) return;
         try {
+            MorphePrefs.init(bar.getContext());
             synchronized (ATTACHED) {
                 if (ATTACHED.containsKey(bar)) return;
                 ATTACHED.put(bar, Boolean.TRUE);
@@ -89,15 +91,16 @@ public final class StandaloneMiniPlayerVisualizer {
     }
 
     private static final class VisualizerBgDrawable extends DrawableWrapper {
-        private final MiniPlayerVisualizer visualizer = new MiniPlayerVisualizer();
+        final MiniPlayerVisualizer visualizer = new MiniPlayerVisualizer();
         private final float density;
         private final BlockedCheck blockedCheck;
         private final RectF rect = new RectF();
         private final Path clipPath = new Path();
         private final float[] radii = new float[8];
         private boolean hasRadii;
-        private float uniformRadius;
+        float uniformRadius;
         long lastDrawMs;
+        boolean spillActive;
 
         VisualizerBgDrawable(Drawable original, float density, BlockedCheck blockedCheck) {
             super(original);
@@ -173,6 +176,7 @@ public final class StandaloneMiniPlayerVisualizer {
             if (getDrawable() != null) {
                 super.draw(canvas);
             }
+            if (spillActive) return;
             if (LiquidGlassTabBar.isActive()) return;
             if (!RealtimeAudioAnalyzer.isEnabled()) return;
             if (blockedCheck != null && blockedCheck.isBlocked()) return;
@@ -206,7 +210,7 @@ public final class StandaloneMiniPlayerVisualizer {
                     canvas.clipRect(rect);
                 }
 
-                if (visualizer.draw(canvas, page, rect, uniformRadius, density)) {
+                if (visualizer.draw(canvas, page, rect, uniformRadius, density, null, false, true)) {
                     page.postInvalidateOnAnimation();
                 }
             } catch (Throwable t) {
@@ -222,16 +226,135 @@ public final class StandaloneMiniPlayerVisualizer {
         }
     }
 
+    /** Overlay drawable attached to an ancestor ViewGroupOverlay for Radial & outside positions. */
+    private static final class SpillDrawable extends Drawable {
+        final WeakReference<View> pageRef;
+        final VisualizerBgDrawable bg;
+        final BlockedCheck blockedCheck;
+        final float density;
+        WeakReference<ViewGroup> hostRef;
+        private final float[] offset = new float[3];
+        private final RectF rect = new RectF();
+        final Runnable recheck = this::invalidateSelf;
+
+        SpillDrawable(View page, VisualizerBgDrawable bg, float density, BlockedCheck blockedCheck) {
+            this.pageRef = new WeakReference<>(page);
+            this.bg = bg;
+            this.density = density;
+            this.blockedCheck = blockedCheck;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            View page = pageRef.get();
+            ViewGroup host = hostRef != null ? hostRef.get() : null;
+            if (page == null || host == null) return;
+            if (LiquidGlassTabBar.isActive() || !RealtimeAudioAnalyzer.isEnabled()) return;
+            if (blockedCheck != null && blockedCheck.isBlocked()) return;
+
+            VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
+            if (!cfg.enabled || !cfg.isOverflow()) return;
+            if (!page.isAttachedToWindow() || !page.isShown()) return;
+            if (page.getWidth() <= 0 || page.getHeight() <= 0) return;
+            if (!offsetIn(page, host, offset)) return;
+            float alpha = offset[2];
+            if (alpha <= 0.01f) return;
+
+            bg.lastDrawMs = SystemClock.uptimeMillis();
+            rect.set(0f, 0f, page.getWidth(), page.getHeight());
+            float extra = (cfg.maxHDp + cfg.bloomRadius + 8f) * density;
+
+            int save = canvas.save();
+            try {
+                canvas.translate(offset[0], offset[1]);
+                if (alpha < 0.99f) {
+                    canvas.saveLayerAlpha(
+                            -extra, -extra,
+                            page.getWidth() + extra, page.getHeight() + extra,
+                            Math.round(alpha * 255f));
+                }
+                if (bg.visualizer.draw(canvas, page, rect, bg.uniformRadius, density, null, false, true)) {
+                    host.removeCallbacks(recheck);
+                    host.postOnAnimation(recheck);
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "spill draw failed", t);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    private static boolean offsetIn(View child, ViewGroup ancestor, float[] out) {
+        float tx = 0f;
+        float ty = 0f;
+        float alpha = 1f;
+        View cur = child;
+        for (int i = 0; i < 14; i++) {
+            if (cur == ancestor) {
+                out[0] = tx;
+                out[1] = ty;
+                out[2] = alpha;
+                return true;
+            }
+            if (cur.getVisibility() != View.VISIBLE) return false;
+            ViewParent p = cur.getParent();
+            if (!(p instanceof ViewGroup)) return false;
+            ViewGroup vg = (ViewGroup) p;
+            tx += cur.getLeft() + cur.getTranslationX() - vg.getScrollX();
+            ty += cur.getTop() + cur.getTranslationY() - vg.getScrollY();
+            alpha *= cur.getAlpha();
+            cur = vg;
+        }
+        return false;
+    }
+
+    private static ViewGroup findSpillHost(View page, View root, float overflowPx) {
+        ViewGroup content = root != null ? root.findViewById(android.R.id.content) : null;
+        float topAcc = 0f;
+        View cur = page;
+        ViewGroup fallback = null;
+        for (int i = 0; i < 12; i++) {
+            ViewParent p = cur.getParent();
+            if (!(p instanceof ViewGroup)) break;
+            ViewGroup vg = (ViewGroup) p;
+            topAcc += cur.getTop() + cur.getTranslationY() - vg.getScrollY();
+            if (topAcc - overflowPx >= 0f
+                    && topAcc + page.getHeight() + overflowPx <= vg.getHeight()) {
+                return vg;
+            }
+            fallback = vg;
+            if (vg == content) break;
+            cur = vg;
+        }
+        return fallback;
+    }
+
     private static final class Controller implements
             View.OnAttachStateChangeListener,
             ViewTreeObserver.OnPreDrawListener,
-            ViewTreeObserver.OnGlobalLayoutListener {
+            ViewTreeObserver.OnGlobalLayoutListener,
+            MorphePrefs.Listener {
 
         private final ViewGroup bar;
         private final float density;
         private final BlockedCheck blockedCheck = this::isMiniVisualizerBlocked;
 
         private final WeakHashMap<View, VisualizerBgDrawable> drawables = new WeakHashMap<>();
+        private final WeakHashMap<View, SpillDrawable> spills = new WeakHashMap<>();
         private final ArrayList<View> pages = new ArrayList<>(4);
         private final int[] tmpLoc = new int[2];
         private final int[] tmpRowA = new int[2];
@@ -271,14 +394,27 @@ public final class StandaloneMiniPlayerVisualizer {
             }
         }
 
+        @Override
+        public void onMorphePrefChanged(String key) {
+            if (key != null && key.startsWith(VisualizerConfig.KEY_PREFIX)) {
+                bar.post(() -> {
+                    syncAllSpills();
+                    wake();
+                });
+            }
+        }
+
         void wake() {
             if (!attached || LiquidGlassTabBar.isActive()) return;
             bar.post(() -> {
                 if (!attached || LiquidGlassTabBar.isActive() || isMiniVisualizerBlocked()) return;
+                syncAllSpills();
                 for (int i = 0; i < pages.size(); i++) {
                     View page = pages.get(i);
                     if (page != null && page.isAttachedToWindow() && page.isShown()) {
                         page.postInvalidateOnAnimation();
+                        SpillDrawable sd = spills.get(page);
+                        if (sd != null) sd.invalidateSelf();
                     }
                 }
             });
@@ -288,6 +424,7 @@ public final class StandaloneMiniPlayerVisualizer {
         public void onViewAttachedToWindow(View v) {
             if (attached) return;
             attached = true;
+            MorphePrefs.addListener(this);
             registeredObserver = bar.getViewTreeObserver();
             if (registeredObserver != null && registeredObserver.isAlive()) {
                 registeredObserver.addOnPreDrawListener(this);
@@ -301,6 +438,7 @@ public final class StandaloneMiniPlayerVisualizer {
         @Override
         public void onViewDetachedFromWindow(View v) {
             attached = false;
+            MorphePrefs.removeListener(this);
             try {
                 if (registeredObserver != null && registeredObserver.isAlive()) {
                     registeredObserver.removeOnPreDrawListener(this);
@@ -335,6 +473,7 @@ public final class StandaloneMiniPlayerVisualizer {
 
             try {
                 locateAndStyle();
+                syncAllSpills();
                 boolean blocked = isMiniVisualizerBlocked();
                 boolean playing = RealtimeAudioAnalyzer.isPlaying();
                 if (!blocked && playing) {
@@ -344,7 +483,12 @@ public final class StandaloneMiniPlayerVisualizer {
                         if (page == null || !page.isAttachedToWindow() || !page.isShown()) continue;
                         VisualizerBgDrawable d = drawables.get(page);
                         if (d != null && (wasBlocked || (now - d.lastDrawMs) > WAKE_STALE_MS)) {
-                            page.postInvalidateOnAnimation();
+                            if (d.spillActive) {
+                                SpillDrawable sd = spills.get(page);
+                                if (sd != null) sd.invalidateSelf();
+                            } else {
+                                page.postInvalidateOnAnimation();
+                            }
                         }
                     }
                 }
@@ -355,11 +499,81 @@ public final class StandaloneMiniPlayerVisualizer {
             return true;
         }
 
-        private void resolveIds(ContextLike ctx) {
-            if (idsResolved || ctx == null || ctx.view == null) return;
+        private void syncAllSpills() {
+            VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
+            boolean wantSpill = cfg.enabled && cfg.isOverflow() && !LiquidGlassTabBar.isActive();
+            float overflowPx = (cfg.maxHDp + cfg.bloomRadius + 6f) * density;
+            View root = bar.getRootView();
+
+            for (int i = pages.size() - 1; i >= 0; i--) {
+                View page = pages.get(i);
+                if (page == null || !page.isAttachedToWindow()) {
+                    detachSpill(page);
+                    pages.remove(i);
+                    continue;
+                }
+                VisualizerBgDrawable bg = drawables.get(page);
+                if (bg == null) continue;
+
+                if (!wantSpill) {
+                    detachSpill(page);
+                    if (bg.spillActive) {
+                        bg.spillActive = false;
+                        page.invalidate();
+                    }
+                    continue;
+                }
+
+                ViewGroup host = findSpillHost(page, root, overflowPx);
+                if (host == null) {
+                    detachSpill(page);
+                    bg.spillActive = false;
+                    continue;
+                }
+
+                SpillDrawable sd = spills.get(page);
+                if (sd == null) {
+                    sd = new SpillDrawable(page, bg, density, blockedCheck);
+                    spills.put(page, sd);
+                }
+                ViewGroup prevHost = sd.hostRef != null ? sd.hostRef.get() : null;
+                if (prevHost != host) {
+                    if (prevHost != null) {
+                        prevHost.removeCallbacks(sd.recheck);
+                        prevHost.getOverlay().remove(sd);
+                    }
+                    host.getOverlay().add(sd);
+                    sd.hostRef = new WeakReference<>(host);
+                }
+                if (sd.getBounds().width() != host.getWidth()
+                        || sd.getBounds().height() != host.getHeight()) {
+                    sd.setBounds(0, 0, host.getWidth(), host.getHeight());
+                }
+                if (!bg.spillActive) {
+                    bg.spillActive = true;
+                    page.invalidate();
+                }
+            }
+        }
+
+        private void detachSpill(View page) {
+            if (page == null) return;
+            SpillDrawable sd = spills.remove(page);
+            if (sd != null) {
+                ViewGroup host = sd.hostRef != null ? sd.hostRef.get() : null;
+                if (host != null) {
+                    host.removeCallbacks(sd.recheck);
+                    host.getOverlay().remove(sd);
+                }
+                sd.hostRef = null;
+            }
+        }
+
+        private void resolveIds(View view) {
+            if (idsResolved || view == null) return;
             idsResolved = true;
             try {
-                android.content.Context c = ctx.view.getContext();
+                android.content.Context c = view.getContext();
                 String pkg = c.getPackageName();
                 idFollowBtn = c.getResources().getIdentifier("footer_follow_button", "id", pkg);
                 idLikeBtn = c.getResources().getIdentifier("footer_like_button", "id", pkg);
@@ -368,11 +582,6 @@ public final class StandaloneMiniPlayerVisualizer {
                 idPlayerRoot = c.getResources().getIdentifier("player_root", "id", pkg);
             } catch (Throwable ignored) {
             }
-        }
-
-        private static final class ContextLike {
-            final View view;
-            ContextLike(View view) { this.view = view; }
         }
 
         private static boolean isViewPagerClass(Class<?> cls) {
@@ -503,7 +712,7 @@ public final class StandaloneMiniPlayerVisualizer {
         }
 
         private View findAnchorFast(View content) {
-            resolveIds(new ContextLike(content));
+            resolveIds(content);
             View v = idFooterControls > 0 ? content.findViewById(idFooterControls) : null;
             if (v != null && v.isShown()) return v;
             v = idPlayPauseBtn > 0 ? content.findViewById(idPlayPauseBtn) : null;
@@ -625,11 +834,12 @@ public final class StandaloneMiniPlayerVisualizer {
         private void styleMiniPages() {
             View pill = miniPill;
             if (pill == null) return;
-            resolveIds(new ContextLike(pill));
+            resolveIds(pill);
 
             for (int i = pages.size() - 1; i >= 0; i--) {
                 View known = pages.get(i);
                 if (known == null || !known.isAttachedToWindow()) {
+                    detachSpill(known);
                     pages.remove(i);
                     continue;
                 }
@@ -681,6 +891,7 @@ public final class StandaloneMiniPlayerVisualizer {
             for (int i = pages.size() - 1; i >= 0; i--) {
                 View page = pages.get(i);
                 if (page == null || !page.isAttachedToWindow()) {
+                    detachSpill(page);
                     pages.remove(i);
                     continue;
                 }
@@ -697,6 +908,7 @@ public final class StandaloneMiniPlayerVisualizer {
 
         private void restore(View page) {
             if (page == null) return;
+            detachSpill(page);
             VisualizerBgDrawable d = drawables.remove(page);
             if (d != null && page.getBackground() == d) {
                 Drawable orig = d.getDrawable();
