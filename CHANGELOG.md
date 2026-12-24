@@ -1,3 +1,9 @@
+## [1.12.0-dev.28](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.27...v1.12.0-dev.28) (2026-12-24)
+
+### 🐛 Bug Fixes
+
+* add liqud glass settings and smooth patch update ([6e7f670](https://github.com/2kshoka/morphe-patches/commit/6e7f6701d000e61019e894152478511d69f05c6d))
+
 ## [1.12.0-dev.27](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.26...v1.12.0-dev.27) (2026-12-24)
 
 ### 🐛 Bug Fixes

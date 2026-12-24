@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.12.0-dev.27",
+  "version": "1.12.0-dev.28",
   "patches": [
     {
       "name": "AMOLED theme & colors",
@@ -705,7 +705,7 @@
     },
     {
       "name": "Smooth Waveform",
-      "description": "Fixes 2 FPS waveform stuttering during playback by keeping 60 FPS ProgressAnimator active across power-saving/animation scales and increasing ExoPlayer progress polling from 500ms to 100ms.",
+      "description": "Fixes 2 FPS waveform stuttering during playback (60 FPS ProgressAnimator + 100ms polling) and eliminates laggy landscape/tablet player expand animations with GPU layer promotion and redundant layout/status-bar deduplication.",
       "default": true,
       "category": "Playback & Features",
       "compatiblePackages": [

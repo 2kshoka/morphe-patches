@@ -160,7 +160,7 @@ Official SoundCloud APKM builds matching this version, build number, and signing
 ## Patch Index
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.12.0-dev.27](https://github.com/2kshoka/morphe-patches/releases/tag/v1.12.0-dev.27)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;21 patches total
+> **[v1.12.0-dev.28](https://github.com/2kshoka/morphe-patches/releases/tag/v1.12.0-dev.28)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;21 patches total
 <details open>
 <summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;21 patches</summary>
 <br>
@@ -190,7 +190,7 @@ Official SoundCloud APKM builds matching this version, build number, and signing
 | [Remove ads and upsells](#remove-ads-and-upsells) | Stops SoundCloud from requesting audio/display ads and hides Go upsell prompts. Does not change the account's plan, features or entitlements. | ON |  |
 | [Russian language](#russian-language) | Adds support for Russian UI resources and known server-provided interface labels, preserves content titles, and enables russian in app locale selection. | OFF |  |
 | [Sleep timer in track menu](#sleep-timer-in-track-menu) | Adds a customizable sleep timer to SoundCloud with a circular time selector, fade-out timer, saved presets, and one-tap controls to start, stop, or extend playback time. | ON |  |
-| [Smooth Waveform](#smooth-waveform) | Fixes 2 FPS waveform stuttering during playback by keeping 60 FPS ProgressAnimator active across power-saving/animation scales and increasing ExoPlayer progress polling from 500ms to 100ms. | ON |  |
+| [Smooth Waveform](#smooth-waveform) | Fixes 2 FPS waveform stuttering during playback (60 FPS ProgressAnimator + 100ms polling) and eliminates laggy landscape/tablet player expand animations with GPU layer promotion and redundant layout/status-bar deduplication. | ON |  |
 | [Synced Lyrics Overlay](#synced-lyrics-overlay) | Swipe up on the player to open interactive synced lyrics (LRCLIB + Lyrically) with cover blur, waveform animation, Google romanization, 0.1s sync offset, slowed/speed-up sync, and built-in LRC editor. | ON |  |
 | [Vietnamese language](#vietnamese-language) | Adds support for Vietnamese UI resources and known server-provided interface labels, preserves content titles, and enables Vietnamese in app locale selection. | OFF |  |
 
