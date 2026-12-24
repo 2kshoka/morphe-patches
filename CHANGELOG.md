@@ -1,3 +1,9 @@
+## [1.12.0-dev.27](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.26...v1.12.0-dev.27) (2026-12-24)
+
+### 🐛 Bug Fixes
+
+* settings and seamless songs ([b21262e](https://github.com/2kshoka/morphe-patches/commit/b21262e956b93e1c7560e7235e969afc1a13e6fb))
+
 ## [1.12.0-dev.26](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.25...v1.12.0-dev.26) (2026-12-24)
 
 ### 🐛 Bug Fixes
