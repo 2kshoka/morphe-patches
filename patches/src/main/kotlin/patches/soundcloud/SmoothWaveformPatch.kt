@@ -3,29 +3,41 @@ package patches.soundcloud
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
+import app.morphe.patcher.util.smali.ExternalLabel
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
 import patches.shared.uniqueMatch
-import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 
 private const val SC_ROOT = "Lcom/soundcloud/android/"
 private const val HELPER = "Lnl/johninnl/soundcloud/SmoothWaveformHelper;"
+private const val SLIDE_HELPER = "Lnl/johninnl/soundcloud/SmoothSlideHelper;"
 
 @Suppress("unused")
 val smoothWaveformPatch = bytecodePatch(
     name = "Smooth Waveform",
-    description = "Fixes 2 FPS waveform stuttering during playback by keeping 60 FPS ProgressAnimator active across power-saving/animation scales and increasing ExoPlayer progress polling from 500ms to 100ms.",
+    description = "Fixes 2 FPS waveform stuttering during playback (60 FPS ProgressAnimator + 100ms polling) and eliminates laggy landscape/tablet player expand animations with GPU layer promotion and redundant layout/status-bar deduplication.",
     default = true,
 ) {
     compatibleWith(soundcloud)
@@ -93,7 +105,7 @@ val smoothWaveformPatch = bytecodePatch(
             "invoke-static { v$animReg }, $HELPER->compensateAnimatorScale(Landroid/animation/ObjectAnimator;)V",
         )
 
-        // 3. BaseExoPlayer$exoPlayerEventListener$1 + ExoPlayerProgressHandler runnable: 500ms (2 FPS) -> 100ms (10 FPS)
+        // 3. BaseExoPlayer$exoPlayerEventListener$1 + ExoPlayerProgressHandler runnable: 500ms -> 100ms
         val listenerCls = "${SC_ROOT}exoplayer/BaseExoPlayer\$exoPlayerEventListener\$1;"
         val stateChangedMethod = Fingerprint(
             definingClass = listenerCls,
@@ -112,6 +124,186 @@ val smoothWaveformPatch = bytecodePatch(
             ).uniqueMatch().method
             replaceProgressDelay500To100(runMethod)
         }
+
+        // 4. Optimize landscape/tablet player expand/collapse animation (SlidingPlayerController + TrackPagePresenter)
+        optimizePlayerSlideAnimation()
+    }
+}
+
+private fun BytecodePatchContext.optimizePlayerSlideAnimation() {
+    val callbackBase = "Lcom/google/android/material/bottomsheet/BottomSheetBehavior\$BottomSheetCallback;"
+    val slidingCtrlCls = "${SC_ROOT}playback/ui/SlidingPlayerController;"
+
+    // Dynamically locate SlidingPlayerController's BottomSheetCallback subclass (no R8 name hardcode).
+    val callbackClassType = mutableClassDefByOrNull(slidingCtrlCls)?.methods?.firstNotNullOfOrNull { m ->
+        m.implementation?.instructions?.firstNotNullOfOrNull { insn ->
+            if (insn.opcode == Opcode.NEW_INSTANCE) {
+                val t = ((insn as? ReferenceInstruction)?.reference as? TypeReference)?.type
+                if (t != null && mutableClassDefByOrNull(t)?.superclass == callbackBase) t else null
+            } else null
+        }
+    } ?: mutableClassDefByOrNull("${SC_ROOT}playback/ui/SlidingPlayerController\$1;")?.type
+
+    if (callbackClassType != null) {
+        val cbMut = mutableClassDefBy(callbackClassType)
+
+        // 4a. Promote player_root to GPU hardware layer strictly while DRAGGING/SETTLING.
+        cbMut.methods.firstOrNull {
+            it.implementation != null &&
+                it.returnType == "V" &&
+                it.parameterTypes.map(CharSequence::toString) == listOf("I", "Landroid/view/View;")
+        }?.addInstruction(
+            0,
+            "invoke-static/range { p1 .. p2 }, $SLIDE_HELPER->onSheetStateChanged(ILandroid/view/View;)V",
+        )
+
+        // 4b. In onSlide(View, float): avoid per-frame setLayoutParams() storm & redundant setStatusBarColor().
+        cbMut.methods.firstOrNull {
+            it.implementation != null &&
+                it.returnType == "V" &&
+                it.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", "F")
+        }?.let { onSlide ->
+            val statusBarHook = ImmutableMethodReference(
+                SLIDE_HELPER,
+                "setStatusBarColorIfChanged",
+                listOf("Landroid/view/Window;", "I"),
+                "V",
+            )
+            val insns = onSlide.instructions.toList()
+
+            // Patch setLayoutParams storm backwards so indices stay exact.
+            for (i in insns.size - 5 downTo 0) {
+                val i0 = insns[i]
+                val i1 = insns[i + 1]
+                val i2 = insns[i + 2]
+                val i3 = insns[i + 3]
+                val i4 = insns[i + 4]
+
+                val m0 = i0.methodRefOrNull()
+                val f3 = (i3 as? ReferenceInstruction)?.reference as? FieldReference
+                val m4 = i4.methodRefOrNull()
+
+                if (i0.opcode == Opcode.INVOKE_VIRTUAL &&
+                    m0?.definingClass == "Landroid/view/View;" && m0.name == "getLayoutParams" &&
+                    i1.opcode == Opcode.MOVE_RESULT_OBJECT &&
+                    i2.opcode == Opcode.CONST_4 && (i2 as? NarrowLiteralInstruction)?.narrowLiteral == -1 &&
+                    i3.opcode == Opcode.IPUT &&
+                    f3?.definingClass == "Landroid/view/ViewGroup\$LayoutParams;" && f3.name == "width" &&
+                    i4.opcode == Opcode.INVOKE_VIRTUAL &&
+                    m4?.definingClass == "Landroid/view/View;" && m4.name == "setLayoutParams" &&
+                    i0 is FiveRegisterInstruction && i1 is OneRegisterInstruction &&
+                    i2 is OneRegisterInstruction && i3 is TwoRegisterInstruction &&
+                    i4 is FiveRegisterInstruction
+                ) {
+                    val viewReg = i0.registerC
+                    val widthReg = i2.registerA
+                    if (viewReg <= 15 && widthReg <= 15 &&
+                        i4.registerC == viewReg && i4.registerD == i1.registerA &&
+                        i3.registerA == widthReg && i3.registerB == i1.registerA
+                    ) {
+                        onSlide.replaceInstruction(i + 4, "nop")
+                        onSlide.replaceInstruction(
+                            i + 3,
+                            "invoke-static { v$viewReg, v$widthReg }, $SLIDE_HELPER->setWidthIfChanged(Landroid/view/View;I)V",
+                        )
+                        onSlide.replaceInstruction(i + 1, "nop")
+                        onSlide.replaceInstruction(i, "nop")
+                    }
+                }
+            }
+
+            // Replace Window.setStatusBarColor(int) inside onSlide with cached helper.
+            val updatedInsns = onSlide.instructions.toList()
+            for (i in updatedInsns.lastIndex downTo 0) {
+                val insn = updatedInsns[i]
+                if (insn.opcode != Opcode.INVOKE_VIRTUAL && insn.opcode != Opcode.INVOKE_VIRTUAL_RANGE) continue
+                val ref = insn.methodRefOrNull() ?: continue
+                if (ref.definingClass != "Landroid/view/Window;" || ref.name != "setStatusBarColor") continue
+                val replacement = when (insn) {
+                    is FiveRegisterInstruction -> BuilderInstruction35c(
+                        Opcode.INVOKE_STATIC,
+                        insn.registerCount,
+                        insn.registerC,
+                        insn.registerD,
+                        insn.registerE,
+                        insn.registerF,
+                        insn.registerG,
+                        statusBarHook,
+                    )
+                    is RegisterRangeInstruction -> BuilderInstruction3rc(
+                        Opcode.INVOKE_STATIC_RANGE,
+                        insn.startRegister,
+                        insn.registerCount,
+                        statusBarHook,
+                    )
+                    else -> null
+                }
+                if (replacement != null) onSlide.replaceInstruction(i, replacement)
+            }
+        }
+    }
+
+    // 4c. Deduplicate TrackPagePresenterInsetsKt calls executed inside TrackPagePresenter.slide(View, float).
+    val presenterCls = "${SC_ROOT}playback/ui/TrackPagePresenter;"
+    val insetsCls = "${SC_ROOT}playback/ui/TrackPagePresenterInsetsKt;"
+    val presenterMut = mutableClassDefByOrNull(presenterCls) ?: return
+    val slideMethod = presenterMut.methods.singleOrNull { m ->
+        m.implementation != null &&
+            AccessFlags.PUBLIC.isSet(m.accessFlags) &&
+            m.returnType == "V" &&
+            m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", "F")
+    } ?: return
+
+    val insetMethodNames = slideMethod.instructions
+        .mapNotNull { it.methodRefOrNull() }
+        .filter {
+            it.definingClass == insetsCls &&
+                it.returnType == "V" &&
+                it.parameterTypes.map(CharSequence::toString) == listOf("I", "Landroid/view/View;")
+        }
+        .map { it.name }
+        .distinct()
+        .take(2)
+
+    if (insetMethodNames.isNotEmpty()) {
+        val insetsMut = mutableClassDefByOrNull(insetsCls) ?: return
+        insetMethodNames.forEachIndexed { slot, mName ->
+            val target = insetsMut.methods.firstOrNull {
+                it.name == mName &&
+                    AccessFlags.STATIC.isSet(it.accessFlags) &&
+                    it.returnType == "V" &&
+                    it.parameterTypes.map(CharSequence::toString) == listOf("I", "Landroid/view/View;") &&
+                    it.implementation != null
+            } ?: return@forEachIndexed
+
+            val impl = target.implementation ?: return@forEachIndexed
+            val locals = impl.registerCount - 2
+            if (locals >= 1 && impl.registerCount <= 16) {
+                val helperName = if (slot == 0) "shouldSkipInset0" else "shouldSkipInset1"
+                val first = target.getInstruction(0)
+                target.addInstructionsWithLabels(
+                    0,
+                    """
+                        invoke-static { p1, p0 }, $SLIDE_HELPER->$helperName(Landroid/view/View;I)Z
+                        move-result v0
+                        if-eqz v0, :proceed_inset_$slot
+                        return-void
+                    """.trimIndent(),
+                    ExternalLabel("proceed_inset_$slot", first),
+                )
+            }
+        }
+
+        // Wrap slide(View, float) with beginSlideFrame() / endSlideFrame() (0-arg calls, safe for all registers).
+        val retIndices = slideMethod.instructions.withIndex()
+            .filter { it.value.opcode == Opcode.RETURN_VOID }
+            .map { it.index }
+            .sortedDescending()
+        for (idx in retIndices) {
+            slideMethod.replaceInstruction(idx, "invoke-static {}, $SLIDE_HELPER->endSlideFrame()V")
+            slideMethod.addInstruction(idx + 1, "return-void")
+        }
+        slideMethod.addInstruction(0, "invoke-static {}, $SLIDE_HELPER->beginSlideFrame()V")
     }
 }
 
@@ -137,7 +329,6 @@ private fun replaceProgressDelay500To100(method: MutableMethod): String? {
     }
     if (!replaced) return null
 
-    // Find NEW_INSTANCE of the ExoPlayerProgressHandler$start$runnable$1 right above postDelayed
     for (i in postDelayedIdx - 1 downTo maxOf(0, postDelayedIdx - 10)) {
         val cand = insns[i]
         if (cand.opcode == Opcode.NEW_INSTANCE) {

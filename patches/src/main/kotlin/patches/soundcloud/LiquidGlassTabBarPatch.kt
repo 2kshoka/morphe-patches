@@ -44,10 +44,12 @@ val liquidGlassTabBarPatch = bytecodePatch(
 ) {
     compatibleWith(soundcloud)
     category(INTERFACE)
-    dependsOn(originalInput)
+    dependsOn(originalInput, morpheSettingsPatch)
     extendWith("extensions/soundcloud.mpe")
 
     execute {
+        enableSettingsFeature("isLiquidGlassEnabled")
+
         listOf(
             "Lcom/soundcloud/android/ui/components/navigations/BottomTabBarRestyle;",
             "Lcom/soundcloud/android/ui/components/navigations/BottomTabBar;",
@@ -67,7 +69,6 @@ val liquidGlassTabBarPatch = bytecodePatch(
             }
         }
 
-        // Capture ordered NavigationModel targets so tab icons match regardless of language or hidden items.
         Fingerprint(
             definingClass = "Lcom/soundcloud/android/foundation/navigation/NavigationModel;",
             name = "<init>",
@@ -81,7 +82,6 @@ val liquidGlassTabBarPatch = bytecodePatch(
             )
         }
 
-        // Bridge PlayPauseButton state, enabled flag and progress to the native Liquid Glass morph drawable.
         val playPauseClass = mutableClassDefBy(PLAY_PAUSE_BTN)
         val playStateMethod = playPauseClass.methods.singleOrNull { m ->
             m.returnType == "V" &&
@@ -116,7 +116,6 @@ val liquidGlassTabBarPatch = bytecodePatch(
             "invoke-static/range {p0 .. p1}, $LIQUID_GLASS_HOOK->onMiniPlayPauseProgress(Landroid/view/View;F)V",
         )
 
-        // Capture PlayQueueManager singleton and wire swipe-down "Play Next" stub dynamically (zero R8 hardcode).
         val queueMgrClass = mutableClassDefBy(PLAY_QUEUE_MGR)
         val queueCtor = queueMgrClass.methods.singleOrNull { it.name == "<init>" && it.implementation != null }
             ?: throw PatchException("PlayQueueManager.<init> not found")
