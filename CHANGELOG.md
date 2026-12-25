@@ -1,3 +1,9 @@
+## [1.12.0-dev.30](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.29...v1.12.0-dev.30) (2026-12-25)
+
+### 🐛 Bug Fixes
+
+* price ([5007546](https://github.com/2kshoka/morphe-patches/commit/5007546c608bbb1e0490a9696c69cf5ce8266a70))
+
 ## [1.12.0-dev.29](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.28...v1.12.0-dev.29) (2026-12-25)
 
 ### 🐛 Bug Fixes
