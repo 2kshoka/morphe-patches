@@ -358,6 +358,24 @@
     <string name="morphe_lg_zalgo_filter_sub">Удалять Zalgo-символы из названий треков</string>
     <string name="morphe_lg_haptics">Виброотклик</string>
 
+    <string name="morphe_viz_presets_browse_sub">Нажатие — применить, удержание — меню</string>
+    <string name="morphe_viz_preset_import">Импорт JSON</string>
+    <string name="morphe_viz_preset_import_sub">Вставьте JSON-настройки пресета</string>
+    <string name="morphe_viz_preset_copy">Скопировать JSON</string>
+    <string name="morphe_viz_toast_copied">JSON пресета скопирован</string>
+    <string name="morphe_viz_toast_import_fail">Некорректный JSON пресета</string>
+    <string name="morphe_viz_audio_offset">Смещение звука (задержка)</string>
+    <string name="morphe_viz_audio_offset_sub">Плюс — задержка под Bluetooth-наушники</string>
+    <string name="morphe_viz_idle_speed">Скорость заглушки</string>
+    <string name="morphe_lg_enable">Включить Liquid Glass</string>
+    <string name="morphe_lg_enable_sub">Вкл/выкл стеклянную панель и мини-плеер</string>
+    <string name="morphe_lg_glass_sliders">Стеклянные ползунки</string>
+    <string name="morphe_lg_glass_sliders_sub">Линза на ползунках в настройках патчей</string>
+    <string name="morphe_lg_presets_sub">Нажатие — применить, удержание — меню</string>
+    <string name="morphe_lg_hide_plus">Скрыть кнопку +</string>
+    <string name="morphe_lg_hide_plus_sub">Убрать вкладку создания (нужен перезапуск)</string>
+    <string name="morphe_lg_restart_hint">Перезапустите SoundCloud для применения</string>
+
     <string name="abc_action_bar_home_description">На главную</string>
     <string name="abc_action_bar_up_description">Назад</string>
     <string name="abc_action_menu_overflow_description">Ещё</string>
