@@ -173,7 +173,7 @@ public final class LiquidGlassTabBar {
 
     public static boolean isActive() {
     Controller ctrl = ACTIVE_CONTROLLER.get();
-    return ctrl != null && ctrl.attached;
+    return ctrl != null && ctrl.attached && LiquidGlassConfig.get().enabled;
     }
 
     public static void wakeMiniPlayerVisualizer() {
@@ -1667,6 +1667,7 @@ public final class LiquidGlassTabBar {
         }
 
         private void ensureBarDecorationsAttached(boolean forceReattach) {
+            if (!LiquidGlassConfig.get().enabled) return;
             boolean bgReplaced = bar.getBackground() != bgDrawable;
             if (bgReplaced) {
                 bar.setBackground(bgDrawable);
@@ -1707,6 +1708,7 @@ public final class LiquidGlassTabBar {
         }
 
         private void recoverAfterResume() {
+            if (!LiquidGlassConfig.get().enabled) return;
             if (!attached) return;
             long now = SystemClock.uptimeMillis();
             lastHardResetMs = now;
@@ -1783,13 +1785,18 @@ public final class LiquidGlassTabBar {
             try { app.unregisterActivityLifecycleCallbacks(lifecycleCallbacks); } catch (Throwable ignored) {}
         }
 
+        private Drawable origBarBg;
+
         void install() {
-            bar.setWillNotDraw(false);
-            bar.setBackground(bgDrawable);
-            bar.getOverlay().add(fgDrawable);
-            applyBarMaterialOverrides();
+            origBarBg = bar.getBackground();
             bar.addOnAttachStateChangeListener(this);
             bar.addOnLayoutChangeListener(this);
+            if (LiquidGlassConfig.get().enabled) {
+                bar.setWillNotDraw(false);
+                bar.setBackground(bgDrawable);
+                bar.getOverlay().add(fgDrawable);
+                applyBarMaterialOverrides();
+            }
             if (bar.isAttachedToWindow()) onViewAttachedToWindow(bar);
         }
 
@@ -1843,8 +1850,39 @@ public final class LiquidGlassTabBar {
         @Override
         public void onMorphePrefChanged(String key) {
             if (key == null || !key.startsWith(LiquidGlassConfig.KEY_PREFIX)) return;
+            if (LiquidGlassConfig.K_ENABLED.equals(key)) {
+                bar.post(() -> {
+                    if (!attached) return;
+                    if (!LiquidGlassConfig.get().enabled) {
+                        cancelMiniGestureTimers();
+                        clearLastDownEv();
+                        resetMiniTransform(miniGesturePage);
+                        detachMiniGestureOverlays();
+                        setLensOverflow(false);
+                        directBarCapture = false;
+                        try { bar.getOverlay().remove(fgDrawable); } catch (Throwable ignored) {}
+                        if (bar.getBackground() == bgDrawable) bar.setBackground(origBarBg);
+                        restoreAllMiniStyles();
+                        unhookWindowTouch();
+                        bar.invalidate();
+                        StandaloneMiniPlayerVisualizer.wake();
+                    } else {
+                        // панель могла стартовать выключенной, тогда наблюдатели ещё не подписаны
+                        if (registeredObserver == null) startGlass();
+                        ensureBarDecorationsAttached(true);
+                        hookWindowTouch();
+                        softRefresh();
+                        lastMiniDiscoveryMs = 0L;
+                        lastMiniSearchMs = 0L;
+                        syncTabState(true);
+                        locateAndStyleMiniPlayer();
+                        bar.invalidate();
+                    }
+                });
+                return;
+            }
             bar.post(() -> {
-                if (!attached) return;
+                if (!attached || !LiquidGlassConfig.get().enabled) return;
                 baseEffect = null;
                 capFrozenH = -1f;
                 capFrozenW = -1f;
@@ -1884,7 +1922,7 @@ public final class LiquidGlassTabBar {
                 }
                 registeredObserver = null;
                 bar.getOverlay().remove(fgDrawable);
-                if (bar.getBackground() == bgDrawable) bar.setBackground(null);
+                if (bar.getBackground() == bgDrawable) bar.setBackground(origBarBg);
             } catch (Throwable ignored) {}
             if (frameScheduled) {
                 Choreographer.getInstance().removeFrameCallback(this);
@@ -1900,6 +1938,11 @@ public final class LiquidGlassTabBar {
             if (attached) return;
             attached = true;
             MorphePrefs.addListener(this);
+            if (!LiquidGlassConfig.get().enabled) return;
+            startGlass();
+        }
+
+        private void startGlass() {
             barCaptured = false;
             boostUntilMs = SystemClock.uptimeMillis() + INSTALL_BOOST_MS;
             tabsDirty = true;
@@ -2070,6 +2113,7 @@ public final class LiquidGlassTabBar {
         }
 
         private boolean interceptWindowTouch(MotionEvent ev) {
+            if (!LiquidGlassConfig.get().enabled) return false;
             if (!attached || !bar.isShown() || bar.getWidth() <= 0) return false;
             if (directBarCapture) {
                 bar.getLocationOnScreen(tmpLoc);
@@ -2623,6 +2667,7 @@ public final class LiquidGlassTabBar {
         }
 
         private void syncTabState(boolean snap) {
+            if (!LiquidGlassConfig.get().enabled) return;
             long nowMs = SystemClock.uptimeMillis();
             if (!snap && !tabsDirty && !trackingTouch && (nowMs - lastTabScanMs) < TAB_RESCAN_INTERVAL_MS) return;
             tabsDirty = false;
@@ -3230,6 +3275,7 @@ public final class LiquidGlassTabBar {
 
         @Override
         public boolean onPreDraw() {
+            if (!LiquidGlassConfig.get().enabled) return true;
             if (capturing || !attached) return true;
             try {
                 long now = SystemClock.uptimeMillis();
@@ -3687,7 +3733,10 @@ public final class LiquidGlassTabBar {
                     pullGlowPaint.setColor(Color.argb(glowAlpha, 255, 255, 255));
                     canvas.drawRoundRect(rect, radius, radius, pullGlowPaint);
                 }
-                if (lg.miniVisualizer && !isMiniVisualizerBlocked() && visualizer.draw(canvas, page, rect, radius, density)) page.postInvalidateOnAnimation();
+                if (VisualizerConfig.get().enabled && !isMiniVisualizerBlocked()
+                        && visualizer.draw(canvas, page, rect, radius, density)) {
+                    page.postInvalidateOnAnimation();
+                }
                 miniBloom.draw(canvas, rect, radius, dpf(1f + 0.35f * pullGlow), (0.78f + 0.22f * pullGlow) * lg.rimAlpha, -45f);
             }
 
@@ -3897,9 +3946,10 @@ public final class LiquidGlassTabBar {
                         pillCombinedNode.endRecording();
                     }
 
-                    if (pressProgress > 0.01f && pillDispersionShader != null) {
-                        float pRefH = dpf(REFRACTION_DP * 0.45f) * pressProgress;
-                        float pRefA = dpf(REFRACTION_DP * 0.62f) * pressProgress;
+                    if (pressProgress > 0.01f && pillDispersionShader != null
+                            && (lg.refractionDp > 0.5f || lg.dispersion > 0.01f)) {
+                        float pRefH = dpf(lg.refractionDp * 0.45f) * pressProgress;
+                        float pRefA = dpf(lg.refractionDp * 0.62f) * pressProgress;
                         pillRadii[0] = pillRadii[1] = pillRadii[2] = pillRadii[3] = pillRadius;
                         pillDispersionShader.setFloatUniform("size", pillRect.width(), pillRect.height());
                         pillDispersionShader.setFloatUniform("offset", -pillRect.left, -(pillRect.top + padTop));

@@ -3,19 +3,29 @@ package nl.johninnl.soundcloud;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONObject;
+
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
- * Immutable snapshot configuration and presets for LiquidGlassTabBar.
- * Zero per-frame SharedPreferences lookups during rendering.
+ * Immutable snapshot configuration and plain JSON presets for LiquidGlassTabBar.
  */
 @SuppressWarnings("unused")
 public final class LiquidGlassConfig {
 
     public static final String KEY_PREFIX = "lg_";
 
-    // Optics (shared by tab bar, mini-player capsule & lens)
+    // Master & UI switches
+    public static final String K_ENABLED = "lg_enabled";
+    public static final String K_GLASS_SLIDERS = "lg_glass_sliders";
+    public static final String K_HIDE_PLUS_ICON = "lg_hide_plus_icon";
+
+    // Optics
     public static final String K_TRANSPARENCY = "lg_transparency_pct";      // 0..100
     public static final String K_BLUR_DP = "lg_blur_dp";                    // 0..24
-    public static final String K_SATURATION = "lg_saturation";              // 0.5..2.5
+    public static final String K_SATURATION = "lg_saturation";              // 0.25..2.5
     public static final String K_REFRACTION_DP = "lg_refraction_dp";        // 0..56
     public static final String K_MINI_REFR_SCALE = "lg_mini_refr_scale";    // 0..1.5
     public static final String K_DISPERSION = "lg_dispersion";              // 0..3.0
@@ -26,7 +36,7 @@ public final class LiquidGlassConfig {
 
     // Tab bar & lens
     public static final String K_CAPSULE_MARGIN = "lg_capsule_margin_dp";   // 4..32
-    public static final String K_ICON_SIZE = "lg_icon_size_dp";             // 18..36
+    public static final String K_ICON_SIZE = "lg_icon_size_dp";             // 24..32
     public static final String K_SHOW_PLUS_CHIP = "lg_show_plus_chip";
     public static final String K_LENS_HIGHLIGHT = "lg_lens_highlight";
     public static final String K_LENS_PRESS_SCALE = "lg_lens_press_scale";  // 1.05..1.65
@@ -41,6 +51,9 @@ public final class LiquidGlassConfig {
     public static final String K_ACCENT_CONTROLS = "lg_accent_controls";
     public static final String K_ZALGO_FILTER = "lg_zalgo_filter";
     public static final String K_HAPTICS = "lg_haptics";
+
+    // User presets JSON map
+    public static final String K_USER_PRESETS = "lg_user_presets";
 
     // Built-in preset IDs
     public static final String PRESET_DEFAULT = "default";
@@ -66,8 +79,17 @@ public final class LiquidGlassConfig {
     private LiquidGlassConfig() {
     }
 
+    /** Called directly from patched NavigationTargetsProvider. */
+    public static boolean shouldHidePlusIcon() {
+        return MorphePrefs.getBoolean(K_HIDE_PLUS_ICON, false);
+    }
+
     public static final class Snapshot {
         public final int version;
+        public final boolean enabled;
+        public final boolean glassSliders;
+        public final boolean hidePlusIcon;
+
         public final float transparencyPct;
         public final float blurDp;
         public final float saturation;
@@ -98,6 +120,10 @@ public final class LiquidGlassConfig {
         Snapshot(int version, SharedPreferences p) {
             this.version = version;
             if (p == null) {
+                enabled = true;
+                glassSliders = true;
+                hidePlusIcon = false;
+
                 transparencyPct = 54f;
                 blurDp = 6.0f;
                 saturation = 1.45f;
@@ -126,9 +152,13 @@ public final class LiquidGlassConfig {
                 haptics = true;
                 return;
             }
+            enabled = p.getBoolean(K_ENABLED, true);
+            glassSliders = p.getBoolean(K_GLASS_SLIDERS, true);
+            hidePlusIcon = p.getBoolean(K_HIDE_PLUS_ICON, false);
+
             transparencyPct = clamp(p.getFloat(K_TRANSPARENCY, 54f), 0f, 100f);
             blurDp = clamp(p.getFloat(K_BLUR_DP, 6.0f), 0f, 24f);
-            saturation = clamp(p.getFloat(K_SATURATION, 1.45f), 0.5f, 2.5f);
+            saturation = clamp(p.getFloat(K_SATURATION, 1.45f), 0.25f, 2.5f);
             refractionDp = clamp(p.getFloat(K_REFRACTION_DP, 28f), 0f, 56f);
             miniRefractionScale = clamp(p.getFloat(K_MINI_REFR_SCALE, 0.72f), 0f, 1.5f);
             dispersion = clamp(p.getFloat(K_DISPERSION, 1.15f), 0f, 3.0f);
@@ -138,7 +168,7 @@ public final class LiquidGlassConfig {
             sheenEnabled = p.getBoolean(K_SHEEN, true);
 
             capsuleMarginDp = clamp(p.getFloat(K_CAPSULE_MARGIN, 14f), 4f, 32f);
-            iconSizeDp = clamp(p.getFloat(K_ICON_SIZE, 27f), 18f, 36f);
+            iconSizeDp = clamp(p.getFloat(K_ICON_SIZE, 27f), 24f, 32f);
             showPlusChip = p.getBoolean(K_SHOW_PLUS_CHIP, true);
             lensHighlight = p.getBoolean(K_LENS_HIGHLIGHT, true);
             lensPressScale = clamp(p.getFloat(K_LENS_PRESS_SCALE, 78f / 56f), 1.05f, 1.65f);
@@ -195,100 +225,214 @@ public final class LiquidGlassConfig {
         return PatchStrings.get(ctx, "morphe_lg_preset_default", "Classic Glass");
     }
 
+    public static JSONObject buildPresetJson(String id) {
+        JSONObject o = new JSONObject();
+        try {
+            if (PRESET_CRYSTAL.equals(id)) {
+                o.put("transparency_pct", 74.0);
+                o.put("blur_dp", 2.5);
+                o.put("saturation", 1.25);
+                o.put("refraction_dp", 36.0);
+                o.put("mini_refr_scale", 0.85);
+                o.put("dispersion", 1.65);
+                o.put("lens_disp_scale", 1.2);
+                o.put("depth_effect", 0.35);
+                o.put("rim_alpha", 1.25);
+                o.put("sheen_enabled", true);
+                o.put("show_plus_chip", true);
+            } else if (PRESET_FROSTED.equals(id)) {
+                o.put("transparency_pct", 34.0);
+                o.put("blur_dp", 14.0);
+                o.put("saturation", 1.60);
+                o.put("refraction_dp", 18.0);
+                o.put("mini_refr_scale", 0.65);
+                o.put("dispersion", 0.55);
+                o.put("lens_disp_scale", 0.8);
+                o.put("depth_effect", 0.0);
+                o.put("rim_alpha", 0.85);
+                o.put("sheen_enabled", true);
+                o.put("show_plus_chip", true);
+            } else if (PRESET_PRISM.equals(id)) {
+                o.put("transparency_pct", 58.0);
+                o.put("blur_dp", 5.0);
+                o.put("saturation", 1.80);
+                o.put("refraction_dp", 40.0);
+                o.put("mini_refr_scale", 0.90);
+                o.put("dispersion", 2.40);
+                o.put("lens_disp_scale", 1.45);
+                o.put("depth_effect", 0.60);
+                o.put("rim_alpha", 1.30);
+                o.put("sheen_enabled", true);
+                o.put("show_plus_chip", true);
+            } else if (PRESET_SMOKE.equals(id)) {
+                o.put("transparency_pct", 22.0);
+                o.put("blur_dp", 10.0);
+                o.put("saturation", 1.20);
+                o.put("refraction_dp", 16.0);
+                o.put("mini_refr_scale", 0.60);
+                o.put("dispersion", 0.40);
+                o.put("lens_disp_scale", 0.65);
+                o.put("depth_effect", 0.0);
+                o.put("rim_alpha", 0.65);
+                o.put("sheen_enabled", true);
+                o.put("show_plus_chip", true);
+            } else if (PRESET_MINIMAL.equals(id)) {
+                o.put("transparency_pct", 64.0);
+                o.put("blur_dp", 4.0);
+                o.put("saturation", 1.15);
+                o.put("refraction_dp", 0.0);
+                o.put("mini_refr_scale", 0.0);
+                o.put("dispersion", 0.0);
+                o.put("lens_disp_scale", 0.0);
+                o.put("depth_effect", 0.0);
+                o.put("rim_alpha", 0.55);
+                o.put("sheen_enabled", false);
+                o.put("show_plus_chip", false);
+            } else {
+                o.put("transparency_pct", 54.0);
+                o.put("blur_dp", 6.0);
+                o.put("saturation", 1.45);
+                o.put("refraction_dp", 28.0);
+                o.put("mini_refr_scale", 0.72);
+                o.put("dispersion", 1.15);
+                o.put("lens_disp_scale", 1.0);
+                o.put("depth_effect", 0.0);
+                o.put("rim_alpha", 1.0);
+                o.put("sheen_enabled", true);
+                o.put("capsule_margin_dp", 14.0);
+                o.put("icon_size_dp", 27.0);
+                o.put("show_plus_chip", true);
+                o.put("lens_highlight", true);
+                o.put("lens_press_scale", 78.0 / 56.0);
+                o.put("mini_hide_follow", true);
+                o.put("mini_swipe_next", true);
+                o.put("mini_long_press", true);
+                o.put("mini_pull_glow", true);
+                o.put("play_ring_glow", true);
+                o.put("accent_controls", false);
+                o.put("zalgo_filter", true);
+                o.put("haptics", true);
+            }
+        } catch (Throwable ignored) {
+        }
+        return o;
+    }
+
+    public static JSONObject snapshotToPresetJson(Snapshot s) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("transparency_pct", s.transparencyPct);
+            o.put("blur_dp", s.blurDp);
+            o.put("saturation", s.saturation);
+            o.put("refraction_dp", s.refractionDp);
+            o.put("mini_refr_scale", s.miniRefractionScale);
+            o.put("dispersion", s.dispersion);
+            o.put("lens_disp_scale", s.lensDispersionScale);
+            o.put("depth_effect", s.depthEffect);
+            o.put("rim_alpha", s.rimAlpha);
+            o.put("sheen_enabled", s.sheenEnabled);
+            o.put("capsule_margin_dp", s.capsuleMarginDp);
+            o.put("icon_size_dp", s.iconSizeDp);
+            o.put("show_plus_chip", s.showPlusChip);
+            o.put("lens_highlight", s.lensHighlight);
+            o.put("lens_press_scale", s.lensPressScale);
+            o.put("mini_hide_follow", s.miniHideFollow);
+            o.put("mini_swipe_next", s.miniSwipeNext);
+            o.put("mini_long_press", s.miniLongPressMenu);
+            o.put("mini_pull_glow", s.miniPullGlow);
+            o.put("play_ring_glow", s.playRingGlow);
+            o.put("accent_controls", s.accentControls);
+            o.put("zalgo_filter", s.zalgoFilter);
+            o.put("haptics", s.haptics);
+        } catch (Throwable ignored) {
+        }
+        return o;
+    }
+
     public static void applyPreset(String id) {
+        applyPresetJson(buildPresetJson(id));
+    }
+
+    public static void applyPresetJson(JSONObject incoming) {
         SharedPreferences p = MorphePrefs.raw();
         if (p == null) return;
-        SharedPreferences.Editor ed = p.edit();
-        if (PRESET_CRYSTAL.equals(id)) {
-            ed.putFloat(K_TRANSPARENCY, 74f);
-            ed.putFloat(K_BLUR_DP, 2.5f);
-            ed.putFloat(K_SATURATION, 1.25f);
-            ed.putFloat(K_REFRACTION_DP, 36f);
-            ed.putFloat(K_MINI_REFR_SCALE, 0.85f);
-            ed.putFloat(K_DISPERSION, 1.65f);
-            ed.putFloat(K_LENS_DISP_SCALE, 1.2f);
-            ed.putFloat(K_DEPTH_EFFECT, 0.35f);
-            ed.putFloat(K_RIM_ALPHA, 1.25f);
-            ed.putBoolean(K_SHEEN, true);
-            ed.putBoolean(K_SHOW_PLUS_CHIP, true);
-        } else if (PRESET_FROSTED.equals(id)) {
-            ed.putFloat(K_TRANSPARENCY, 34f);
-            ed.putFloat(K_BLUR_DP, 14f);
-            ed.putFloat(K_SATURATION, 1.60f);
-            ed.putFloat(K_REFRACTION_DP, 18f);
-            ed.putFloat(K_MINI_REFR_SCALE, 0.65f);
-            ed.putFloat(K_DISPERSION, 0.55f);
-            ed.putFloat(K_LENS_DISP_SCALE, 0.8f);
-            ed.putFloat(K_DEPTH_EFFECT, 0f);
-            ed.putFloat(K_RIM_ALPHA, 0.85f);
-            ed.putBoolean(K_SHEEN, true);
-            ed.putBoolean(K_SHOW_PLUS_CHIP, true);
-        } else if (PRESET_PRISM.equals(id)) {
-            ed.putFloat(K_TRANSPARENCY, 58f);
-            ed.putFloat(K_BLUR_DP, 5f);
-            ed.putFloat(K_SATURATION, 1.80f);
-            ed.putFloat(K_REFRACTION_DP, 40f);
-            ed.putFloat(K_MINI_REFR_SCALE, 0.90f);
-            ed.putFloat(K_DISPERSION, 2.40f);
-            ed.putFloat(K_LENS_DISP_SCALE, 1.45f);
-            ed.putFloat(K_DEPTH_EFFECT, 0.60f);
-            ed.putFloat(K_RIM_ALPHA, 1.30f);
-            ed.putBoolean(K_SHEEN, true);
-            ed.putBoolean(K_SHOW_PLUS_CHIP, true);
-        } else if (PRESET_SMOKE.equals(id)) {
-            ed.putFloat(K_TRANSPARENCY, 22f);
-            ed.putFloat(K_BLUR_DP, 10f);
-            ed.putFloat(K_SATURATION, 1.20f);
-            ed.putFloat(K_REFRACTION_DP, 16f);
-            ed.putFloat(K_MINI_REFR_SCALE, 0.60f);
-            ed.putFloat(K_DISPERSION, 0.40f);
-            ed.putFloat(K_LENS_DISP_SCALE, 0.65f);
-            ed.putFloat(K_DEPTH_EFFECT, 0f);
-            ed.putFloat(K_RIM_ALPHA, 0.65f);
-            ed.putBoolean(K_SHEEN, true);
-            ed.putBoolean(K_SHOW_PLUS_CHIP, true);
-        } else if (PRESET_MINIMAL.equals(id)) {
-            ed.putFloat(K_TRANSPARENCY, 64f);
-            ed.putFloat(K_BLUR_DP, 4f);
-            ed.putFloat(K_SATURATION, 1.15f);
-            ed.putFloat(K_REFRACTION_DP, 0f);
-            ed.putFloat(K_MINI_REFR_SCALE, 0f);
-            ed.putFloat(K_DISPERSION, 0f);
-            ed.putFloat(K_LENS_DISP_SCALE, 0f);
-            ed.putFloat(K_DEPTH_EFFECT, 0f);
-            ed.putFloat(K_RIM_ALPHA, 0.55f);
-            ed.putBoolean(K_SHEEN, false);
-            ed.putBoolean(K_SHOW_PLUS_CHIP, false);
-        } else {
-            // Classic original constants
-            ed.putFloat(K_TRANSPARENCY, 54f);
-            ed.putFloat(K_BLUR_DP, 6.0f);
-            ed.putFloat(K_SATURATION, 1.45f);
-            ed.putFloat(K_REFRACTION_DP, 28f);
-            ed.putFloat(K_MINI_REFR_SCALE, 0.72f);
-            ed.putFloat(K_DISPERSION, 1.15f);
-            ed.putFloat(K_LENS_DISP_SCALE, 1.0f);
-            ed.putFloat(K_DEPTH_EFFECT, 0f);
-            ed.putFloat(K_RIM_ALPHA, 1.0f);
-            ed.putBoolean(K_SHEEN, true);
-            ed.putFloat(K_CAPSULE_MARGIN, 14f);
-            ed.putFloat(K_ICON_SIZE, 27f);
-            ed.putBoolean(K_SHOW_PLUS_CHIP, true);
-            ed.putBoolean(K_LENS_HIGHLIGHT, true);
-            ed.putFloat(K_LENS_PRESS_SCALE, 78f / 56f);
-            ed.putBoolean(K_MINI_HIDE_FOLLOW, true);
-            ed.putBoolean(K_MINI_VISUALIZER, true);
-            ed.putBoolean(K_MINI_SWIPE_NEXT, true);
-            ed.putBoolean(K_MINI_LONG_PRESS, true);
-            ed.putBoolean(K_MINI_PULL_GLOW, true);
-            ed.putBoolean(K_PLAY_RING_GLOW, true);
-            ed.putBoolean(K_ACCENT_CONTROLS, false);
-            ed.putBoolean(K_ZALGO_FILTER, true);
-            ed.putBoolean(K_HAPTICS, true);
+        JSONObject base = buildPresetJson(PRESET_DEFAULT);
+        if (incoming != null) {
+            Iterator<String> it = incoming.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (!incoming.isNull(k)) {
+                    try {
+                        base.put(k, incoming.get(k));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
         }
+        SharedPreferences.Editor ed = p.edit();
+        ed.putFloat(K_TRANSPARENCY, VisualizerConfig.optFloat(base, "transparency_pct", 54f, 0f, 100f));
+        ed.putFloat(K_BLUR_DP, VisualizerConfig.optFloat(base, "blur_dp", 6.0f, 0f, 24f));
+        ed.putFloat(K_SATURATION, VisualizerConfig.optFloat(base, "saturation", 1.45f, 0.25f, 2.5f));
+        ed.putFloat(K_REFRACTION_DP, VisualizerConfig.optFloat(base, "refraction_dp", 28f, 0f, 56f));
+        ed.putFloat(K_MINI_REFR_SCALE, VisualizerConfig.optFloat(base, "mini_refr_scale", 0.72f, 0f, 1.5f));
+        ed.putFloat(K_DISPERSION, VisualizerConfig.optFloat(base, "dispersion", 1.15f, 0f, 3.0f));
+        ed.putFloat(K_LENS_DISP_SCALE, VisualizerConfig.optFloat(base, "lens_disp_scale", 1.0f, 0f, 2.0f));
+        ed.putFloat(K_DEPTH_EFFECT, VisualizerConfig.optFloat(base, "depth_effect", 0f, 0f, 1.5f));
+        ed.putFloat(K_RIM_ALPHA, VisualizerConfig.optFloat(base, "rim_alpha", 1.0f, 0f, 1.5f));
+        ed.putBoolean(K_SHEEN, base.optBoolean("sheen_enabled", true));
+        ed.putFloat(K_CAPSULE_MARGIN, VisualizerConfig.optFloat(base, "capsule_margin_dp", 14f, 4f, 32f));
+        ed.putFloat(K_ICON_SIZE, VisualizerConfig.optFloat(base, "icon_size_dp", 27f, 24f, 32f));
+        ed.putBoolean(K_SHOW_PLUS_CHIP, base.optBoolean("show_plus_chip", true));
+        ed.putBoolean(K_LENS_HIGHLIGHT, base.optBoolean("lens_highlight", true));
+        ed.putFloat(K_LENS_PRESS_SCALE, VisualizerConfig.optFloat(base, "lens_press_scale", 78f / 56f, 1.05f, 1.65f));
+        ed.putBoolean(K_MINI_HIDE_FOLLOW, base.optBoolean("mini_hide_follow", true));
+        ed.putBoolean(K_MINI_SWIPE_NEXT, base.optBoolean("mini_swipe_next", true));
+        ed.putBoolean(K_MINI_LONG_PRESS, base.optBoolean("mini_long_press", true));
+        ed.putBoolean(K_MINI_PULL_GLOW, base.optBoolean("mini_pull_glow", true));
+        ed.putBoolean(K_PLAY_RING_GLOW, base.optBoolean("play_ring_glow", true));
+        ed.putBoolean(K_ACCENT_CONTROLS, base.optBoolean("accent_controls", false));
+        ed.putBoolean(K_ZALGO_FILTER, base.optBoolean("zalgo_filter", true));
+        ed.putBoolean(K_HAPTICS, base.optBoolean("haptics", true));
         ed.apply();
         reload();
         MorphePrefs.notifyChanged(K_TRANSPARENCY);
+    }
+
+    public static Map<String, JSONObject> loadUserPresets() {
+        Map<String, JSONObject> map = new LinkedHashMap<>();
+        String raw = MorphePrefs.getString(K_USER_PRESETS, "{}");
+        try {
+            JSONObject root = new JSONObject(raw);
+            Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                if (!root.isNull(k)) {
+                    JSONObject obj = root.optJSONObject(k);
+                    if (obj != null) map.put(k, obj);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return map;
+    }
+
+    public static void saveUserPresets(Map<String, JSONObject> map) {
+        JSONObject root = new JSONObject();
+        try {
+            for (Map.Entry<String, JSONObject> e : map.entrySet()) {
+                root.put(e.getKey(), e.getValue());
+            }
+        } catch (Throwable ignored) {
+        }
+        MorphePrefs.putString(K_USER_PRESETS, root.toString());
+    }
+
+    public static String exportPresetJson(String name, JSONObject settings) throws Exception {
+        return VisualizerConfig.exportPresetJson(name, settings);
+    }
+
+    public static VisualizerConfig.DecodedPreset parsePresetJson(String raw) throws Exception {
+        return VisualizerConfig.parsePresetJson(raw);
     }
 
     private static float clamp(float v, float min, float max) {

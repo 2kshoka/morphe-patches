@@ -1,6 +1,7 @@
 package nl.johninnl.soundcloud;
 
-import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.BlendMode;
 import android.graphics.Canvas;
@@ -29,9 +30,17 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
 /**
- * Liquid Glass settings screen with presets and an interactive live AGSL preview
- * (drag across the mock tabs to inspect refraction, RGB dispersion and spring lens physics).
+ * Liquid Glass settings screen with presets (plain JSON, tap to apply, long-press for menu,
+ * delete button on user presets), smooth slider gliding on preset apply, and interactive
+ * live AGSL preview.
  */
 final class LiquidGlassSettingsPage {
 
@@ -75,7 +84,6 @@ final class LiquidGlassSettingsPage {
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
 
-        // Sticky interactive AGSL Liquid Glass preview
         LinearLayout previewCard = host.makeCard();
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -110,7 +118,7 @@ final class LiquidGlassSettingsPage {
         scroll = new ScrollView(ctx);
         list = new LinearLayout(ctx);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(host.dp(14), 0, host.dp(14), host.dp(32));
+        list.setPadding(host.dp(14), 0, host.dp(14), host.dp(32) + host.bottomInsetPx);
         scroll.addView(list);
 
         root.addView(scroll, new LinearLayout.LayoutParams(
@@ -124,24 +132,53 @@ final class LiquidGlassSettingsPage {
     private void rebuildSections(boolean preserveScroll, boolean animateCards) {
         final int savedY = preserveScroll ? scroll.getScrollY() : 0;
         list.removeAllViews();
+        host.clearBindings();
 
         LiquidGlassConfig.Snapshot lg = LiquidGlassConfig.get();
         int idx = 0;
+
+        // ── General ──
+        LinearLayout genCard = host.makeCard();
+        host.addSwitchRow(genCard, LiquidGlassConfig.K_ENABLED,
+                s("morphe_lg_enable", "Enable Liquid Glass"),
+                s("morphe_lg_enable_sub", "Turn glass tab bar and mini-player on or off"),
+                lg.enabled,
+                on -> {
+                    MorphePrefs.putBoolean(LiquidGlassConfig.K_ENABLED, on);
+                    if (preview != null) preview.onConfigChanged();
+                }, true);
+        host.addSwitchRow(genCard, LiquidGlassConfig.K_GLASS_SLIDERS,
+                s("morphe_lg_glass_sliders", "Glass sliders"),
+                s("morphe_lg_glass_sliders_sub", "Use frosted lens thumbs inside Patch settings"),
+                lg.glassSliders,
+                on -> {
+                    MorphePrefs.putBoolean(LiquidGlassConfig.K_GLASS_SLIDERS, on);
+                    rebuildSections(true, false);
+                }, false);
+        list.addView(genCard);
+        if (animateCards) host.staggerAppear(genCard, idx++);
 
         // ── Presets ──
         host.addSectionTitle(list, s("morphe_viz_section_presets", "Presets"));
         LinearLayout presetCard = host.makeCard();
         host.addNavRow(presetCard,
                 s("morphe_viz_presets_browse", "Presets"),
-                s("morphe_lg_presets_sub", "Glass clarity & refraction looks"),
+                s("morphe_lg_presets_sub", "Tap to apply, hold for options"),
                 this::showPresetsDialog, true);
+        host.addNavRow(presetCard,
+                s("morphe_viz_preset_save", "Save current look"),
+                null,
+                this::showSavePresetDialog, true);
+        host.addNavRow(presetCard,
+                s("morphe_viz_preset_import", "Import JSON"),
+                s("morphe_viz_preset_import_sub", "Paste preset JSON settings"),
+                this::showImportPresetDialog, true);
         host.addNavRow(presetCard,
                 s("morphe_viz_reset_defaults", "Reset to defaults"),
                 null,
                 () -> {
-                    LiquidGlassConfig.applyPreset(LiquidGlassConfig.PRESET_DEFAULT);
+                    applyPresetSmooth(LiquidGlassConfig.buildPresetJson(LiquidGlassConfig.PRESET_DEFAULT));
                     host.toast(s("morphe_lg_toast_reset", "Liquid Glass settings reset"));
-                    rebuildSections(true, false);
                 }, false);
         list.addView(presetCard);
         if (animateCards) host.staggerAppear(presetCard, idx++);
@@ -149,61 +186,61 @@ final class LiquidGlassSettingsPage {
         // ── Glass Optics ──
         host.addSectionTitle(list, s("morphe_lg_section_optics", "Glass optics"));
         LinearLayout optCard = host.makeCard();
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_TRANSPARENCY,
                 s("morphe_lg_transparency", "Transparency"),
                 null,
                 0f, 100f, 1f, 0f, 100f,
                 lg.transparencyPct, "%.0f%%",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_TRANSPARENCY, v), true);
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_BLUR_DP,
                 s("morphe_lg_blur", "Backdrop blur"),
                 null,
                 0f, 24f, 0.5f, 0f, 32f,
                 lg.blurDp, "%.1f dp",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_BLUR_DP, v), true);
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_SATURATION,
                 s("morphe_lg_saturation", "Backdrop saturation"),
                 null,
-                0.5f, 2.5f, 0.05f, 0f, 3.0f,
+                0.25f, 2.5f, 0.05f, 0f, 3.0f,
                 lg.saturation, "%.2f",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_SATURATION, v), true);
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_REFRACTION_DP,
                 s("morphe_lg_refraction", "Refraction depth"),
                 s("morphe_lg_refraction_sub", "Edge lens distortion (Android 13+)"),
                 0f, 56f, 1f, 0f, 80f,
                 lg.refractionDp, "%.0f dp",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_REFRACTION_DP, v), true);
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_MINI_REFR_SCALE,
                 s("morphe_lg_mini_refr_scale", "Mini-player refraction"),
                 s("morphe_lg_mini_refr_scale_sub", "Ratio relative to the tab bar"),
                 0f, 1.5f, 0.05f, 0f, 2.0f,
                 lg.miniRefractionScale, "%.2f\u00D7",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_MINI_REFR_SCALE, v), true);
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_DISPERSION,
                 s("morphe_lg_dispersion", "RGB dispersion"),
                 s("morphe_lg_dispersion_sub", "Chromatic prism edge split"),
                 0f, 3.0f, 0.05f, 0f, 4.0f,
                 lg.dispersion, "%.2f",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_DISPERSION, v), true);
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_LENS_DISP_SCALE,
                 s("morphe_lg_lens_disp_scale", "Active lens dispersion"),
                 null,
                 0f, 2.0f, 0.05f, 0f, 3.0f,
                 lg.lensDispersionScale, "%.2f\u00D7",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_LENS_DISP_SCALE, v), true);
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_DEPTH_EFFECT,
                 s("morphe_lg_depth", "Depth bulge"),
                 s("morphe_lg_depth_sub", "Curved surface magnification"),
                 0f, 1.5f, 0.05f, 0f, 2.0f,
                 lg.depthEffect, "%.2f",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_DEPTH_EFFECT, v), true);
-        host.addSliderRow(optCard,
+        host.addSliderRow(optCard, LiquidGlassConfig.K_RIM_ALPHA,
                 s("morphe_lg_rim_alpha", "Edge rim highlight"),
                 null,
                 0f, 150f, 5f, 0f, 200f,
                 lg.rimAlpha * 100f, "%.0f%%",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_RIM_ALPHA, v / 100f), true);
-        host.addSwitchRow(optCard,
+        host.addSwitchRow(optCard, LiquidGlassConfig.K_SHEEN,
                 s("morphe_lg_sheen", "Glass sheen"),
                 s("morphe_lg_sheen_sub", "Soft top-to-bottom glossy reflection"),
                 lg.sheenEnabled,
@@ -214,30 +251,39 @@ final class LiquidGlassSettingsPage {
         // ── Tab Bar & Lens ──
         host.addSectionTitle(list, s("morphe_lg_section_bar", "Tab bar & lens"));
         LinearLayout barCard = host.makeCard();
-        host.addSliderRow(barCard,
+        host.addSliderRow(barCard, LiquidGlassConfig.K_CAPSULE_MARGIN,
                 s("morphe_lg_margin", "Side margin"),
                 null,
                 4f, 32f, 1f, 0f, 48f,
                 lg.capsuleMarginDp, "%.0f dp",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_CAPSULE_MARGIN, v), true);
-        host.addSliderRow(barCard,
+        host.addSliderRow(barCard, LiquidGlassConfig.K_ICON_SIZE,
                 s("morphe_lg_icon_size", "Icon size"),
                 null,
-                18f, 36f, 1f, 14f, 44f,
+                24f, 32f, 1f, 24f, 32f,
                 lg.iconSizeDp, "%.0f dp",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_ICON_SIZE, v), true);
-        host.addSwitchRow(barCard,
+        host.addSwitchRow(barCard, LiquidGlassConfig.K_HIDE_PLUS_ICON,
+                s("morphe_lg_hide_plus", "Hide + button"),
+                s("morphe_lg_hide_plus_sub", "Remove Create/Upload tab (restart app to apply)"),
+                lg.hidePlusIcon,
+                on -> {
+                    MorphePrefs.putBoolean(LiquidGlassConfig.K_HIDE_PLUS_ICON, on);
+                    host.toast(s("morphe_lg_restart_hint", "Restart SoundCloud to apply"));
+                    if (preview != null) preview.onConfigChanged();
+                }, true);
+        host.addSwitchRow(barCard, LiquidGlassConfig.K_SHOW_PLUS_CHIP,
                 s("morphe_lg_plus_chip", "Frosted + button pill"),
                 s("morphe_lg_plus_chip_sub", "Glass pill background behind the + icon"),
                 lg.showPlusChip,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_SHOW_PLUS_CHIP, on), true);
-        host.addSliderRow(barCard,
+        host.addSliderRow(barCard, LiquidGlassConfig.K_LENS_PRESS_SCALE,
                 s("morphe_lg_lens_scale", "Lens press scale"),
                 s("morphe_lg_lens_scale_sub", "How much the active lens expands"),
                 1.05f, 1.65f, 0.02f, 1.0f, 2.0f,
                 lg.lensPressScale, "%.2f\u00D7",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_LENS_PRESS_SCALE, v), true);
-        host.addSwitchRow(barCard,
+        host.addSwitchRow(barCard, LiquidGlassConfig.K_LENS_HIGHLIGHT,
                 s("morphe_lg_lens_highlight", "Touch highlight glow"),
                 s("morphe_lg_lens_highlight_sub", "Radial glow under finger inside the bar"),
                 lg.lensHighlight,
@@ -248,74 +294,176 @@ final class LiquidGlassSettingsPage {
         // ── Mini-player & Gestures ──
         host.addSectionTitle(list, s("morphe_lg_section_mini", "Mini-player & gestures"));
         LinearLayout miniCard = host.makeCard();
-        host.addSwitchRow(miniCard,
-                s("morphe_lg_mini_viz", "Mini-player visualizer"),
-                s("morphe_lg_mini_viz_sub", "Draw spectrum inside the glass mini-player"),
-                lg.miniVisualizer,
-                on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_MINI_VISUALIZER, on), true);
-        host.addSwitchRow(miniCard,
+        host.addSwitchRow(miniCard, LiquidGlassConfig.K_MINI_HIDE_FOLLOW,
                 s("morphe_lg_hide_follow", "Hide Follow button"),
                 s("morphe_lg_hide_follow_sub", "More room for track title on the mini-player"),
                 lg.miniHideFollow,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_MINI_HIDE_FOLLOW, on), true);
-        host.addSwitchRow(miniCard,
+        host.addSwitchRow(miniCard, LiquidGlassConfig.K_MINI_SWIPE_NEXT,
                 s("morphe_lg_swipe_next", "Swipe down: Play next"),
                 s("morphe_lg_swipe_next_sub", "Pull mini-player down to queue the track next"),
                 lg.miniSwipeNext,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_MINI_SWIPE_NEXT, on), true);
-        host.addSwitchRow(miniCard,
+        host.addSwitchRow(miniCard, LiquidGlassConfig.K_MINI_LONG_PRESS,
                 s("morphe_lg_long_press", "Long press: Track menu"),
                 s("morphe_lg_long_press_sub", "Hold mini-player to open track actions"),
                 lg.miniLongPressMenu,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_MINI_LONG_PRESS, on), true);
-        host.addSwitchRow(miniCard,
+        host.addSwitchRow(miniCard, LiquidGlassConfig.K_MINI_PULL_GLOW,
                 s("morphe_lg_pull_glow", "Pull-down glow"),
                 s("morphe_lg_pull_glow_sub", "Additive glass shimmer while pulling down"),
                 lg.miniPullGlow,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_MINI_PULL_GLOW, on), true);
-        host.addSwitchRow(miniCard,
+        host.addSwitchRow(miniCard, LiquidGlassConfig.K_PLAY_RING_GLOW,
                 s("morphe_lg_play_ring_glow", "Play ring glow"),
                 null,
                 lg.playRingGlow,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_PLAY_RING_GLOW, on), true);
-        host.addSwitchRow(miniCard,
+        host.addSwitchRow(miniCard, LiquidGlassConfig.K_ACCENT_CONTROLS,
                 s("morphe_lg_accent_controls", "Theme accent controls"),
                 s("morphe_lg_accent_controls_sub", "Sync play ring & heart with Theme patch / Monet"),
                 lg.accentControls,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_ACCENT_CONTROLS, on), true);
-        host.addSwitchRow(miniCard,
+        host.addSwitchRow(miniCard, LiquidGlassConfig.K_ZALGO_FILTER,
                 s("morphe_lg_zalgo_filter", "Clean glitch text"),
                 s("morphe_lg_zalgo_filter_sub", "Strip Zalgo combining marks in titles"),
                 lg.zalgoFilter,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_ZALGO_FILTER, on), true);
-        host.addSwitchRow(miniCard,
+        host.addSwitchRow(miniCard, LiquidGlassConfig.K_HAPTICS,
                 s("morphe_lg_haptics", "Haptic feedback"),
                 null,
                 lg.haptics,
                 on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_HAPTICS, on), false);
         list.addView(miniCard);
-        if (animateCards) host.staggerAppear(list.getChildAt(list.getChildCount() - 1), idx);
+        if (animateCards) host.staggerAppear(miniCard, idx);
 
         if (preserveScroll) {
             scroll.post(() -> scroll.scrollTo(0, savedY));
         }
     }
 
+    private void applyPresetSmooth(JSONObject data) {
+        LiquidGlassConfig.applyPresetJson(data);
+        LiquidGlassConfig.Snapshot lg = LiquidGlassConfig.get();
+
+        host.animateSliderTo(LiquidGlassConfig.K_TRANSPARENCY, lg.transparencyPct);
+        host.animateSliderTo(LiquidGlassConfig.K_BLUR_DP, lg.blurDp);
+        host.animateSliderTo(LiquidGlassConfig.K_SATURATION, lg.saturation);
+        host.animateSliderTo(LiquidGlassConfig.K_REFRACTION_DP, lg.refractionDp);
+        host.animateSliderTo(LiquidGlassConfig.K_MINI_REFR_SCALE, lg.miniRefractionScale);
+        host.animateSliderTo(LiquidGlassConfig.K_DISPERSION, lg.dispersion);
+        host.animateSliderTo(LiquidGlassConfig.K_LENS_DISP_SCALE, lg.lensDispersionScale);
+        host.animateSliderTo(LiquidGlassConfig.K_DEPTH_EFFECT, lg.depthEffect);
+        host.animateSliderTo(LiquidGlassConfig.K_RIM_ALPHA, lg.rimAlpha * 100f);
+        host.animateSliderTo(LiquidGlassConfig.K_CAPSULE_MARGIN, lg.capsuleMarginDp);
+        host.animateSliderTo(LiquidGlassConfig.K_ICON_SIZE, lg.iconSizeDp);
+        host.animateSliderTo(LiquidGlassConfig.K_LENS_PRESS_SCALE, lg.lensPressScale);
+
+        host.setSwitchSilent(LiquidGlassConfig.K_SHEEN, lg.sheenEnabled);
+        host.setSwitchSilent(LiquidGlassConfig.K_SHOW_PLUS_CHIP, lg.showPlusChip);
+        host.setSwitchSilent(LiquidGlassConfig.K_LENS_HIGHLIGHT, lg.lensHighlight);
+        host.setSwitchSilent(LiquidGlassConfig.K_MINI_HIDE_FOLLOW, lg.miniHideFollow);
+        host.setSwitchSilent(LiquidGlassConfig.K_MINI_SWIPE_NEXT, lg.miniSwipeNext);
+        host.setSwitchSilent(LiquidGlassConfig.K_MINI_LONG_PRESS, lg.miniLongPressMenu);
+        host.setSwitchSilent(LiquidGlassConfig.K_MINI_PULL_GLOW, lg.miniPullGlow);
+        host.setSwitchSilent(LiquidGlassConfig.K_PLAY_RING_GLOW, lg.playRingGlow);
+        host.setSwitchSilent(LiquidGlassConfig.K_ACCENT_CONTROLS, lg.accentControls);
+        host.setSwitchSilent(LiquidGlassConfig.K_ZALGO_FILTER, lg.zalgoFilter);
+        host.setSwitchSilent(LiquidGlassConfig.K_HAPTICS, lg.haptics);
+
+        if (preview != null) preview.onConfigChanged();
+    }
+
     private void showPresetsDialog() {
-        String[] names = new String[LiquidGlassConfig.BUILTIN_IDS.length];
-        for (int i = 0; i < names.length; i++) {
-            names[i] = LiquidGlassConfig.presetDisplayName(ctx, LiquidGlassConfig.BUILTIN_IDS[i]);
+        Map<String, JSONObject> user = LiquidGlassConfig.loadUserPresets();
+        List<MorpheSettingsDialog.PresetEntry> entries = new ArrayList<>();
+        for (String id : LiquidGlassConfig.BUILTIN_IDS) {
+            entries.add(new MorpheSettingsDialog.PresetEntry(
+                    LiquidGlassConfig.presetDisplayName(ctx, id),
+                    LiquidGlassConfig.buildPresetJson(id),
+                    null));
         }
-        AlertDialog d = new AlertDialog.Builder(ctx, host.alertTheme())
-                .setTitle(s("morphe_viz_presets_browse", "Presets"))
-                .setItems(names, (di, which) -> {
-                    String id = LiquidGlassConfig.BUILTIN_IDS[which];
-                    LiquidGlassConfig.applyPreset(id);
-                    rebuildSections(true, false);
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .create();
-        host.showStyledDialog(d);
+        for (Map.Entry<String, JSONObject> e : user.entrySet()) {
+            entries.add(new MorpheSettingsDialog.PresetEntry(e.getKey(), e.getValue(), e.getKey()));
+        }
+
+        host.showPresetListDialog(
+                s("morphe_viz_presets_browse", "Presets"),
+                entries,
+                new MorpheSettingsDialog.PresetCallbacks() {
+                    @Override
+                    public void onApply(MorpheSettingsDialog.PresetEntry entry) {
+                        applyPresetSmooth(entry.data);
+                        host.toast(String.format(Locale.ROOT,
+                                s("morphe_viz_toast_applied", "Applied preset: %1$s"), entry.name));
+                    }
+
+                    @Override
+                    public void onCopy(MorpheSettingsDialog.PresetEntry entry) {
+                        try {
+                            host.copyToClipboard(LiquidGlassConfig.exportPresetJson(entry.name, entry.data));
+                            host.toast(s("morphe_viz_toast_copied", "Preset JSON copied"));
+                        } catch (Exception e) {
+                            host.toast(s("morphe_viz_toast_error", "Error") + ": " + e.getMessage());
+                        }
+                    }
+
+                    @Override
+                    public void onDelete(MorpheSettingsDialog.PresetEntry entry) {
+                        if (entry.userKey == null) return;
+                        Map<String, JSONObject> map = LiquidGlassConfig.loadUserPresets();
+                        map.remove(entry.userKey);
+                        LiquidGlassConfig.saveUserPresets(map);
+                        host.toast(s("morphe_viz_toast_deleted", "Preset deleted"));
+                    }
+                });
+    }
+
+    private void showSavePresetDialog() {
+        host.showTextDialog(
+                s("morphe_viz_preset_save", "Save current look"),
+                s("morphe_viz_preset_name_hint", "Preset name"),
+                "",
+                raw -> {
+                    String name = raw.trim();
+                    if (name.isEmpty()) return;
+                    Map<String, JSONObject> map = LiquidGlassConfig.loadUserPresets();
+                    map.put(name, LiquidGlassConfig.snapshotToPresetJson(LiquidGlassConfig.get()));
+                    LiquidGlassConfig.saveUserPresets(map);
+                    host.toast(s("morphe_viz_toast_saved", "Preset saved"));
+                });
+    }
+
+    private void showImportPresetDialog() {
+        String initial = "";
+        try {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = cm != null ? cm.getPrimaryClip() : null;
+            if (clip != null && clip.getItemCount() > 0) {
+                CharSequence txt = clip.getItemAt(0).coerceToText(ctx);
+                if (txt != null && txt.toString().trim().startsWith("{")) {
+                    initial = txt.toString().trim();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        host.showTextDialog(
+                s("morphe_viz_preset_import", "Import JSON"),
+                "{ \"name\": \"...\", \"settings\": { ... } }",
+                initial,
+                raw -> {
+                    try {
+                        VisualizerConfig.DecodedPreset dec = LiquidGlassConfig.parsePresetJson(raw);
+                        Map<String, JSONObject> map = LiquidGlassConfig.loadUserPresets();
+                        map.put(dec.name, dec.settings);
+                        LiquidGlassConfig.saveUserPresets(map);
+                        applyPresetSmooth(dec.settings);
+                        host.toast(String.format(Locale.ROOT,
+                                s("morphe_viz_toast_applied", "Applied preset: %1$s"), dec.name));
+                    } catch (Exception e) {
+                        host.toast(s("morphe_viz_toast_import_fail", "Invalid preset JSON"));
+                    }
+                });
     }
 
     private String s(String key, String fallback) {
@@ -472,6 +620,9 @@ final class LiquidGlassSettingsPage {
 
         @Override
         public void onConfigChanged() {
+            int maxTab = LiquidGlassConfig.get().hidePlusIcon ? 3 : 4;
+            if (targetPos > maxTab) targetPos = maxTab;
+            if (springPos > maxTab) springPos = maxTab;
             invalidate();
         }
 
@@ -506,7 +657,8 @@ final class LiquidGlassSettingsPage {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 dragging = false;
                 pressTarget = 0f;
-                targetPos = Math.max(0f, Math.min(4f, Math.round(targetPos)));
+                int maxTab = LiquidGlassConfig.get().hidePlusIcon ? 3 : 4;
+                targetPos = Math.max(0f, Math.min(maxTab, Math.round(targetPos)));
                 invalidate();
                 return true;
             }
@@ -514,9 +666,10 @@ final class LiquidGlassSettingsPage {
         }
 
         private void updateTargetFromX(float x) {
+            int maxTab = LiquidGlassConfig.get().hidePlusIcon ? 3 : 4;
             float span = Math.max(1f, barRect.width() - dp(12));
             float norm = (x - (barRect.left + dp(6))) / span;
-            targetPos = Math.max(0f, Math.min(4f, norm * 4f));
+            targetPos = Math.max(0f, Math.min(maxTab, norm * maxTab));
             int rounded = Math.round(targetPos);
             if (rounded != lastTickTab) {
                 lastTickTab = rounded;
@@ -536,7 +689,6 @@ final class LiquidGlassSettingsPage {
             float dt = Math.min(0.05f, Math.max(0.001f, (nowNs - lastNs) / 1e9f));
             lastNs = nowNs;
 
-            // Spring motion for interactive lens
             float cS = 2f * (float) Math.sqrt(620f);
             springVel += (-620f * (springPos - targetPos) - cS * springVel) * dt;
             springPos += springVel * dt;
@@ -546,6 +698,8 @@ final class LiquidGlassSettingsPage {
             press = Math.max(0f, Math.min(1f, press + pressVel * dt));
 
             LiquidGlassConfig.Snapshot lg = LiquidGlassConfig.get();
+            boolean hidePlus = lg.hidePlusIcon;
+            int tabCount = hidePlus ? 4 : 5;
             float outerR = dp(16);
             bgRect.set(0f, 0f, w, h);
 
@@ -555,7 +709,7 @@ final class LiquidGlassSettingsPage {
             canvas.clipPath(clipPath);
 
             double nowSec = nowNs / 1e9;
-            boolean useAgsl = (agsl != null && Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated());
+            boolean useAgsl = lg.enabled && (agsl != null && Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated());
             if (useAgsl) {
                 agsl.backdropNode.setPosition(0, 0, w, h);
                 Canvas bc = agsl.backdropNode.beginRecording(w, h);
@@ -569,26 +723,30 @@ final class LiquidGlassSettingsPage {
                 drawBackdropArtwork(canvas, w, h, nowSec);
             }
 
-            float marginPx = dp(Math.min(32f, lg.capsuleMarginDp));
+            // Fixed width for mini-player so Side Margin only moves the tab bar preview
+            float miniMarginPx = dp(14f);
+            float barMarginPx = lg.enabled ? dp(Math.min(32f, lg.capsuleMarginDp)) : dp(0f);
             float barH = dp(56);
             float barBot = h - dp(12);
-            barRect.set(marginPx, barBot - barH, w - marginPx, barBot);
-            float barR = barH * 0.5f;
+            barRect.set(barMarginPx, barBot - barH, w - barMarginPx, barBot);
+            float barR = lg.enabled ? (barH * 0.5f) : dp(8);
 
             float miniH = dp(52);
             float miniBot = barRect.top - dp(14);
-            miniRect.set(marginPx, miniBot - miniH, w - marginPx, miniBot);
+            miniRect.set(miniMarginPx, miniBot - miniH, w - miniMarginPx, miniBot);
             float miniR = miniH * 0.5f;
 
             float op = 1f - lg.transparencyPct / 100f;
-            int surfAlpha = Math.round(28f + op * (dark ? 190f : 196f));
+            int surfAlpha = lg.enabled
+                    ? Math.round(28f + op * (dark ? 190f : 196f))
+                    : 235;
             int surfColor = dark
                     ? Color.argb(surfAlpha, 18, 18, 22)
                     : Color.argb(surfAlpha, 244, 246, 252);
 
             Object baseEffect = useAgsl ? agsl.makeBaseEffect(dp(lg.blurDp), lg.saturation) : null;
 
-            // 1. Mini-player glass capsule
+            // 1. Mini-player capsule
             canvas.save();
             clipPath.reset();
             clipPath.addRoundRect(miniRect, miniR, miniR, Path.Direction.CW);
@@ -605,13 +763,13 @@ final class LiquidGlassSettingsPage {
             p.setAntiAlias(true);
             p.setColor(surfColor);
             canvas.drawRoundRect(miniRect, miniR, miniR, p);
-            if (lg.sheenEnabled) drawSheen(canvas, miniRect, miniR);
-            if (lg.miniVisualizer) drawMockMiniWave(canvas, miniRect, nowSec);
+            if (lg.enabled && lg.sheenEnabled) drawSheen(canvas, miniRect, miniR);
+            if (VisualizerConfig.get().enabled) drawMockMiniWave(canvas, miniRect, nowSec);
             drawMiniMockControls(canvas, miniRect, lg);
-            drawRim(canvas, miniRect, miniR, dp(1f), 0.78f * lg.rimAlpha, -45f);
+            if (lg.enabled) drawRim(canvas, miniRect, miniR, dp(1f), 0.78f * lg.rimAlpha, -45f);
             canvas.restore();
 
-            // 2. Bottom tab bar glass capsule
+            // 2. Bottom tab bar capsule
             canvas.save();
             clipPath.reset();
             clipPath.addRoundRect(barRect, barR, barR, Path.Direction.CW);
@@ -628,59 +786,61 @@ final class LiquidGlassSettingsPage {
             p.setAntiAlias(true);
             p.setColor(surfColor);
             canvas.drawRoundRect(barRect, barR, barR, p);
-            if (lg.sheenEnabled) drawSheen(canvas, barRect, barR);
+            if (lg.enabled && lg.sheenEnabled) drawSheen(canvas, barRect, barR);
             if (useAgsl && lg.lensHighlight && press > 0.01f) {
                 float span = Math.max(1f, barRect.width() - dp(12));
-                float hx = barRect.left + dp(6) + (springPos / 4f) * span;
+                float hx = barRect.left + dp(6) + (springPos / Math.max(1, tabCount - 1)) * span;
                 agsl.drawHighlight(canvas, p, barRect, hx, barRect.centerY(), press);
             }
-            drawMockTabs(canvas, barRect, lg, -1f);
-            drawRim(canvas, barRect, barR, dp(1f), 0.78f * lg.rimAlpha, -45f);
+            drawMockTabs(canvas, barRect, lg, tabCount, false);
+            if (lg.enabled) drawRim(canvas, barRect, barR, dp(1f), 0.78f * lg.rimAlpha, -45f);
             canvas.restore();
 
-            // 3. Sliding interactive glass lens
-            float innerL = barRect.left + dp(6);
-            float innerW = Math.max(1f, barRect.width() - dp(12));
-            float slotW = innerW / 5f;
-            float cx = innerL + slotW * (springPos + 0.5f);
-            float cy = barRect.centerY();
-            float scale = 1f + (lg.lensPressScale - 1f) * press;
-            float lw = Math.min(slotW, dp(72)) * scale;
-            float lh = Math.max(dp(34), barH - dp(8)) * scale;
-            lensRect.set(cx - lw * 0.5f, cy - lh * 0.5f, cx + lw * 0.5f, cy + lh * 0.5f);
-            float lensR = lh * 0.5f;
+            // 3. Sliding interactive glass lens (only when Liquid Glass is enabled)
+            if (lg.enabled) {
+                float innerL = barRect.left + dp(6);
+                float innerW = Math.max(1f, barRect.width() - dp(12));
+                float slotW = innerW / tabCount;
+                float cx = innerL + slotW * (springPos + 0.5f);
+                float cy = barRect.centerY();
+                float scale = 1f + (lg.lensPressScale - 1f) * press;
+                float lw = Math.min(slotW, dp(72)) * scale;
+                float lh = Math.max(dp(34), barH - dp(8)) * scale;
+                lensRect.set(cx - lw * 0.5f, cy - lh * 0.5f, cx + lw * 0.5f, cy + lh * 0.5f);
+                float lensR = lh * 0.5f;
 
-            canvas.save();
-            clipPath.reset();
-            clipPath.addRoundRect(lensRect, lensR, lensR, Path.Direction.CW);
-            canvas.clipPath(clipPath);
-            if (useAgsl && press > 0.01f && (lg.refractionDp > 0.5f || lg.dispersion > 0.01f)) {
-                agsl.drawGlassCapsule(canvas, agsl.lensGlassNode, agsl.lensShader, w, h,
-                        lensRect, lensR,
-                        dp(lg.refractionDp * 0.52f) * press,
-                        1f,
-                        lg.dispersion * lg.lensDispersionScale,
-                        (RenderEffect) baseEffect);
-            }
-            p.reset();
-            p.setAntiAlias(true);
-            int restA = Math.round(38f * (1f - press));
-            p.setColor(dark ? Color.argb(restA, 255, 255, 255) : Color.argb(Math.round(28f * (1f - press)), 0, 0, 0));
-            canvas.drawRoundRect(lensRect, lensR, lensR, p);
-            if (press > 0.01f) {
-                p.setColor(Color.argb(Math.round(28f * press), 255, 255, 255));
+                canvas.save();
+                clipPath.reset();
+                clipPath.addRoundRect(lensRect, lensR, lensR, Path.Direction.CW);
+                canvas.clipPath(clipPath);
+                if (useAgsl && press > 0.01f && (lg.refractionDp > 0.5f || lg.dispersion > 0.01f)) {
+                    agsl.drawGlassCapsule(canvas, agsl.lensGlassNode, agsl.lensShader, w, h,
+                            lensRect, lensR,
+                            dp(lg.refractionDp * 0.52f) * press,
+                            1f,
+                            lg.dispersion * lg.lensDispersionScale,
+                            (RenderEffect) baseEffect);
+                }
+                p.reset();
+                p.setAntiAlias(true);
+                int restA = Math.round(38f * (1f - press));
+                p.setColor(dark ? Color.argb(restA, 255, 255, 255) : Color.argb(Math.round(28f * (1f - press)), 0, 0, 0));
                 canvas.drawRoundRect(lensRect, lensR, lensR, p);
-            }
-            drawMockTabs(canvas, barRect, lg, springPos);
-            canvas.restore();
+                if (press > 0.01f) {
+                    p.setColor(Color.argb(Math.round(28f * press), 255, 255, 255));
+                    canvas.drawRoundRect(lensRect, lensR, lensR, p);
+                }
+                drawMockTabs(canvas, barRect, lg, tabCount, true);
+                canvas.restore();
 
-            if (press > 0.01f) {
-                drawRim(canvas, lensRect, lensR, dp(1.2f), press * lg.rimAlpha, 90f);
-            } else {
-                rimPaint.setShader(null);
-                rimPaint.setStrokeWidth(dp(0.95f));
-                rimPaint.setColor(dark ? 0x36FFFFFF : 0x22000000);
-                canvas.drawRoundRect(lensRect, lensR, lensR, rimPaint);
+                if (press > 0.01f) {
+                    drawRim(canvas, lensRect, lensR, dp(1.2f), press * lg.rimAlpha, 90f);
+                } else {
+                    rimPaint.setShader(null);
+                    rimPaint.setStrokeWidth(dp(0.95f));
+                    rimPaint.setColor(dark ? 0x36FFFFFF : 0x22000000);
+                    canvas.drawRoundRect(lensRect, lensR, lensR, rimPaint);
+                }
             }
 
             canvas.restoreToCount(saveRoot);
@@ -692,7 +852,6 @@ final class LiquidGlassSettingsPage {
         }
 
         private void drawBackdropArtwork(Canvas c, int w, int h, double t) {
-            // Vivid base gradient + drifting colorful orbs + crisp stripes so blur/refraction/dispersion pop
             p.reset();
             p.setAntiAlias(true);
             p.setShader(new LinearGradient(0f, 0f, w, h,
@@ -717,7 +876,6 @@ final class LiquidGlassSettingsPage {
             p.setColor(dark ? 0xAA00D2FF : 0x9900B4DB);
             c.drawCircle(ox3, oy3, dp(40), p);
 
-            // Crisp diagonal stripes behind the capsules to clearly reveal refraction & RGB split
             p.setColor(dark ? 0x26FFFFFF : 0x26000000);
             p.setStrokeWidth(dp(4));
             float step = dp(24);
@@ -757,10 +915,9 @@ final class LiquidGlassSettingsPage {
         }
 
         private void drawMockMiniWave(Canvas c, RectF r, double t) {
-            int col = dark ? 0x55FFFFFF : 0x33000000;
             p.reset();
             p.setAntiAlias(true);
-            p.setColor(col);
+            p.setColor(dark ? 0x55FFFFFF : 0x33000000);
             int bars = 26;
             float bw = (r.width() - dp(20)) / bars;
             for (int i = 0; i < bars; i++) {
@@ -811,35 +968,35 @@ final class LiquidGlassSettingsPage {
             triPath.close();
             c.drawPath(triPath, p);
 
-            // Title & artist placeholders
             float tx = playCx + ringR + dp(12);
             p.setColor(dark ? 0xDDF0F2F5 : 0xCC16181E);
             c.drawRoundRect(tx, cy - dp(7), Math.min(r.right - dp(74), tx + dp(112)), cy - dp(1), dp(3), dp(3), p);
             p.setColor(dark ? 0x66FFFFFF : 0x44000000);
             c.drawRoundRect(tx, cy + dp(3), Math.min(r.right - dp(104), tx + dp(70)), cy + dp(7.5f), dp(2), dp(2), p);
 
-            // Optional Follow chip
             if (!lg.miniHideFollow) {
                 p.setColor(dark ? 0x44FFFFFF : 0x22000000);
                 float fx = r.right - dp(72);
                 c.drawRoundRect(fx, cy - dp(10), fx + dp(32), cy + dp(10), dp(10), dp(10), p);
             }
 
-            // Liked heart dot on right
             p.setColor(ctrlAccent);
             c.drawCircle(r.right - dp(22), cy, dp(6.5f), p);
         }
 
-        private void drawMockTabs(Canvas c, RectF r, LiquidGlassConfig.Snapshot lg, float onlyNearPos) {
+        private void drawMockTabs(Canvas c, RectF r, LiquidGlassConfig.Snapshot lg, int tabCount, boolean highlightAll) {
             float innerL = r.left + dp(6);
             float innerW = Math.max(1f, r.width() - dp(12));
-            float slotW = innerW / 5f;
+            float slotW = innerW / tabCount;
             float iconHalf = dp(lg.iconSizeDp * 0.42f);
             float cy = r.centerY();
+            // Kinds: [Home, Feed, (Plus), Search, Library]
+            int[] kinds = lg.hidePlusIcon ? new int[]{0, 1, 3, 4} : new int[]{0, 1, 2, 3, 4};
 
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < kinds.length; i++) {
+                int kind = kinds[i];
                 float cx = innerL + slotW * (i + 0.5f);
-                boolean active = (onlyNearPos >= 0f) || (Math.round(targetPos) == i);
+                boolean active = highlightAll || (Math.round(targetPos) == i);
                 int col = active
                         ? (dark ? 0xFFFFFFFF : 0xFF14161C)
                         : (dark ? 0x88FFFFFF : 0x66000000);
@@ -847,8 +1004,7 @@ final class LiquidGlassSettingsPage {
                 p.reset();
                 p.setAntiAlias(true);
                 p.setColor(col);
-                if (i == 2) {
-                    // "+" tab with optional frosted pill chip
+                if (kind == 2) {
                     if (lg.showPlusChip) {
                         tmpR.set(cx - dp(22), cy - dp(16), cx + dp(22), cy + dp(16));
                         p.setColor(dark ? 0x22FFFFFF : 0x16000000);
@@ -868,8 +1024,7 @@ final class LiquidGlassSettingsPage {
                 } else {
                     p.setStyle(Paint.Style.STROKE);
                     p.setStrokeWidth(dp(1.8f));
-                    if (i == 0) {
-                        // Home house icon
+                    if (kind == 0) {
                         triPath.reset();
                         triPath.moveTo(cx, cy - iconHalf);
                         triPath.lineTo(cx + iconHalf, cy - iconHalf * 0.1f);
@@ -879,18 +1034,15 @@ final class LiquidGlassSettingsPage {
                         triPath.close();
                         p.setStyle(active ? Paint.Style.FILL : Paint.Style.STROKE);
                         c.drawPath(triPath, p);
-                    } else if (i == 1) {
-                        // Feed stacked cards
+                    } else if (kind == 1) {
                         p.setStyle(Paint.Style.FILL);
                         c.drawRoundRect(cx - iconHalf * 0.75f, cy - iconHalf * 0.25f, cx + iconHalf * 0.75f, cy + iconHalf * 0.85f, dp(2), dp(2), p);
                         c.drawRoundRect(cx - iconHalf * 0.55f, cy - iconHalf * 0.62f, cx + iconHalf * 0.55f, cy - iconHalf * 0.42f, dp(1), dp(1), p);
-                    } else if (i == 3) {
-                        // Search lens
+                    } else if (kind == 3) {
                         float sr = iconHalf * 0.58f;
                         c.drawCircle(cx - dp(1.5f), cy - dp(1.5f), sr, p);
                         c.drawLine(cx + sr * 0.55f, cy + sr * 0.55f, cx + iconHalf * 0.85f, cy + iconHalf * 0.85f, p);
                     } else {
-                        // Library books
                         p.setStyle(Paint.Style.FILL);
                         c.drawRoundRect(cx - iconHalf * 0.75f, cy - iconHalf * 0.8f, cx - iconHalf * 0.42f, cy + iconHalf * 0.8f, dp(1), dp(1), p);
                         c.drawRoundRect(cx - iconHalf * 0.2f, cy - iconHalf * 0.8f, cx + iconHalf * 0.13f, cy + iconHalf * 0.8f, dp(1), dp(1), p);

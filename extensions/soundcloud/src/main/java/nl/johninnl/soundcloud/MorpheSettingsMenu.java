@@ -22,8 +22,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Injects the clean "Patch settings" row at the top of SoundCloud's Settings screen
- * and provides ThemePatches-synced color resolvers (AMOLED / custom hex / Material You).
+ * Injects the clean "Patch settings" row at the top of SoundCloud's Settings screen.
+ * Uses transparent surface when the host view already owns a live background so dynamic
+ * cover-theme patches never flash black behind the row.
  */
 @SuppressWarnings("unused")
 public final class MorpheSettingsMenu {
@@ -42,14 +43,14 @@ public final class MorpheSettingsMenu {
         MorphePrefs.init(c);
 
         boolean night = isDarkTheme(c);
-        int bgColor = resolveSurfaceBg(c, night);
         int inkColor = night ? Color.WHITE : 0xFF161616;
         int dividerColor = night ? 0x1AFFFFFF : 0x14000000;
 
         LinearLayout group = new LinearLayout(c);
         group.setTag(WRAPPER_TAG);
         group.setOrientation(LinearLayout.VERTICAL);
-        group.setBackgroundColor(bgColor);
+        // Let the live Settings background (incl. DynamicCoverThemeManager) show through immediately
+        group.setBackgroundColor(hasVisibleBg(original) ? Color.TRANSPARENT : resolveSurfaceBg(c, night));
 
         TextView entry = new TextView(c);
         entry.setText(PatchStrings.get(c, "morphe_settings_title", "Patch settings"));
@@ -57,7 +58,7 @@ public final class MorpheSettingsMenu {
         entry.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         entry.setTypeface(Typeface.DEFAULT_BOLD);
         entry.setGravity(Gravity.CENTER_VERTICAL);
-        entry.setPaddingRelative(dp(c, 16), dp(c, 4), dp(c, 16), dp(c, 4));
+        entry.setPaddingRelative(dp(c, 16), dp(4), dp(16), dp(4));
 
         int heightId = resId(c, "dimen", "placeholder_52");
         int minH = heightId != 0 ? c.getResources().getDimensionPixelSize(heightId) : dp(c, 52);
@@ -71,7 +72,6 @@ public final class MorpheSettingsMenu {
             chevron = chevron.mutate();
             chevron.setTint(inkColor);
         }
-        // Clean row: no leading icon, trailing chevron only
         entry.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, chevron, null);
         entry.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(night ? 0x26FFFFFF : 0x1F000000),
@@ -93,7 +93,6 @@ public final class MorpheSettingsMenu {
         group.addView(divider, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 1))));
 
-        // Leave collapsing AppBarLayout untouched inside CoordinatorLayout; wrap only ComposeView.
         if (original instanceof ViewGroup) {
             ViewGroup parent = (ViewGroup) original;
             ViewGroup composeHolder = findComposeParent(parent, 0);
@@ -101,6 +100,10 @@ public final class MorpheSettingsMenu {
                 for (int i = 0; i < composeHolder.getChildCount(); i++) {
                     View child = composeHolder.getChildAt(i);
                     if (!child.getClass().getName().endsWith(".ComposeView")) continue;
+                    // Transparent if parent/holder already owns a live background
+                    if (hasVisibleBg(composeHolder) || hasVisibleBg(original)) {
+                        group.setBackgroundColor(Color.TRANSPARENT);
+                    }
                     ViewGroup.LayoutParams params = child.getLayoutParams();
                     composeHolder.removeViewAt(i);
                     group.addView(child, new LinearLayout.LayoutParams(
@@ -114,6 +117,16 @@ public final class MorpheSettingsMenu {
         group.addView(original, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return group;
+    }
+
+    private static boolean hasVisibleBg(View v) {
+        if (v == null) return false;
+        Drawable bg = v.getBackground();
+        if (bg == null) return false;
+        if (bg instanceof ColorDrawable) {
+            return Color.alpha(((ColorDrawable) bg).getColor()) > 0;
+        }
+        return true;
     }
 
     private static ViewGroup findComposeParent(ViewGroup group, int depth) {
@@ -149,7 +162,6 @@ public final class MorpheSettingsMenu {
         return (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    /** Reads ThemePatches.kt's dark_mode_surface (AMOLED black / custom dark hex). */
     static int resolveSurfaceBg(Context c, boolean dark) {
         if (!dark) return 0xFFF2F2F7;
         if (c != null) {
@@ -172,7 +184,6 @@ public final class MorpheSettingsMenu {
         return VisualizerConfig.lerpColor(bgColor, Color.WHITE, 0.07f);
     }
 
-    /** Reads ThemePatches.kt's shared_colors_special_action (static accent or Material You Monet). */
     static int resolveAccentColor(Context c) {
         if (c != null) {
             for (String name : new String[]{"shared_colors_special_action", "soundcloud_orange"}) {

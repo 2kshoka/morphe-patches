@@ -199,7 +199,7 @@ final class MiniPlayerVisualizer {
                 }
             }
         } else if (idleActive) {
-            fillIdleBars(cfg.idleMode, n, nowNanos / 1e9);
+            fillIdleBars(cfg.idleMode, n, nowNanos / 1e9, cfg.idleSpeed);
             for (int i = 0; i < n; i++) {
                 bars[i] = idleBuf[i] * idleEnv;
             }
@@ -737,14 +737,15 @@ final class MiniPlayerVisualizer {
         }
     }
 
-    private void fillIdleBars(int mode, int n, double nowSec) {
+    private void fillIdleBars(int mode, int n, double nowSec, float speed) {
+        double tSec = nowSec * Math.max(0.1f, speed);
         if (mode == 1) {
             for (int i = 0; i < n; i++) {
-                double v = 0.5 + 0.45 * Math.sin(6.0 * nowSec + ((double) i / n) * 2.0 * Math.PI);
+                double v = 0.5 + 0.45 * Math.sin(6.0 * tSec + ((double) i / n) * 2.0 * Math.PI);
                 idleBuf[i] = (float) Math.max(0.01, Math.min(1.0, v));
             }
         } else if (mode == 2) {
-            double t = (nowSec % 2.0) / 2.0;
+            double t = (tSec % 2.0) / 2.0;
             if (t > 0.5) t = 1.0 - t;
             t *= 2.0;
             double denom = Math.max(1, n - 1);

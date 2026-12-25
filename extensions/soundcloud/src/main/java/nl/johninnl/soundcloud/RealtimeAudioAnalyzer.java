@@ -335,7 +335,9 @@ public final class RealtimeAudioAnalyzer {
             }
 
             long halLatency = localSr / 28L;
-            long sampleIdx = Math.max(segmentStart, segmentStart + playedFrames - halLatency);
+            long userOffsetFrames = Math.round((cfg.audioOffsetMs / 1000.0) * localSr);
+            long sampleIdx = segmentStart + playedFrames - halLatency - userOffsetFrames;
+            if (sampleIdx < segmentStart) sampleIdx = segmentStart;
             if (sampleIdx > localWritten) sampleIdx = localWritten;
 
             long minValid = Math.max(segmentStart, localWritten - RING_SIZE);
