@@ -65,6 +65,7 @@ public final class VisualizerConfig {
 
     // User presets JSON map
     public static final String K_USER_PRESETS = "viz_user_presets";
+    public static final String K_HIDDEN_BUILTINS = "viz_hidden_builtins";
 
     // Shape IDs
     public static final int SHAPE_SQUARE = 0;
@@ -685,6 +686,25 @@ public final class VisualizerConfig {
         ed.apply();
         reload();
         MorphePrefs.notifyChanged(K_SHAPE_MODE);
+    }
+
+    public static boolean isBuiltinHidden(String id) {
+        String raw = MorphePrefs.getString(K_HIDDEN_BUILTINS, "");
+        if (raw.isEmpty() || id == null) return false;
+        for (String part : raw.split(",")) {
+            if (id.equals(part.trim())) return true;
+        }
+        return false;
+    }
+
+    public static void hideBuiltinPreset(String id) {
+        if (id == null || id.isEmpty() || isBuiltinHidden(id)) return;
+        String raw = MorphePrefs.getString(K_HIDDEN_BUILTINS, "");
+        MorphePrefs.putString(K_HIDDEN_BUILTINS, raw.isEmpty() ? id : (raw + "," + id));
+    }
+
+    public static void restoreAllBuiltins() {
+        MorphePrefs.putString(K_HIDDEN_BUILTINS, "");
     }
 
     public static Map<String, JSONObject> loadUserPresets() {

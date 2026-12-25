@@ -126,11 +126,13 @@ final class MorpheSettingsDialog {
     static final class PresetEntry {
         final String name;
         final JSONObject data;
-        final String userKey; // null for built-in presets
+        final String builtinId; // non-null for built-in presets
+        final String userKey;   // non-null for user presets
 
-        PresetEntry(String name, JSONObject data, String userKey) {
+        PresetEntry(String name, JSONObject data, String builtinId, String userKey) {
             this.name = name;
             this.data = data;
+            this.builtinId = builtinId;
             this.userKey = userKey;
         }
     }
@@ -247,9 +249,6 @@ final class MorpheSettingsDialog {
         sheetBg.setColor(bgColor);
         float r = dp(24);
         sheetBg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
-        if (dark) {
-            sheetBg.setStroke(Math.max(1, dp(0.75f)), 0x1CFFFFFF);
-        }
         sheet.setBackground(sheetBg);
 
         int screenH = activity.getResources().getDisplayMetrics().heightPixels;
@@ -310,13 +309,14 @@ final class MorpheSettingsDialog {
         // Edge-to-edge Window insets (no left/right/bottom gap!)
         backdrop.setOnApplyWindowInsetsListener((v, insets) -> {
             int topInset = insets.getInsets(WindowInsets.Type.statusBars()).top;
-            int navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-            bottomInsetPx = navBottom;
-            int totalH = v.getHeight() > 0 ? v.getHeight() : screenH;
+            bottomInsetPx = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+            int totalH = activity.getWindowManager().getCurrentWindowMetrics().getBounds().height();
             int desiredH = Math.max(dp(320), totalH - topInset - dp(6));
-            if (sheetLp.height != desiredH) {
+            if (sheetLp.height != desiredH || sheetLp.width != ViewGroup.LayoutParams.MATCH_PARENT) {
                 sheetHeight = desiredH;
+                sheetLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
                 sheetLp.height = desiredH;
+                sheetLp.setMargins(0, 0, 0, 0);
                 sheet.setLayoutParams(sheetLp);
             }
             if (vizList != null) {
@@ -326,25 +326,7 @@ final class MorpheSettingsDialog {
         });
 
         dialog.setContentView(backdrop);
-        Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.getDecorView().setPadding(0, 0, 0, 0);
-            w.setDecorFitsSystemWindows(false);
-            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setStatusBarColor(Color.TRANSPARENT);
-            w.setNavigationBarColor(Color.TRANSPARENT);
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            WindowManager.LayoutParams wlp = w.getAttributes();
-            wlp.width = WindowManager.LayoutParams.MATCH_PARENT;
-            wlp.height = WindowManager.LayoutParams.MATCH_PARENT;
-            wlp.horizontalMargin = 0f;
-            wlp.verticalMargin = 0f;
-            wlp.gravity = Gravity.BOTTOM | Gravity.FILL_HORIZONTAL;
-            wlp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            w.setAttributes(wlp);
-            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
+        applyEdgeToEdgeWindow(dialog.getWindow());
 
         dialog.setOnKeyListener((d, keyCode, event) -> {
             if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
@@ -367,12 +349,60 @@ final class MorpheSettingsDialog {
         showPage(PAGE_MAIN, false);
     }
 
+    private void applyEdgeToEdgeWindow(Window w) {
+        if (w == null) return;
+        Rect bounds = activity.getWindowManager().getCurrentWindowMetrics().getBounds();
+        w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
+                | WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+        w.setDecorFitsSystemWindows(false);
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        w.setNavigationBarContrastEnforced(false);
+        w.setStatusBarContrastEnforced(false);
+        w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        w.setLayout(bounds.width(), bounds.height());
+
+        WindowManager.LayoutParams wlp = w.getAttributes();
+        wlp.x = 0;
+        wlp.y = 0;
+        wlp.width = bounds.width();
+        wlp.height = bounds.height();
+        wlp.gravity = Gravity.TOP | Gravity.START;
+        wlp.horizontalMargin = 0f;
+        wlp.verticalMargin = 0f;
+        wlp.setFitInsetsTypes(0);
+        wlp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        w.setAttributes(wlp);
+
+        View decor = w.getDecorView();
+        decor.setPadding(0, 0, 0, 0);
+        View cur = backdrop;
+        for (int i = 0; i < 6 && cur != null; i++) {
+            cur.setPadding(0, 0, 0, 0);
+            ViewGroup.LayoutParams lp = cur.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) lp).setMargins(0, 0, 0, 0);
+                lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                cur.setLayoutParams(lp);
+            }
+            if (cur == decor) break;
+            cur = cur.getParent() instanceof View ? (View) cur.getParent() : null;
+        }
+    }
+
     static void show(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         MorpheSettingsDialog instance = new MorpheSettingsDialog(activity);
         instance.sheet.setTranslationY(instance.sheetHeight);
         instance.backdropBg.setAlpha(0);
         instance.dialog.show();
+        instance.applyEdgeToEdgeWindow(instance.dialog.getWindow());
         instance.sheet.post(() -> {
             instance.sheet.animate()
                     .translationY(0f)
@@ -736,13 +766,20 @@ final class MorpheSettingsDialog {
     /** Crisp bright Liquid Glass droplet/prism badge matching VisualizerBadgeView's punch. */
     private static final class GlassBadgeView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path dropPath = new Path();
+        private final Path gleamLine = new Path();
+        private final Path gleamCut = new Path();
         private final Path sparkle = new Path();
-        private final RectF rect = new RectF();
+        private final RectF bgRect = new RectF();
         private final int accentColor;
 
         GlassBadgeView(Context ctx, int accentColor) {
             super(ctx);
             this.accentColor = accentColor;
+            cutPaint.setStyle(Paint.Style.STROKE);
+            cutPaint.setStrokeCap(Paint.Cap.ROUND);
+            cutPaint.setStrokeJoin(Paint.Join.ROUND);
         }
 
         @Override
@@ -751,45 +788,43 @@ final class MorpheSettingsDialog {
             float h = getHeight();
             if (w <= 0f || h <= 0f) return;
 
-            // Matching tinted rounded container
-            rect.set(0f, 0f, w, h);
+            float s = Math.min(w, h) / 100f;
+            float ox = (w - 100f * s) * 0.5f;
+            float oy = (h - 100f * s) * 0.5f;
+
+            // Exact same container as VisualizerBadgeView
+            bgRect.set(0f, 0f, w, h);
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(WidgetPaletteExtractor.withAlpha(accentColor, 0x26));
-            canvas.drawRoundRect(rect, w * 0.28f, h * 0.28f, paint);
+            canvas.drawRoundRect(bgRect, w * 0.28f, h * 0.28f, paint);
 
-            // Back offset bright accent square (gives instant refraction/depth read)
-            rect.set(w * 0.34f, h * 0.22f, w * 0.78f, h * 0.66f);
-            paint.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
-                    new int[]{VisualizerConfig.lerpColor(accentColor, Color.WHITE, 0.28f), accentColor},
-                    null, Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(rect, w * 0.14f, w * 0.14f, paint);
+            // Clean plump droplet (matching visual weight of the 5 waveform bars)
+            dropPath.reset();
+            dropPath.moveTo(ox + 46f * s, oy + 21f * s);
+            dropPath.cubicTo(ox + 50f * s, oy + 31f * s, ox + 67f * s, oy + 43f * s, ox + 67f * s, oy + 56f * s);
+            dropPath.cubicTo(ox + 67f * s, oy + 68f * s, ox + 57.5f * s, oy + 77f * s, ox + 46f * s, oy + 77f * s);
+            dropPath.cubicTo(ox + 34.5f * s, oy + 77f * s, ox + 25f * s, oy + 68f * s, ox + 25f * s, oy + 56f * s);
+            dropPath.cubicTo(ox + 25f * s, oy + 43f * s, ox + 42f * s, oy + 31f * s, ox + 46f * s, oy + 21f * s);
+            dropPath.close();
 
-            // Front frosted glass lens card
-            rect.set(w * 0.20f, h * 0.34f, w * 0.68f, h * 0.78f);
-            paint.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
-                    new int[]{0xD8FFFFFF, WidgetPaletteExtractor.withAlpha(accentColor, 0x99)},
-                    null, Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(rect, w * 0.15f, w * 0.15f, paint);
+            // Carve a true transparent curved glass highlight inside the droplet
+            gleamLine.reset();
+            gleamLine.moveTo(ox + 33f * s, oy + 56f * s);
+            gleamLine.cubicTo(ox + 33f * s, oy + 62.5f * s, ox + 37.5f * s, oy + 67.5f * s, ox + 44f * s, oy + 68.5f * s);
+            cutPaint.setStrokeWidth(4.8f * s);
+            gleamCut.reset();
+            cutPaint.getFillPath(gleamLine, gleamCut);
+            dropPath.op(gleamCut, Path.Op.DIFFERENCE);
 
-            // Sharp white glass rim
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Math.max(1.2f, w * 0.045f));
-            paint.setColor(0xF0FFFFFF);
-            canvas.drawRoundRect(rect, w * 0.15f, w * 0.15f, paint);
+            paint.setColor(accentColor);
+            canvas.drawPath(dropPath, paint);
 
-            // Diagonal inner specular glint
-            paint.setStrokeWidth(Math.max(1f, w * 0.04f));
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setColor(0xE6FFFFFF);
-            canvas.drawLine(w * 0.29f, h * 0.44f, w * 0.42f, h * 0.44f, paint);
-
-            // Crisp 4-point sparkle in upper right
-            float sx = w * 0.73f;
-            float sy = h * 0.24f;
-            float sr = w * 0.12f;
-            float si = sr * 0.32f;
+            // Small separated 4-point glass glint in top-right (monochrome accent)
+            float sx = ox + 74f * s;
+            float sy = oy + 29f * s;
+            float sr = 10f * s;
+            float si = sr * 0.30f;
             sparkle.reset();
             sparkle.moveTo(sx, sy - sr);
             sparkle.quadTo(sx + si, sy - si, sx + sr, sy);
@@ -797,8 +832,6 @@ final class MorpheSettingsDialog {
             sparkle.quadTo(sx - si, sy + si, sx - sr, sy);
             sparkle.quadTo(sx - si, sy - si, sx, sy - sr);
             sparkle.close();
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFFFFFFFF);
             canvas.drawPath(sparkle, paint);
         }
     }
@@ -945,6 +978,7 @@ final class MorpheSettingsDialog {
                 s("morphe_viz_reset_defaults", "Reset to defaults"),
                 null,
                 () -> {
+                    VisualizerConfig.restoreAllBuiltins();
                     applyVisualizerPresetSmooth(VisualizerConfig.buildPresetJson(VisualizerConfig.PRESET_SC_GLASS));
                     toast(s("morphe_viz_toast_reset", "Visualizer settings reset"));
                 }, false);
@@ -1324,13 +1358,15 @@ final class MorpheSettingsDialog {
         Map<String, JSONObject> user = VisualizerConfig.loadUserPresets();
         List<PresetEntry> entries = new ArrayList<>();
         for (String id : VisualizerConfig.BUILTIN_IDS) {
+            if (VisualizerConfig.isBuiltinHidden(id)) continue;
             entries.add(new PresetEntry(
                     VisualizerConfig.builtinDisplayName(activity, id),
                     VisualizerConfig.buildPresetJson(id),
+                    id,
                     null));
         }
         for (Map.Entry<String, JSONObject> e : user.entrySet()) {
-            entries.add(new PresetEntry(e.getKey(), e.getValue(), e.getKey()));
+            entries.add(new PresetEntry(e.getKey(), e.getValue(), null, e.getKey()));
         }
 
         showPresetListDialog(
@@ -1356,6 +1392,11 @@ final class MorpheSettingsDialog {
 
                     @Override
                     public void onDelete(PresetEntry entry) {
+                        if (entry.builtinId != null) {
+                            VisualizerConfig.hideBuiltinPreset(entry.builtinId);
+                            toast(s("morphe_viz_toast_deleted", "Preset deleted"));
+                            return;
+                        }
                         if (entry.userKey == null) return;
                         Map<String, JSONObject> map = VisualizerConfig.loadUserPresets();
                         map.remove(entry.userKey);
@@ -1568,7 +1609,7 @@ final class MorpheSettingsDialog {
             final LinearLayout row = new LinearLayout(activity);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(20), dp(13), dp(12), dp(13));
+            row.setPadding(dp(20), dp(13), dp(20), dp(13));
             row.setBackground(ripple());
 
             TextView tv = new TextView(activity);
@@ -1576,21 +1617,6 @@ final class MorpheSettingsDialog {
             tv.setTextColor(ink);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            if (entry.userKey != null) {
-                TextView delBtn = new TextView(activity);
-                delBtn.setText("\u2715");
-                delBtn.setTextColor(subInk);
-                delBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-                delBtn.setGravity(Gravity.CENTER);
-                delBtn.setBackground(ripple());
-                delBtn.setOnClickListener(v -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                    cb.onDelete(entry);
-                    col.removeView(row);
-                });
-                row.addView(delBtn, new LinearLayout.LayoutParams(dp(38), dp(34)));
-            }
 
             // Short tap -> apply immediately
             row.setOnClickListener(v -> {
@@ -1609,6 +1635,16 @@ final class MorpheSettingsDialog {
             });
 
             col.addView(row);
+        }
+
+        if (entries.isEmpty()) {
+            TextView empty = new TextView(activity);
+            empty.setText(s("morphe_viz_presets_empty", "No presets"));
+            empty.setTextColor(subInk);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(20), dp(24), dp(20), dp(24));
+            col.addView(empty);
         }
 
         int maxListH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.55f);
@@ -1642,7 +1678,8 @@ final class MorpheSettingsDialog {
         labels.add(s("morphe_viz_preset_copy", "Copy JSON"));
         runs.add(() -> cb.onCopy(entry));
 
-        if (entry.userKey != null) {
+        boolean hasDelete = entry.userKey != null || entry.builtinId != null;
+        if (hasDelete) {
             labels.add(s("morphe_viz_preset_delete", "Delete"));
             runs.add(() -> {
                 cb.onDelete(entry);
@@ -1654,7 +1691,7 @@ final class MorpheSettingsDialog {
             final Runnable r = runs.get(i);
             TextView tv = new TextView(activity);
             tv.setText(labels.get(i));
-            tv.setTextColor((entry.userKey != null && i == labels.size() - 1) ? 0xFFFF4D4F : ink);
+            tv.setTextColor((hasDelete && i == labels.size() - 1) ? 0xFFFF4D4F : ink);
             tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(dp(20), dp(14), dp(20), dp(14));

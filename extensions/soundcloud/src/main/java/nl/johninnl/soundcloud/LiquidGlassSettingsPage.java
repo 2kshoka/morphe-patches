@@ -177,6 +177,7 @@ final class LiquidGlassSettingsPage {
                 s("morphe_viz_reset_defaults", "Reset to defaults"),
                 null,
                 () -> {
+                    LiquidGlassConfig.restoreAllBuiltins();
                     applyPresetSmooth(LiquidGlassConfig.buildPresetJson(LiquidGlassConfig.PRESET_DEFAULT));
                     host.toast(s("morphe_lg_toast_reset", "Liquid Glass settings reset"));
                 }, false);
@@ -378,13 +379,15 @@ final class LiquidGlassSettingsPage {
         Map<String, JSONObject> user = LiquidGlassConfig.loadUserPresets();
         List<MorpheSettingsDialog.PresetEntry> entries = new ArrayList<>();
         for (String id : LiquidGlassConfig.BUILTIN_IDS) {
+            if (LiquidGlassConfig.isBuiltinHidden(id)) continue;
             entries.add(new MorpheSettingsDialog.PresetEntry(
                     LiquidGlassConfig.presetDisplayName(ctx, id),
                     LiquidGlassConfig.buildPresetJson(id),
+                    id,
                     null));
         }
         for (Map.Entry<String, JSONObject> e : user.entrySet()) {
-            entries.add(new MorpheSettingsDialog.PresetEntry(e.getKey(), e.getValue(), e.getKey()));
+            entries.add(new MorpheSettingsDialog.PresetEntry(e.getKey(), e.getValue(), null, e.getKey()));
         }
 
         host.showPresetListDialog(
@@ -410,6 +413,11 @@ final class LiquidGlassSettingsPage {
 
                     @Override
                     public void onDelete(MorpheSettingsDialog.PresetEntry entry) {
+                        if (entry.builtinId != null) {
+                            LiquidGlassConfig.hideBuiltinPreset(entry.builtinId);
+                            host.toast(s("morphe_viz_toast_deleted", "Preset deleted"));
+                            return;
+                        }
                         if (entry.userKey == null) return;
                         Map<String, JSONObject> map = LiquidGlassConfig.loadUserPresets();
                         map.remove(entry.userKey);

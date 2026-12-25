@@ -54,6 +54,7 @@ public final class LiquidGlassConfig {
 
     // User presets JSON map
     public static final String K_USER_PRESETS = "lg_user_presets";
+    public static final String K_HIDDEN_BUILTINS = "lg_hidden_builtins";
 
     // Built-in preset IDs
     public static final String PRESET_DEFAULT = "default";
@@ -396,6 +397,25 @@ public final class LiquidGlassConfig {
         ed.apply();
         reload();
         MorphePrefs.notifyChanged(K_TRANSPARENCY);
+    }
+
+    public static boolean isBuiltinHidden(String id) {
+        String raw = MorphePrefs.getString(K_HIDDEN_BUILTINS, "");
+        if (raw.isEmpty() || id == null) return false;
+        for (String part : raw.split(",")) {
+            if (id.equals(part.trim())) return true;
+        }
+        return false;
+    }
+
+    public static void hideBuiltinPreset(String id) {
+        if (id == null || id.isEmpty() || isBuiltinHidden(id)) return;
+        String raw = MorphePrefs.getString(K_HIDDEN_BUILTINS, "");
+        MorphePrefs.putString(K_HIDDEN_BUILTINS, raw.isEmpty() ? id : (raw + "," + id));
+    }
+
+    public static void restoreAllBuiltins() {
+        MorphePrefs.putString(K_HIDDEN_BUILTINS, "");
     }
 
     public static Map<String, JSONObject> loadUserPresets() {
