@@ -1,3 +1,9 @@
+## [1.12.0-dev.29](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.28...v1.12.0-dev.29) (2026-12-25)
+
+### 🐛 Bug Fixes
+
+* settings and smooth ([f0cb807](https://github.com/2kshoka/morphe-patches/commit/f0cb8077a67a739f2d09d694a279ecceffa74e60))
+
 ## [1.12.0-dev.28](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.27...v1.12.0-dev.28) (2026-12-24)
 
 ### 🐛 Bug Fixes

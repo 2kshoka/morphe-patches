@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-24T23:24:04",
-  "description": "## [1.12.0-dev.28](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.27...v1.12.0-dev.28) (2026-12-24)\n\n### 🐛 Bug Fixes\n\n* add liqud glass settings and smooth patch update ([6e7f670](https://github.com/2kshoka/morphe-patches/commit/6e7f6701d000e61019e894152478511d69f05c6d))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.28/patches-1.12.0-dev.28.mpp",
+  "created_at": "2026-12-25T14:27:36",
+  "description": "## [1.12.0-dev.29](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.28...v1.12.0-dev.29) (2026-12-25)\n\n### 🐛 Bug Fixes\n\n* settings and smooth ([f0cb807](https://github.com/2kshoka/morphe-patches/commit/f0cb8077a67a739f2d09d694a279ecceffa74e60))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.29/patches-1.12.0-dev.29.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.28",
+  "version": "1.12.0-dev.29",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
