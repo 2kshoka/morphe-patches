@@ -127,6 +127,7 @@ val smoothWaveformPatch = bytecodePatch(
 
         // 4. Optimize landscape/tablet player expand/collapse animation (SlidingPlayerController + TrackPagePresenter)
         optimizePlayerSlideAnimation()
+        optimizeLargeScreenSlider()
     }
 }
 
@@ -304,6 +305,142 @@ private fun BytecodePatchContext.optimizePlayerSlideAnimation() {
             slideMethod.addInstruction(idx + 1, "return-void")
         }
         slideMethod.addInstruction(0, "invoke-static {}, $SLIDE_HELPER->beginSlideFrame()V")
+    }
+}
+
+
+private fun BytecodePatchContext.optimizeLargeScreenSlider() {
+    val sliderCls = "${SC_ROOT}playback/ui/MiniPlayerLargeScreenSlider;"
+    val mainActCls = "${SC_ROOT}ui/main/MainActivity;"
+    val wrapperCls = "${SC_ROOT}playback/ui/LockableBottomSheetBehavior\$LockableBottomSheetBehaviorWrapper;"
+    val linkedSetCls = "Ljava/util/LinkedHashSet;"
+    val arrayListCls = "Ljava/util/ArrayList;"
+
+    val sliderMut = mutableClassDefByOrNull(sliderCls) ?: return
+
+    // c(MainActivity, int marginStart): GPU clipBounds while sliding + skip redundant setLayoutParams
+    sliderMut.methods.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags) &&
+            it.returnType == "V" &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(mainActCls, "I") &&
+            it.implementation != null
+    }?.let { m ->
+        val impl = m.implementation ?: return@let
+        if (impl.registerCount - 2 >= 1 && impl.registerCount <= 16) {
+            val first = m.getInstruction(0)
+            m.addInstructionsWithLabels(
+                0,
+                """
+                    invoke-static { p0, p1 }, $SLIDE_HELPER->applyMarginOptimized(Landroid/app/Activity;I)Z
+                    move-result v0
+                    if-eqz v0, :orig_slider_c
+                    return-void
+                """.trimIndent(),
+                ExternalLabel("orig_slider_c", first),
+            )
+        }
+    }
+
+    // d(LinkedHashSet, Wrapper, int width): keep full width during slide + skip redundant setLayoutParams
+    sliderMut.methods.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags) &&
+            it.returnType == "V" &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(linkedSetCls, wrapperCls, "I") &&
+            it.implementation != null
+    }?.let { m ->
+        val iterIdx = m.instructions.indexOfFirst { insn ->
+            val mr = insn.methodRefOrNull()
+            mr?.definingClass == "Ljava/lang/Iterable;" && mr.name == "iterator"
+        }
+        val impl = m.implementation ?: return@let
+        if (iterIdx > 0 && impl.registerCount - 3 >= 1 && impl.registerCount <= 16) {
+            val iterInsn = m.getInstruction(iterIdx)
+            m.addInstructionsWithLabels(
+                iterIdx,
+                """
+                    invoke-static { p0, p2 }, $SLIDE_HELPER->applyWidthsOptimized(${linkedSetCls}I)Z
+                    move-result v0
+                    if-eqz v0, :orig_slider_d
+                    return-void
+                """.trimIndent(),
+                ExternalLabel("orig_slider_d", iterInsn),
+            )
+            m.addInstructions(
+                0,
+                """
+                    invoke-static { p0, p2 }, $SLIDE_HELPER->resolveActiveWidth(${linkedSetCls}I)I
+                    move-result p2
+                """.trimIndent(),
+            )
+        }
+    }
+
+    // e(MainActivity)LinkedHashSet: cache lookup instead of 6x findViewById + allocation per frame
+    sliderMut.methods.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags) &&
+            it.returnType == linkedSetCls &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(mainActCls) &&
+            it.implementation != null
+    }?.let { m ->
+        val impl = m.implementation ?: return@let
+        if (impl.registerCount - 1 >= 1 && impl.registerCount <= 16) {
+            val retIndices = m.instructions.withIndex()
+                .filter { it.value.opcode == Opcode.RETURN_OBJECT }
+                .map { it.index }
+                .sortedDescending()
+            for (idx in retIndices) {
+                val retReg = (m.getInstruction(idx) as OneRegisterInstruction).registerA
+                if (retReg <= 15) {
+                    m.replaceInstruction(idx, "invoke-static { v$retReg }, $SLIDE_HELPER->putCachedSetE($linkedSetCls)V")
+                    m.addInstruction(idx + 1, "return-object v$retReg")
+                }
+            }
+            val first = m.getInstruction(0)
+            m.addInstructionsWithLabels(
+                0,
+                """
+                    invoke-static { p0 }, $SLIDE_HELPER->getCachedSetE(Landroid/app/Activity;)$linkedSetCls
+                    move-result-object v0
+                    if-eqz v0, :build_slider_e
+                    return-object v0
+                """.trimIndent(),
+                ExternalLabel("build_slider_e", first),
+            )
+        }
+    }
+
+    // f(MainActivity)ArrayList: cache lookup instead of 2x findViewById + allocation per frame
+    sliderMut.methods.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags) &&
+            it.returnType == arrayListCls &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(mainActCls) &&
+            it.implementation != null
+    }?.let { m ->
+        val impl = m.implementation ?: return@let
+        if (impl.registerCount - 1 >= 1 && impl.registerCount <= 16) {
+            val retIndices = m.instructions.withIndex()
+                .filter { it.value.opcode == Opcode.RETURN_OBJECT }
+                .map { it.index }
+                .sortedDescending()
+            for (idx in retIndices) {
+                val retReg = (m.getInstruction(idx) as OneRegisterInstruction).registerA
+                if (retReg <= 15) {
+                    m.replaceInstruction(idx, "invoke-static { v$retReg }, $SLIDE_HELPER->putCachedListF($arrayListCls)V")
+                    m.addInstruction(idx + 1, "return-object v$retReg")
+                }
+            }
+            val first = m.getInstruction(0)
+            m.addInstructionsWithLabels(
+                0,
+                """
+                    invoke-static { p0 }, $SLIDE_HELPER->getCachedListF(Landroid/app/Activity;)$arrayListCls
+                    move-result-object v0
+                    if-eqz v0, :build_slider_f
+                    return-object v0
+                """.trimIndent(),
+                ExternalLabel("build_slider_f", first),
+            )
+        }
     }
 }
 
