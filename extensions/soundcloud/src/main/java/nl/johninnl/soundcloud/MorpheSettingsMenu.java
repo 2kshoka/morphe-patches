@@ -58,7 +58,7 @@ public final class MorpheSettingsMenu {
         entry.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         entry.setTypeface(Typeface.DEFAULT_BOLD);
         entry.setGravity(Gravity.CENTER_VERTICAL);
-        entry.setPaddingRelative(dp(c, 16), dp(4), dp(16), dp(4));
+        entry.setPaddingRelative(dp(c, 16), dp(c, 4), dp(c, 16), dp(c, 4));
 
         int heightId = resId(c, "dimen", "placeholder_52");
         int minH = heightId != 0 ? c.getResources().getDimensionPixelSize(heightId) : dp(c, 52);
@@ -100,7 +100,6 @@ public final class MorpheSettingsMenu {
                 for (int i = 0; i < composeHolder.getChildCount(); i++) {
                     View child = composeHolder.getChildAt(i);
                     if (!child.getClass().getName().endsWith(".ComposeView")) continue;
-                    // Transparent if parent/holder already owns a live background
                     if (hasVisibleBg(composeHolder) || hasVisibleBg(original)) {
                         group.setBackgroundColor(Color.TRANSPARENT);
                     }
