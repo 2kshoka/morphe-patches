@@ -774,6 +774,33 @@ private fun BytecodePatchContext.hookSoundCloudThemeKt() {
     )
 }
 
+private fun BytecodePatchContext.hookSoundCloudToolbars() {
+    val toolbarClasses = listOf(
+        "Lcom/soundcloud/android/ui/components/toolbars/NavigationToolbar;",
+        "Lcom/soundcloud/android/ui/components/toolbars/CollapsingAppBar;",
+    )
+    for (clsType in toolbarClasses) {
+        val cls = mutableClassDefByOrNull(clsType) ?: continue
+        cls.methods.filter {
+            it.name == "<init>"
+                && !AccessFlags.STATIC.isSet(it.accessFlags)
+                && it.implementation != null
+        }.forEach { ctor ->
+            val retIndices = ctor.instructions.withIndex()
+                .filter { it.value.opcode == Opcode.RETURN_VOID }
+                .map { it.index }
+                .sortedDescending()
+            for (retIdx in retIndices) {
+                ctor.replaceInstruction(
+                    retIdx,
+                    "invoke-static/range { p0 .. p0 }, $DYNAMIC_THEME_MANAGER->onToolbarCreated(Landroid/view/View;)V",
+                )
+                ctor.addInstructions(retIdx + 1, "return-void")
+            }
+        }
+    }
+}
+
 private fun BytecodePatchContext.hookDialogShow() {
     val owners = setOf(
         "Landroid/app/Dialog;",
@@ -1058,6 +1085,7 @@ val dynamicCoverThemePatch = bytecodePatch(
         hookComposeColorResources()
         hookMaterialThemeColors()
         hookSoundCloudThemeKt()
+        hookSoundCloudToolbars()
         hookDialogShow()
         hookPaletteSdkCalls()
         hookApplicationOnCreate(inheritance)

@@ -133,6 +133,7 @@ val smoothWaveformPatch = bytecodePatch(
         // 4. Safe expand/collapse optimizations + fix landscape waveform 0:00 <-> playhead jumps
         optimizePlayerSlideAnimation()
         hookWaveformViewControllerDefer()
+        optimizeLargeScreenSliderMerged()
     }
 }
 
@@ -304,6 +305,88 @@ private fun BytecodePatchContext.optimizePlayerSlideAnimation() {
             slideMethod.addInstruction(idx + 1, "return-void")
         }
         slideMethod.addInstruction(0, "invoke-static {}, $SLIDE_HELPER->beginSlideFrame()V")
+    }
+}
+
+private fun BytecodePatchContext.optimizeLargeScreenSliderMerged() {
+    val sliderCls = "${SC_ROOT}playback/ui/MiniPlayerLargeScreenSlider;"
+    val mainActCls = "${SC_ROOT}ui/main/MainActivity;"
+    val wrapperCls = "${SC_ROOT}playback/ui/LockableBottomSheetBehavior\$LockableBottomSheetBehaviorWrapper;"
+    val linkedSetCls = "Ljava/util/LinkedHashSet;"
+
+    val sliderMut = mutableClassDefByOrNull(sliderCls) ?: return
+
+    // c(MainActivity, int marginStart): defer into d() during DRAGGING/SETTLING -> 1 layout pass per frame
+    sliderMut.methods.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags) &&
+            it.returnType == "V" &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(mainActCls, "I") &&
+            it.implementation != null
+    }?.let { m ->
+        val impl = m.implementation ?: return@let
+        if (impl.registerCount - 2 >= 1 && impl.registerCount <= 16) {
+            val first = m.getInstruction(0)
+            m.addInstructionsWithLabels(
+                0,
+                """
+                    invoke-static { p0, p1 }, $SLIDE_HELPER->handleSliderMargin(Landroid/app/Activity;I)Z
+                    move-result v0
+                    if-eqz v0, :orig_slider_c
+                    return-void
+                """.trimIndent(),
+                ExternalLabel("orig_slider_c", first),
+            )
+        }
+    }
+
+    // e(MainActivity)LinkedHashSet: during DRAGGING/SETTLING return reused [player_root] set (0 findViewById)
+    sliderMut.methods.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags) &&
+            it.returnType == linkedSetCls &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(mainActCls) &&
+            it.implementation != null
+    }?.let { m ->
+        val impl = m.implementation ?: return@let
+        if (impl.registerCount - 1 >= 1 && impl.registerCount <= 16) {
+            val first = m.getInstruction(0)
+            m.addInstructionsWithLabels(
+                0,
+                """
+                    invoke-static { p0 }, $SLIDE_HELPER->getSliderRootSetIfSliding(Landroid/app/Activity;)$linkedSetCls
+                    move-result-object v0
+                    if-eqz v0, :orig_slider_e
+                    return-object v0
+                """.trimIndent(),
+                ExternalLabel("orig_slider_e", first),
+            )
+        }
+    }
+
+    // d(LinkedHashSet, Wrapper, int width): keep children MATCH_PARENT (-1) & merge marginStart+width on player_root
+    sliderMut.methods.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags) &&
+            it.returnType == "V" &&
+            it.parameterTypes.map(CharSequence::toString) == listOf(linkedSetCls, wrapperCls, "I") &&
+            it.implementation != null
+    }?.let { m ->
+        val iterIdx = m.instructions.indexOfFirst { insn ->
+            val mr = insn.methodRefOrNull()
+            mr?.definingClass == "Ljava/lang/Iterable;" && mr.name == "iterator"
+        }
+        val impl = m.implementation ?: return@let
+        if (iterIdx > 0 && impl.registerCount - 3 >= 1 && impl.registerCount <= 16) {
+            val iterInsn = m.getInstruction(iterIdx)
+            m.addInstructionsWithLabels(
+                iterIdx,
+                """
+                    invoke-static { p0, p2 }, $SLIDE_HELPER->applySliderWidthsMerged(${linkedSetCls}I)Z
+                    move-result v0
+                    if-eqz v0, :orig_slider_d
+                    return-void
+                """.trimIndent(),
+                ExternalLabel("orig_slider_d", iterInsn),
+            )
+        }
     }
 }
 
