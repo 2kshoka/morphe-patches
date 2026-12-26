@@ -454,8 +454,8 @@ public final class DynamicCoverThemeManager {
         }
         if (resId == resDialogDark) return RES_DARK_DIALOG;
         if (resId == resDarkGray || resId == resDarkOverlay || resId == resDarkModeOverlay
-                || resId == resDarkModeHighlight || resId == resGrey900 || resGrey950
-                || resZinc900 || resZinc950) {
+                || resId == resDarkModeHighlight || resId == resGrey900 || resId == resGrey950
+                || resId == resZinc900 || resId == resZinc950) {
             return RES_DARK_ELEVATED;
         }
         if (resId == resDarkModeImageBorders || resId == resGrey800 || resId == resZinc800) {
