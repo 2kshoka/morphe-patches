@@ -309,6 +309,56 @@ public final class DynamicCoverThemeManager {
         });
     }
 
+    private static final WeakHashMap<View, Boolean> HOOKED_TOOLBARS = new WeakHashMap<>();
+
+    /** Hooked on NavigationToolbar.<init> and CollapsingAppBar.<init> so headers never flash black. */
+    public static void onToolbarCreated(View view) {
+        if (view == null || !enabledCached) return;
+        if (HOOKED_TOOLBARS.containsKey(view)) return;
+        HOOKED_TOOLBARS.put(view, Boolean.TRUE);
+        applyToolbarImmediate(view);
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                applyToolbarImmediate(v);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+            }
+        });
+    }
+
+    private static void applyToolbarImmediate(View view) {
+        if (!enabledCached || !hasActiveTheme) return;
+        boolean dark = activeIsDark;
+        if (!dark && !shouldTintLightTheme()) return;
+        WidgetPaletteExtractor.PaletteColors palette = resolveActivePalette();
+        if (palette == null) return;
+
+        ThemeColors colors = deriveThemeColors(palette, dark);
+        long liveLong = dark ? lastWrittenComposeSurface : lastWrittenComposeLight;
+        int liveColor = isValidSrgbComposeColor(liveLong) ? composeColorToArgb(liveLong) : colors.composeSurface;
+
+        Activity activity = resumedActivityRef != null ? resumedActivityRef.get() : null;
+        ActivityThemeHolder holder = activity != null ? HOLDERS.get(activity) : null;
+        if (holder != null) {
+            ManagedTarget existing = holder.targets.get(view);
+            if (existing != null && view.getBackground() == existing.getOwnerBackground()) {
+                existing.snapTo(colors);
+                return;
+            }
+            ColorDrawable cd = new ColorDrawable(liveColor);
+            view.setBackground(cd);
+            SolidTarget st = new SolidTarget(cd, cd, ROLE_TOP_BAR, liveColor);
+            st.toColor = colors.composeSurface;
+            st.progress = composeProgress;
+            holder.targets.put(view, st);
+        } else {
+            view.setBackground(new ColorDrawable(liveColor));
+        }
+    }
+
     /** Hooked globally on Dialog.show() to theme BottomSheetDialog track/playlist/profile menus & dividers. */
     public static void onDialogShow(Dialog dialog) {
         if (dialog == null) return;
@@ -1556,6 +1606,9 @@ public final class DynamicCoverThemeManager {
     }
 
     private static void bindForcedSurface(View view, ThemeColors target, boolean bindAtInitialColors, WeakHashMap<View, ManagedTarget> targets) {
+        // Keep an existing binding: rebinding on every scan would cancel its crossfade.
+        ManagedTarget existing = targets.get(view);
+        if (existing != null && view.getBackground() == existing.getOwnerBackground()) return;
         int seed = target.isDark ? primaryDarkBgArgb : primaryLightSurfaceArgb;
         ColorDrawable cd = new ColorDrawable(bindAtInitialColors ? seed : target.composeSurface);
         view.setBackground(cd);
@@ -1580,7 +1633,7 @@ public final class DynamicCoverThemeManager {
     ) {
         if (bg instanceof WindowSpaceGradientDrawable) {
             WindowSpaceGradientDrawable wgd = (WindowSpaceGradientDrawable) bg;
-            if (!bindAtInitialColors) {
+            if (!bindAtInitialColors && !targets.containsKey(view)) {
                 wgd.snapTo(target.top, target.mid, target.bottom);
             }
             targets.put(view, new GradientTarget(bg, wgd));
@@ -1775,26 +1828,40 @@ public final class DynamicCoverThemeManager {
         final int[] tmpLoc = new int[2];
         boolean observerAttached;
         boolean scanScheduled;
+        boolean scanning;
+        long lastScanMs;
         int lastLoggedCount = -1;
 
         final Runnable scanRunnable = new Runnable() {
             @Override
             public void run() {
                 scanScheduled = false;
+                if (scanning) return;
                 View decor = decorRef.get();
                 if (decor == null || !decor.isAttachedToWindow() || !hasActiveTheme) return;
                 WidgetPaletteExtractor.PaletteColors palette = resolveActivePalette();
                 if (palette == null) return;
                 boolean dark = isDarkTheme(decor.getContext());
                 if (!dark && !shouldTintLightTheme()) return;
-                scanAndSnap(deriveThemeColors(palette, dark));
+                scanning = true;
+                lastScanMs = SystemClock.uptimeMillis();
+                try {
+                    scanAndSnap(deriveThemeColors(palette, dark));
+                } finally {
+                    scanning = false;
+                }
             }
         };
 
         final ViewTreeObserver.OnGlobalLayoutListener layoutListener = () -> {
-            if (scanScheduled) return;
-            scanScheduled = true;
-            MAIN.postDelayed(scanRunnable, LAYOUT_SCAN_DEBOUNCE_MS);
+            if (scanning || scanScheduled) return;
+            long elapsed = SystemClock.uptimeMillis() - lastScanMs;
+            if (elapsed >= LAYOUT_SCAN_DEBOUNCE_MS) {
+                scanRunnable.run();
+            } else {
+                scanScheduled = true;
+                MAIN.postDelayed(scanRunnable, LAYOUT_SCAN_DEBOUNCE_MS - elapsed);
+            }
         };
 
         DialogThemeHolder(View decor) {
@@ -1882,6 +1949,8 @@ public final class DynamicCoverThemeManager {
         WindowSpaceGradientDrawable windowBg;
         boolean observerAttached;
         boolean scanScheduled;
+        boolean scanning;
+        long lastScanMs;
         boolean currentIsDark = true;
         boolean ownsStatusBar;
         boolean ownsNavBar;
@@ -1898,25 +1967,36 @@ public final class DynamicCoverThemeManager {
             @Override
             public void run() {
                 scanScheduled = false;
-                if (activeColors == null) return;
+                if (scanning || activeColors == null) return;
                 Activity activity = activityRef.get();
                 if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
                 boolean isDark = isDarkTheme(activity);
                 activeIsDark = isDark;
                 if (!isDark && !shouldTintLightTheme()) return;
-                if (isDark != currentIsDark) {
-                    WidgetPaletteExtractor.PaletteColors p = resolveActivePalette();
-                    if (p != null) applyImmediately(p);
-                    return;
+                scanning = true;
+                lastScanMs = SystemClock.uptimeMillis();
+                try {
+                    if (isDark != currentIsDark) {
+                        WidgetPaletteExtractor.PaletteColors p = resolveActivePalette();
+                        if (p != null) applyImmediately(p);
+                        return;
+                    }
+                    scanAndBindViews(activity, activeColors, false);
+                } finally {
+                    scanning = false;
                 }
-                scanAndBindViews(activity, activeColors, false);
             }
         };
 
         final ViewTreeObserver.OnGlobalLayoutListener layoutListener = () -> {
-            if (activeColors == null || scanScheduled) return;
-            scanScheduled = true;
-            MAIN.postDelayed(scanRunnable, LAYOUT_SCAN_DEBOUNCE_MS);
+            if (scanning || activeColors == null || scanScheduled) return;
+            long elapsed = SystemClock.uptimeMillis() - lastScanMs;
+            if (elapsed >= LAYOUT_SCAN_DEBOUNCE_MS) {
+                scanRunnable.run();
+            } else {
+                scanScheduled = true;
+                MAIN.postDelayed(scanRunnable, LAYOUT_SCAN_DEBOUNCE_MS - elapsed);
+            }
         };
 
         ActivityThemeHolder(Activity activity) {

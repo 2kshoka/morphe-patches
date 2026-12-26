@@ -1,21 +1,23 @@
 package nl.johninnl.soundcloud;
 
+import android.app.Activity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Clean, zero-clipBounds optimizations for landscape/tablet player expand/collapse:
- * - Defers WaveformViewController.a(newWidth) during DRAGGING/SETTLING/COLLAPSED so the waveform
- *   stops rebuilding 9x requestLayout() + RxJava and stops jumping between 0:00 and playhead.
- * - Immediately restores each controller's last ViewPlaybackState after any real width update.
- * - Promotes player_root to LAYER_TYPE_HARDWARE strictly during DRAGGING/SETTLING.
- * - Deduplicates Window.setStatusBarColor(), View.setLayoutParams(width), and TrackPagePresenterInsetsKt.
+ * Clean, zero-clipBounds optimizations for phone + tablet/landscape player expand/collapse:
+ * - Skips LAYER_TYPE_HARDWARE on width-animating tablet sheets (avoids 16 MB texture reallocation per frame).
+ * - Merges MiniPlayerLargeScreenSlider.c() + d() into a SINGLE player_root.setLayoutParams() per frame.
+ * - Keeps inner children (including recycled ViewPager pages / footer_controls) at MATCH_PARENT (-1)
+ *   so there are zero clipping or missing-miniplayer bugs when swiping tracks.
+ * - Defers WaveformViewController.a(newWidth) during drag/settle/collapsed and restores playhead state.
  */
 @SuppressWarnings("unused")
 public final class SmoothSlideHelper {
@@ -46,7 +48,22 @@ public final class SmoothSlideHelper {
     private static boolean reapplyingState;
     private static final WeakHashMap<Object, WfCtrlState> WF_STATES = new WeakHashMap<>();
 
+    // Large-screen slider merge state (no ViewPager page caching!)
+    private static WeakReference<View> cachedPlayerRoot = new WeakReference<>(null);
+    private static WeakReference<Activity> cachedRootAct = new WeakReference<>(null);
+    private static final LinkedHashSet<View> ROOT_ONLY_SET = new LinkedHashSet<>(1);
+    private static View rootOnlyView;
+    private static int pendingSlideMargin;
+    private static boolean hasPendingSlideMargin;
+    private static boolean sheetIsWidthAnimating;
+    private static int idPlayerRoot;
+    private static boolean idPlayerRootResolved;
+
     private SmoothSlideHelper() {
+    }
+
+    private static boolean isSlidingState(int state) {
+        return state == STATE_DRAGGING || state == STATE_SETTLING;
     }
 
     // ------------------------------------------------------------ Sheet / Slide optimizations
@@ -57,6 +74,41 @@ public final class SmoothSlideHelper {
         if (lp != null && lp.width != targetWidth) {
             lp.width = targetWidth;
             v.setLayoutParams(lp);
+        }
+    }
+
+    private static void setMarginStartIfChanged(View v, int marginStart) {
+        if (v == null) return;
+        ViewGroup.LayoutParams raw = v.getLayoutParams();
+        if (raw instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) raw;
+            if (mlp.getMarginStart() != marginStart) {
+                mlp.setMarginStart(marginStart);
+                v.setLayoutParams(mlp);
+            }
+        }
+    }
+
+    private static void setMarginStartAndWidthIfChanged(View v, int marginStart, int width) {
+        if (v == null) return;
+        ViewGroup.LayoutParams raw = v.getLayoutParams();
+        if (raw instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) raw;
+            boolean changed = false;
+            if (mlp.getMarginStart() != marginStart) {
+                mlp.setMarginStart(marginStart);
+                changed = true;
+            }
+            if (mlp.width != width) {
+                mlp.width = width;
+                changed = true;
+            }
+            if (changed) {
+                v.setLayoutParams(mlp);
+            }
+        } else if (raw != null && raw.width != width) {
+            raw.width = width;
+            v.setLayoutParams(raw);
         }
     }
 
@@ -74,12 +126,23 @@ public final class SmoothSlideHelper {
     public static void onSheetStateChanged(int state, View sheet) {
         currentSheetState = state;
         if (sheet == null) return;
+        cachedPlayerRoot = new WeakReference<>(sheet);
 
-        if (state == STATE_DRAGGING || state == STATE_SETTLING) {
-            if (sheet.isHardwareAccelerated() && sheet.getLayerType() != View.LAYER_TYPE_HARDWARE) {
+        if (isSlidingState(state)) {
+            // Only use a GPU hardware layer when sheet width stays constant (phones).
+            // On width-animating tablets (sw600dp / MiniPlayerLargeScreenSlider), HARDWARE layers
+            // re-allocate and re-rasterize the full tablet texture on every single pixel of drag!
+            boolean isTabletLayout = sheet.getResources().getConfiguration().smallestScreenWidthDp >= 600;
+            if (!isTabletLayout && !sheetIsWidthAnimating
+                    && sheet.isHardwareAccelerated()
+                    && sheet.getLayerType() != View.LAYER_TYPE_HARDWARE) {
                 sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             }
         } else {
+            if (hasPendingSlideMargin) {
+                hasPendingSlideMargin = false;
+                setMarginStartIfChanged(sheet, pendingSlideMargin);
+            }
             if (sheet.getLayerType() == View.LAYER_TYPE_HARDWARE) {
                 sheet.setLayerType(View.LAYER_TYPE_NONE, null);
             }
@@ -119,6 +182,119 @@ public final class SmoothSlideHelper {
         return slideFrameDepth > 0 && unchanged;
     }
 
+    // ------------------------------------------------------------ MiniPlayerLargeScreenSlider merge
+
+    public static boolean handleSliderMargin(Activity act, int marginStart) {
+        if (act == null) return false;
+        if (marginStart > 0) {
+            sheetIsWidthAnimating = true;
+        }
+        View root = resolvePlayerRoot(act);
+        if (root == null) return false;
+
+        if (sheetIsWidthAnimating && root.getLayerType() == View.LAYER_TYPE_HARDWARE) {
+            root.setLayerType(View.LAYER_TYPE_NONE, null);
+        }
+
+        if (isSlidingState(currentSheetState)) {
+            // Defer applying marginStart until d() arrives in the same onSlide frame -> 1 layout pass instead of 7!
+            pendingSlideMargin = marginStart;
+            hasPendingSlideMargin = true;
+            return true;
+        }
+        hasPendingSlideMargin = false;
+        setMarginStartIfChanged(root, marginStart);
+        return true;
+    }
+
+    public static LinkedHashSet<?> getSliderRootSetIfSliding(Activity act) {
+        if (act == null || !isSlidingState(currentSheetState)) return null;
+        View root = resolvePlayerRoot(act);
+        if (root == null) return null;
+        if (rootOnlyView != root) {
+            ROOT_ONLY_SET.clear();
+            ROOT_ONLY_SET.add(root);
+            rootOnlyView = root;
+        }
+        return ROOT_ONLY_SET;
+    }
+
+    public static boolean applySliderWidthsMerged(LinkedHashSet<?> views, int width) {
+        if (views == null) return false;
+
+        View root = cachedPlayerRoot.get();
+        int rootId = ensurePlayerRootId(root, views);
+        if (rootId == 0) return false;
+
+        int fullW = root != null ? root.getResources().getDisplayMetrics().widthPixels : 0;
+        if (fullW > 0 && width < fullW - 4) {
+            sheetIsWidthAnimating = true;
+            if (root != null && root.getLayerType() == View.LAYER_TYPE_HARDWARE) {
+                root.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+        }
+
+        View foundRoot = null;
+        for (Object o : views) {
+            if (!(o instanceof View)) continue;
+            View v = (View) o;
+            if (v.getId() == rootId) {
+                foundRoot = v;
+                cachedPlayerRoot = new WeakReference<>(v);
+            } else {
+                // Keep all inner children MATCH_PARENT (-1) once so only player_root triggers layout
+                // and recycled ViewPager pages / footer_controls never get stuck at a stale miniW.
+                setWidthIfChanged(v, ViewGroup.LayoutParams.MATCH_PARENT);
+            }
+        }
+        if (foundRoot == null) foundRoot = root;
+
+        if (foundRoot != null) {
+            if (hasPendingSlideMargin) {
+                hasPendingSlideMargin = false;
+                setMarginStartAndWidthIfChanged(foundRoot, pendingSlideMargin, width);
+            } else {
+                setWidthIfChanged(foundRoot, width);
+            }
+        }
+        return true;
+    }
+
+    private static int ensurePlayerRootId(View root, LinkedHashSet<?> views) {
+        if (idPlayerRootResolved) return idPlayerRoot;
+        View sample = root;
+        if (sample == null) {
+            for (Object o : views) {
+                if (o instanceof View) {
+                    sample = (View) o;
+                    break;
+                }
+            }
+        }
+        if (sample == null) return 0;
+        idPlayerRoot = sample.getResources().getIdentifier("player_root", "id", sample.getContext().getPackageName());
+        idPlayerRootResolved = true;
+        return idPlayerRoot;
+    }
+
+    private static View resolvePlayerRoot(Activity act) {
+        View cached = cachedPlayerRoot.get();
+        if (cached != null && cachedRootAct.get() == act && cached.isAttachedToWindow()) {
+            return cached;
+        }
+        if (!idPlayerRootResolved) {
+            idPlayerRoot = act.getResources().getIdentifier("player_root", "id", act.getPackageName());
+            idPlayerRootResolved = true;
+        }
+        if (idPlayerRoot == 0) return null;
+        View found = act.findViewById(idPlayerRoot);
+        if (found != null) {
+            cachedPlayerRoot = new WeakReference<>(found);
+            cachedRootAct = new WeakReference<>(act);
+        }
+        return found;
+    }
+
     // ------------------------------------------------------------ WaveformViewController guards
 
     public static void recordWaveformState(Object ctrl, Object state) {
@@ -136,13 +312,11 @@ public final class SmoothSlideHelper {
         int ori = wf.getResources().getConfiguration().orientation;
         WfCtrlState st = getOrCreate(ctrl);
 
-        // Already laid out at this exact width and orientation -> skip full rebuild.
         if (st.lastAppliedWidth == newWidth && st.lastAppliedOri == ori) {
             st.pendingWidth = -1;
             return true;
         }
 
-        // Never defer the very first sizing pass on a brand-new controller.
         boolean appliedOnce = st.lastAppliedWidth > 0;
         if (appliedOnce) {
             int sheetState = currentSheetState;
@@ -166,7 +340,6 @@ public final class SmoothSlideHelper {
         WfCtrlState st = WF_STATES.get(ctrl);
         if (st == null || st.lastPlaybackState == null) return;
 
-        // Immediately restore playhead position so WaveformViewController.a() never flashes 0:00.
         reapplyingState = true;
         try {
             applyControllerState(ctrl, st.lastPlaybackState);
