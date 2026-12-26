@@ -335,10 +335,10 @@ public final class DynamicCoverThemeManager {
             holder = new DialogThemeHolder(decor);
             DIALOG_HOLDERS.put(decor, holder);
             decor.addOnAttachStateChangeListener(holder);
+            holder.attachObserver();
         }
         ThemeColors colors = deriveThemeColors(palette, dark);
         holder.scanAndSnap(colors);
-        Log.i(TAG, "dialog bound: " + holder.targets.size() + " w=" + decor.getWidth() + " h=" + decor.getHeight());
     }
 
     private static boolean containsExtensionView(View v, int depth) {
@@ -1563,7 +1563,12 @@ public final class DynamicCoverThemeManager {
             return;
         }
         if (bg instanceof WindowSpaceGradientDrawable) {
-            targets.put(view, new GradientTarget(bg, (WindowSpaceGradientDrawable) bg));
+            WindowSpaceGradientDrawable wgd = (WindowSpaceGradientDrawable) bg;
+            // Snap only untracked views: snapping a tracked one would cancel its crossfade.
+            if (!bindAtInitialColors && !targets.containsKey(view)) {
+                wgd.snapTo(target.top, target.mid, target.bottom);
+            }
+            targets.put(view, new GradientTarget(bg, wgd));
             return;
         }
 
@@ -1622,7 +1627,8 @@ public final class DynamicCoverThemeManager {
                         ? new WindowSpaceGradientDrawable(view, false, origColor, origColor, origColor)
                         : new WindowSpaceGradientDrawable(view, false, target.top, target.mid, target.bottom);
                 replaceSlotDrawable(view, slot, wgd);
-                targets.put(view, new GradientTarget(mutatedOwner, wgd));
+                Drawable newOwner = (slot.parent == null) ? wgd : mutatedOwner;
+                targets.put(view, new GradientTarget(newOwner, wgd));
             } else {
                 SolidTarget st = new SolidTarget(mutatedOwner, slot.inner, role, origColor);
                 if (!bindAtInitialColors) st.snapTo(target);
@@ -1642,7 +1648,8 @@ public final class DynamicCoverThemeManager {
                         ? new WindowSpaceGradientDrawable(view, false, origColor, origColor, origColor)
                         : new WindowSpaceGradientDrawable(view, false, target.top, target.mid, target.bottom);
                 replaceSlotDrawable(view, slot, wgd);
-                targets.put(view, new GradientTarget(mutatedOwner, wgd));
+                Drawable newOwner = (slot.parent == null) ? wgd : mutatedOwner;
+                targets.put(view, new GradientTarget(newOwner, wgd));
             }
         } else {
             SolidTarget st = new SolidTarget(mutatedOwner, gd, role, origColor);
@@ -1745,8 +1752,43 @@ public final class DynamicCoverThemeManager {
         final WeakHashMap<View, ManagedTarget> targets = new WeakHashMap<>();
         final int[] tmpLoc = new int[2];
 
+        boolean observerAttached;
+        boolean scanScheduled;
+        int lastLoggedCount = -1;
+
+        final Runnable scanRunnable = new Runnable() {
+            @Override
+            public void run() {
+                scanScheduled = false;
+                View decor = decorRef.get();
+                if (decor == null || !decor.isAttachedToWindow() || !hasActiveTheme) return;
+                WidgetPaletteExtractor.PaletteColors palette = resolveActivePalette();
+                if (palette == null) return;
+                boolean dark = isDarkTheme(decor.getContext());
+                if (!dark && !shouldTintLightTheme()) return;
+                scanAndSnap(deriveThemeColors(palette, dark));
+            }
+        };
+
+        final ViewTreeObserver.OnGlobalLayoutListener layoutListener = () -> {
+            if (scanScheduled) return;
+            scanScheduled = true;
+            MAIN.postDelayed(scanRunnable, LAYOUT_SCAN_DEBOUNCE_MS);
+        };
+
         DialogThemeHolder(View decor) {
             this.decorRef = new WeakReference<>(decor);
+        }
+
+        void attachObserver() {
+            if (observerAttached) return;
+            View decor = decorRef.get();
+            if (decor == null) return;
+            ViewTreeObserver vto = decor.getViewTreeObserver();
+            if (vto != null && vto.isAlive()) {
+                vto.addOnGlobalLayoutListener(layoutListener);
+                observerAttached = true;
+            }
         }
 
         void scanAndSnap(ThemeColors colors) {
@@ -1758,6 +1800,11 @@ public final class DynamicCoverThemeManager {
             scanViewTree(decor, cw, dm.heightPixels, dm.density, colors, false, true, targets, tmpLoc);
             for (ManagedTarget t : targets.values()) {
                 t.snapTo(colors);
+            }
+            int sz = targets.size();
+            if (sz != lastLoggedCount) {
+                lastLoggedCount = sz;
+                Log.i(TAG, "dialog bound: " + sz + " w=" + cw + " h=" + decor.getHeight());
             }
         }
 
@@ -1789,6 +1836,15 @@ public final class DynamicCoverThemeManager {
 
         @Override
         public void onViewDetachedFromWindow(View v) {
+            MAIN.removeCallbacks(scanRunnable);
+            scanScheduled = false;
+            if (observerAttached) {
+                ViewTreeObserver vto = v.getViewTreeObserver();
+                if (vto != null && vto.isAlive()) {
+                    vto.removeOnGlobalLayoutListener(layoutListener);
+                }
+                observerAttached = false;
+            }
             v.removeOnAttachStateChangeListener(this);
             targets.clear();
             DIALOG_HOLDERS.remove(v);
@@ -1814,6 +1870,7 @@ public final class DynamicCoverThemeManager {
         int toNavColor;
         float barProgress = 1f;
 
+        int lastLoggedCount = -1;
         ThemeColors activeColors;
 
         final Runnable scanRunnable = new Runnable() {
@@ -2044,7 +2101,11 @@ public final class DynamicCoverThemeManager {
             DisplayMetrics dm = activity.getResources().getDisplayMetrics();
             if (dm == null || dm.widthPixels <= 0 || dm.heightPixels <= 0) return;
             scanViewTree(content, dm.widthPixels, dm.heightPixels, dm.density, target, bindAtInitialColors, false, targets, tmpLoc);
-            Log.i(TAG, "scan: " + activity.getClass().getSimpleName() + " targets=" + targets.size());
+            int sz = targets.size();
+            if (sz != lastLoggedCount) {
+                lastLoggedCount = sz;
+                Log.i(TAG, "scan: " + activity.getClass().getSimpleName() + " targets=" + sz);
+            }
         }
     }
 
