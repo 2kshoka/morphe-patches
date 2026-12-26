@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-26T16:50:14",
-  "description": "## [1.12.0-dev.33](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.32...v1.12.0-dev.33) (2026-12-26)\n\n### 🐛 Bug Fixes\n\n* dctm ([eb7f70f](https://github.com/2kshoka/morphe-patches/commit/eb7f70f26a36b0d7a49c3ba8e72be3c4f33c7085))\n* formatting in DynamicCoverThemeManager.java ([298a2e9](https://github.com/2kshoka/morphe-patches/commit/298a2e9195d3a3a434fcd4a7eb0a1fed1a5fe679))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.33/patches-1.12.0-dev.33.mpp",
+  "created_at": "2026-12-26T17:57:33",
+  "description": "## [1.12.0-dev.34](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.33...v1.12.0-dev.34) (2026-12-26)\n\n### 🐛 Bug Fixes\n\n* fixx ([d1f1a83](https://github.com/2kshoka/morphe-patches/commit/d1f1a8351214981f3fcb7d885a394e11524fcce3))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.34/patches-1.12.0-dev.34.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.33",
+  "version": "1.12.0-dev.34",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
