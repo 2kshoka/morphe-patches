@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-26T15:46:51",
-  "description": "## [1.12.0-dev.32](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.31...v1.12.0-dev.32) (2026-12-26)\n\n### 🐛 Bug Fixes\n\n* dynamic colortheme ([93da5f2](https://github.com/2kshoka/morphe-patches/commit/93da5f21ac2ba3e3b276cd8d37d61339be86230c))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.32/patches-1.12.0-dev.32.mpp",
+  "created_at": "2026-12-26T16:50:14",
+  "description": "## [1.12.0-dev.33](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.32...v1.12.0-dev.33) (2026-12-26)\n\n### 🐛 Bug Fixes\n\n* dctm ([eb7f70f](https://github.com/2kshoka/morphe-patches/commit/eb7f70f26a36b0d7a49c3ba8e72be3c4f33c7085))\n* formatting in DynamicCoverThemeManager.java ([298a2e9](https://github.com/2kshoka/morphe-patches/commit/298a2e9195d3a3a434fcd4a7eb0a1fed1a5fe679))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.33/patches-1.12.0-dev.33.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.32",
+  "version": "1.12.0-dev.33",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

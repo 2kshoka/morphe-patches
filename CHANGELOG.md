@@ -1,3 +1,10 @@
+## [1.12.0-dev.33](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.32...v1.12.0-dev.33) (2026-12-26)
+
+### 🐛 Bug Fixes
+
+* dctm ([eb7f70f](https://github.com/2kshoka/morphe-patches/commit/eb7f70f26a36b0d7a49c3ba8e72be3c4f33c7085))
+* formatting in DynamicCoverThemeManager.java ([298a2e9](https://github.com/2kshoka/morphe-patches/commit/298a2e9195d3a3a434fcd4a7eb0a1fed1a5fe679))
+
 ## [1.12.0-dev.32](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.31...v1.12.0-dev.32) (2026-12-26)
 
 ### 🐛 Bug Fixes
