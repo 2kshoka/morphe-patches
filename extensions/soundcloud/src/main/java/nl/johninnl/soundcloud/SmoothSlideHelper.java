@@ -1,23 +1,21 @@
 package nl.johninnl.soundcloud;
 
-import android.app.Activity;
-import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Eliminates the 7x per-frame requestLayout() + findViewById() + allocation storm in
- * MiniPlayerLargeScreenSlider during landscape/tablet player expand/collapse animations.
- * - Preserves true collapsed miniW/miniMargin so mid-drag values never corrupt STATE_COLLAPSED.
- * - Keeps footer_controls at miniW with translationX = savedMiniMargin while sliding so
- *   Play/Title/Artist/Heart never get clipped off by clipBounds.
- * - Applies clipBounds synchronously in OnLayoutChangeListener (zero 1-frame flash).
+ * Clean, zero-clipBounds optimizations for landscape/tablet player expand/collapse:
+ * - Defers WaveformViewController.a(newWidth) during DRAGGING/SETTLING/COLLAPSED so the waveform
+ *   stops rebuilding 9x requestLayout() + RxJava and stops jumping between 0:00 and playhead.
+ * - Immediately restores each controller's last ViewPlaybackState after any real width update.
+ * - Promotes player_root to LAYER_TYPE_HARDWARE strictly during DRAGGING/SETTLING.
+ * - Deduplicates Window.setStatusBarColor(), View.setLayoutParams(width), and TrackPagePresenterInsetsKt.
  */
 @SuppressWarnings("unused")
 public final class SmoothSlideHelper {
@@ -28,6 +26,13 @@ public final class SmoothSlideHelper {
     private static final int STATE_COLLAPSED = 4;
     private static final int STATE_HIDDEN = 5;
 
+    private static final class WfCtrlState {
+        int lastAppliedWidth = -1;
+        int lastAppliedOri = -1;
+        int pendingWidth = -1;
+        Object lastPlaybackState;
+    }
+
     private static WeakReference<Window> lastStatusBarWin = new WeakReference<>(null);
     private static int lastStatusBarColor;
     private static boolean hasStatusBarColor;
@@ -36,54 +41,15 @@ public final class SmoothSlideHelper {
     private static final WeakHashMap<View, int[]> INSET_CACHE_0 = new WeakHashMap<>();
     private static final WeakHashMap<View, int[]> INSET_CACHE_1 = new WeakHashMap<>();
 
-    // Large-screen slider state
-    private static volatile boolean isSliding;
-    private static WeakReference<View> cachedPlayerRoot = new WeakReference<>(null);
-    private static WeakReference<Activity> cachedRootAct = new WeakReference<>(null);
-    private static WeakReference<Activity> cachedActE = new WeakReference<>(null);
-    private static WeakReference<LinkedHashSet<?>> cachedSetE = new WeakReference<>(null);
-    private static WeakReference<Activity> cachedActF = new WeakReference<>(null);
-    private static WeakReference<ArrayList<?>> cachedListF = new WeakReference<>(null);
-
-    // True collapsed bounds (never overwritten by intermediate mid-drag frames)
-    private static int savedMiniMargin = -1;
-    private static int savedMiniWidth = -1;
-    private static int currentSlideMargin = 0;
-    private static int lastFullScreenWidth = -1;
-
-    private static final Rect CLIP_RECT = new Rect();
-    private static int idPlayerRoot;
-    private static int idFooterControls;
-    private static boolean idsResolved;
-    private static boolean layoutListenerAttached;
-
-    private static final View.OnLayoutChangeListener CLIP_SYNC_LISTENER =
-            (v, l, t, r, b, ol, ot, or, ob) -> {
-                if (!isSliding) return;
-                int w = r - l;
-                int h = b - t;
-                if (w > 0 && h > 0 && lastFullScreenWidth > 0 && w >= lastFullScreenWidth - 4) {
-                    if (currentSlideMargin > 0) {
-                        CLIP_RECT.set(currentSlideMargin, 0, w, h);
-                        v.setClipBounds(CLIP_RECT);
-                    } else if (v.getClipBounds() != null) {
-                        v.setClipBounds(null);
-                    }
-                }
-            };
+    private static volatile int currentSheetState = STATE_COLLAPSED;
+    private static boolean flushingWidth;
+    private static boolean reapplyingState;
+    private static final WeakHashMap<Object, WfCtrlState> WF_STATES = new WeakHashMap<>();
 
     private SmoothSlideHelper() {
     }
 
-    private static void ensureIds(View anyView) {
-        if (idsResolved || anyView == null) return;
-        String pkg = anyView.getContext().getPackageName();
-        idPlayerRoot = anyView.getResources().getIdentifier("player_root", "id", pkg);
-        idFooterControls = anyView.getResources().getIdentifier("footer_controls", "id", pkg);
-        idsResolved = true;
-    }
-
-    // ------------------------------------------------------------ Existing optimizations
+    // ------------------------------------------------------------ Sheet / Slide optimizations
 
     public static void setWidthIfChanged(View v, int targetWidth) {
         if (v == null) return;
@@ -91,18 +57,6 @@ public final class SmoothSlideHelper {
         if (lp != null && lp.width != targetWidth) {
             lp.width = targetWidth;
             v.setLayoutParams(lp);
-        }
-    }
-
-    private static void setMarginStartIfChanged(View v, int marginStart) {
-        if (v == null) return;
-        ViewGroup.LayoutParams raw = v.getLayoutParams();
-        if (raw instanceof ViewGroup.MarginLayoutParams) {
-            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) raw;
-            if (mlp.getMarginStart() != marginStart) {
-                mlp.setMarginStart(marginStart);
-                v.setLayoutParams(mlp);
-            }
         }
     }
 
@@ -115,6 +69,24 @@ public final class SmoothSlideHelper {
         lastStatusBarWin = new WeakReference<>(win);
         lastStatusBarColor = color;
         win.setStatusBarColor(color);
+    }
+
+    public static void onSheetStateChanged(int state, View sheet) {
+        currentSheetState = state;
+        if (sheet == null) return;
+
+        if (state == STATE_DRAGGING || state == STATE_SETTLING) {
+            if (sheet.isHardwareAccelerated() && sheet.getLayerType() != View.LAYER_TYPE_HARDWARE) {
+                sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            }
+        } else {
+            if (sheet.getLayerType() == View.LAYER_TYPE_HARDWARE) {
+                sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+            if (state == STATE_EXPANDED) {
+                flushPendingWaveformWidths();
+            }
+        }
     }
 
     public static void beginSlideFrame() {
@@ -147,252 +119,114 @@ public final class SmoothSlideHelper {
         return slideFrameDepth > 0 && unchanged;
     }
 
-    // ------------------------------------------------------------ Sheet state & GPU layer
+    // ------------------------------------------------------------ WaveformViewController guards
 
-    private static void attachClipListener(View sheet) {
-        if (sheet != null && !layoutListenerAttached) {
-            sheet.addOnLayoutChangeListener(CLIP_SYNC_LISTENER);
-            layoutListenerAttached = true;
-        }
+    public static void recordWaveformState(Object ctrl, Object state) {
+        if (ctrl == null || state == null) return;
+        WfCtrlState st = getOrCreate(ctrl);
+        st.lastPlaybackState = state;
     }
 
-    private static void detachClipListener(View sheet) {
-        if (sheet != null && layoutListenerAttached) {
-            sheet.removeOnLayoutChangeListener(CLIP_SYNC_LISTENER);
-            layoutListenerAttached = false;
-        }
-    }
+    public static boolean shouldDeferWaveformWidth(Object ctrl, int newWidth) {
+        if (ctrl == null || newWidth <= 0 || flushingWidth) return false;
 
-    public static void onSheetStateChanged(int state, View sheet) {
-        if (sheet == null) return;
-        ensureIds(sheet);
+        View wf = getControllerWaveformView(ctrl);
+        if (wf == null) return false;
 
-        View prev = cachedPlayerRoot.get();
-        if (prev != null && prev != sheet) {
-            detachClipListener(prev);
-        }
-        cachedPlayerRoot = new WeakReference<>(sheet);
+        int ori = wf.getResources().getConfiguration().orientation;
+        WfCtrlState st = getOrCreate(ctrl);
 
-        int sw = sheet.getResources().getDisplayMetrics().widthPixels;
-        if (sw > 0 && sw != lastFullScreenWidth) {
-            // Orientation or window size changed -> reset collapsed dimension caches cleanly.
-            lastFullScreenWidth = sw;
-            savedMiniMargin = -1;
-            savedMiniWidth = -1;
+        // Already laid out at this exact width and orientation -> skip full rebuild.
+        if (st.lastAppliedWidth == newWidth && st.lastAppliedOri == ori) {
+            st.pendingWidth = -1;
+            return true;
         }
 
-        if (state == STATE_DRAGGING || state == STATE_SETTLING) {
-            if (!isSliding) {
-                isSliding = true;
-                // Snapshot exact collapsed geometry before first layout expansion.
-                ViewGroup.LayoutParams lp = sheet.getLayoutParams();
-                if (lp instanceof ViewGroup.MarginLayoutParams) {
-                    int m = ((ViewGroup.MarginLayoutParams) lp).getMarginStart();
-                    if (m > lastFullScreenWidth * 0.15f) {
-                        savedMiniMargin = m;
-                    }
-                }
-                if (lp != null && lp.width > 0 && lp.width < lastFullScreenWidth * 0.85f) {
-                    savedMiniWidth = lp.width;
-                }
-                currentSlideMargin = savedMiniMargin > 0 ? savedMiniMargin : 0;
-            }
-            attachClipListener(sheet);
-            if (sheet.isHardwareAccelerated() && sheet.getLayerType() != View.LAYER_TYPE_HARDWARE) {
-                sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            }
-        } else {
-            isSliding = false;
-            detachClipListener(sheet);
-            if (sheet.getClipBounds() != null) {
-                sheet.setClipBounds(null);
-            }
-            if (sheet.getLayerType() == View.LAYER_TYPE_HARDWARE) {
-                sheet.setLayerType(View.LAYER_TYPE_NONE, null);
-            }
-            if (state == STATE_EXPANDED && lastFullScreenWidth > 0) {
-                setMarginStartIfChanged(sheet, 0);
-                applyWidthsDirect(cachedSetE.get(), lastFullScreenWidth, false);
-            } else if (state == STATE_COLLAPSED || state == STATE_HIDDEN) {
-                if (savedMiniMargin >= 0) {
-                    setMarginStartIfChanged(sheet, savedMiniMargin);
-                }
-                if (savedMiniWidth > 0) {
-                    applyWidthsDirect(cachedSetE.get(), savedMiniWidth, false);
-                } else {
-                    applyWidthsDirect(cachedSetE.get(), lastFullScreenWidth, false);
-                }
-            }
-        }
-    }
-
-    // ------------------------------------------------------------ MiniPlayerLargeScreenSlider hooks
-
-    public static LinkedHashSet<?> getCachedSetE(Activity act) {
-        if (act == null) return null;
-        if (cachedActE.get() == act) {
-            LinkedHashSet<?> set = cachedSetE.get();
-            if (set != null && isSetValid(set)) return set;
-        }
-        cachedActE = new WeakReference<>(act);
-        return null;
-    }
-
-    public static void putCachedSetE(LinkedHashSet<?> set) {
-        if (set != null && !set.isEmpty()) {
-            cachedSetE = new WeakReference<>(set);
-        }
-    }
-
-    public static ArrayList<?> getCachedListF(Activity act) {
-        if (act == null) return null;
-        if (cachedActF.get() == act) {
-            ArrayList<?> list = cachedListF.get();
-            if (list != null && isListValid(list)) return list;
-        }
-        cachedActF = new WeakReference<>(act);
-        return null;
-    }
-
-    public static void putCachedListF(ArrayList<?> list) {
-        if (list != null && !list.isEmpty()) {
-            cachedListF = new WeakReference<>(list);
-        }
-    }
-
-    public static int resolveActiveWidth(LinkedHashSet<?> views, int requestedWidth) {
-        if (views != null && !views.isEmpty()) {
-            cachedSetE = new WeakReference<>(views);
-            if (lastFullScreenWidth <= 0) {
-                for (Object o : views) {
-                    if (o instanceof View) {
-                        View v = (View) o;
-                        ensureIds(v);
-                        lastFullScreenWidth = v.getResources().getDisplayMetrics().widthPixels;
-                        break;
-                    }
-                }
+        // Never defer the very first sizing pass on a brand-new controller.
+        boolean appliedOnce = st.lastAppliedWidth > 0;
+        if (appliedOnce) {
+            int sheetState = currentSheetState;
+            if (sheetState == STATE_DRAGGING
+                    || sheetState == STATE_SETTLING
+                    || sheetState == STATE_COLLAPSED
+                    || sheetState == STATE_HIDDEN) {
+                st.pendingWidth = newWidth;
+                return true;
             }
         }
 
-        if (lastFullScreenWidth > 0 && requestedWidth > 0 && requestedWidth < lastFullScreenWidth * 0.85f) {
-            if (!isSliding || savedMiniWidth <= 0) {
-                savedMiniWidth = requestedWidth;
-            }
-        }
-
-        if (isSliding && lastFullScreenWidth > requestedWidth) {
-            return lastFullScreenWidth;
-        }
-        return requestedWidth;
-    }
-
-    public static boolean applyWidthsOptimized(LinkedHashSet<?> views, int targetWidth) {
-        if (views == null) return false;
-        applyWidthsDirect(views, targetWidth, isSliding);
-        return true;
-    }
-
-    private static void applyWidthsDirect(LinkedHashSet<?> views, int targetWidth, boolean slidingNow) {
-        if (views == null || targetWidth <= 0) return;
-        for (Object o : views) {
-            if (!(o instanceof View)) continue;
-            View v = (View) o;
-            ensureIds(v);
-            if (idFooterControls != 0 && v.getId() == idFooterControls) {
-                if (slidingNow && savedMiniWidth > 0 && savedMiniMargin > 0) {
-                    // Keep the miniplayer capsule intact at its collapsed width & right-edge position
-                    // while it fades out, instead of stretching/clipping Play/Title/Artist.
-                    setWidthIfChanged(v, savedMiniWidth);
-                    if (Math.abs(v.getTranslationX() - savedMiniMargin) > 0.5f) {
-                        v.setTranslationX(savedMiniMargin);
-                    }
-                } else {
-                    if (v.getTranslationX() != 0f) {
-                        v.setTranslationX(0f);
-                    }
-                    setWidthIfChanged(v, targetWidth);
-                }
-            } else {
-                setWidthIfChanged(v, targetWidth);
-            }
-        }
-    }
-
-    public static boolean applyMarginOptimized(Activity act, int marginStart) {
-        if (act == null) return false;
-
-        int fullW = act.getResources().getDisplayMetrics().widthPixels;
-        if (fullW > 0 && fullW != lastFullScreenWidth) {
-            lastFullScreenWidth = fullW;
-            savedMiniMargin = -1;
-            savedMiniWidth = -1;
-        }
-
-        if (fullW > 0 && marginStart > fullW * 0.15f) {
-            if (!isSliding || savedMiniMargin <= 0) {
-                savedMiniMargin = marginStart;
-            }
-        }
-
-        View root = resolvePlayerRoot(act);
-        if (root == null) return false;
-
-        if (isSliding) {
-            currentSlideMargin = Math.max(0, marginStart);
-            attachClipListener(root);
-            setMarginStartIfChanged(root, 0);
-            int sw = root.getWidth();
-            if (sw >= fullW - 4 && root.getHeight() > 0) {
-                if (currentSlideMargin > 0) {
-                    CLIP_RECT.set(currentSlideMargin, 0, sw, root.getHeight());
-                    root.setClipBounds(CLIP_RECT);
-                } else if (root.getClipBounds() != null) {
-                    root.setClipBounds(null);
-                }
-            }
-        } else {
-            currentSlideMargin = 0;
-            if (root.getClipBounds() != null) {
-                root.setClipBounds(null);
-            }
-            setMarginStartIfChanged(root, marginStart);
-        }
-        return true;
-    }
-
-    private static View resolvePlayerRoot(Activity act) {
-        View cached = cachedPlayerRoot.get();
-        if (cached != null && cachedRootAct.get() == act && cached.isAttachedToWindow()) {
-            return cached;
-        }
-        if (idPlayerRoot == 0) {
-            idPlayerRoot = act.getResources().getIdentifier("player_root", "id", act.getPackageName());
-            idFooterControls = act.getResources().getIdentifier("footer_controls", "id", act.getPackageName());
-            idsResolved = true;
-        }
-        if (idPlayerRoot == 0) return null;
-        View found = act.findViewById(idPlayerRoot);
-        if (found != null) {
-            cachedPlayerRoot = new WeakReference<>(found);
-            cachedRootAct = new WeakReference<>(act);
-        }
-        return found;
-    }
-
-    private static boolean isSetValid(LinkedHashSet<?> set) {
-        if (set.isEmpty()) return false;
-        for (Object o : set) {
-            if (o instanceof View) return ((View) o).isAttachedToWindow();
-        }
+        st.lastAppliedWidth = newWidth;
+        st.lastAppliedOri = ori;
+        st.pendingWidth = -1;
         return false;
     }
 
-    private static boolean isListValid(ArrayList<?> list) {
-        if (list.isEmpty()) return false;
-        for (Object o : list) {
-            if (o instanceof View) return ((View) o).isAttachedToWindow();
+    public static void onWaveformWidthApplied(Object ctrl) {
+        if (ctrl == null || reapplyingState) return;
+        WfCtrlState st = WF_STATES.get(ctrl);
+        if (st == null || st.lastPlaybackState == null) return;
+
+        // Immediately restore playhead position so WaveformViewController.a() never flashes 0:00.
+        reapplyingState = true;
+        try {
+            applyControllerState(ctrl, st.lastPlaybackState);
+        } catch (Throwable ignored) {
+        } finally {
+            reapplyingState = false;
         }
-        return false;
+    }
+
+    private static void flushPendingWaveformWidths() {
+        ArrayList<Map.Entry<Object, WfCtrlState>> entries = new ArrayList<>(WF_STATES.entrySet());
+        for (int i = 0; i < entries.size(); i++) {
+            Map.Entry<Object, WfCtrlState> e = entries.get(i);
+            Object ctrl = e.getKey();
+            WfCtrlState st = e.getValue();
+            if (ctrl == null || st == null || st.pendingWidth <= 0) continue;
+
+            View wf = getControllerWaveformView(ctrl);
+            if (wf == null || !wf.isAttachedToWindow()) continue;
+
+            int ori = wf.getResources().getConfiguration().orientation;
+            int targetW = st.pendingWidth;
+            st.pendingWidth = -1;
+
+            if (st.lastAppliedWidth == targetW && st.lastAppliedOri == ori) {
+                continue;
+            }
+
+            st.lastAppliedWidth = targetW;
+            st.lastAppliedOri = ori;
+            flushingWidth = true;
+            try {
+                applyControllerWidth(ctrl, targetW);
+            } catch (Throwable ignored) {
+            } finally {
+                flushingWidth = false;
+            }
+        }
+    }
+
+    private static WfCtrlState getOrCreate(Object ctrl) {
+        WfCtrlState st = WF_STATES.get(ctrl);
+        if (st == null) {
+            st = new WfCtrlState();
+            WF_STATES.put(ctrl, st);
+        }
+        return st;
+    }
+
+    // ------------------------------------------------------------ Patch-filled stubs
+
+    public static View getControllerWaveformView(Object ctrl) {
+        return (ctrl == null || System.nanoTime() == 0L) ? null : null;
+    }
+
+    public static void applyControllerWidth(Object ctrl, int width) {
+        if (ctrl != null && width == Integer.MIN_VALUE) System.identityHashCode(ctrl);
+    }
+
+    public static void applyControllerState(Object ctrl, Object state) {
+        if (ctrl != null && state != null && ctrl == state) System.identityHashCode(ctrl);
     }
 }

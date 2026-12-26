@@ -338,6 +338,7 @@ public final class DynamicCoverThemeManager {
         }
         ThemeColors colors = deriveThemeColors(palette, dark);
         holder.scanAndSnap(colors);
+        Log.i(TAG, "dialog bound: " + holder.targets.size() + " w=" + decor.getWidth() + " h=" + decor.getHeight());
     }
 
     private static boolean containsExtensionView(View v, int depth) {
@@ -392,6 +393,11 @@ public final class DynamicCoverThemeManager {
 
             primaryDarkDialogArgb = cDialog != 0 ? cDialog : primaryDarkBgArgb;
             primaryLightSurfaceArgb = cLightSurface != 0 ? cLightSurface : (cLightMode != 0 ? cLightMode : 0xFFFFFFFF);
+
+            Log.i(TAG, "tokens: darkBg=0x" + Integer.toHexString(primaryDarkBgArgb)
+                    + " darkIds=[" + resDarkSurface + "," + resDarkModeSurface + "," + resDesignDarkBg + "," + resDesignDarkSurface + "," + resDialogDark + "]"
+                    + " elevIds=[" + resDarkGray + "," + resDarkOverlay + "," + resDarkModeOverlay + "," + resDarkModeHighlight + "," + resGrey900 + "," + resGrey950 + "]"
+                    + " divIds=[" + resDarkModeImageBorders + "," + resGrey800 + "," + resZinc800 + "]");
         } catch (Throwable t) {
             Log.w(TAG, "loadColorTokens failed", t);
         }
@@ -435,6 +441,7 @@ public final class DynamicCoverThemeManager {
             lastWrittenComposeDialog = seedDialog;
             lastWrittenComposeLight = seedLight;
             lastWrittenComposeTint = seedTint;
+            Log.i(TAG, "composeStates ok: " + composeBgState.getClass().getSimpleName());
         } catch (Throwable t) {
             Log.e(TAG, "failed to create compose states", t);
         }
@@ -588,6 +595,7 @@ public final class DynamicCoverThemeManager {
             }
 
             if (matchedBgStates.isEmpty()) return null;
+            Log.i(TAG, "MaterialColors: isDark=" + isDark + " slots=" + matchedBgStates.size());
             return new MaterialColorsEntry(isDark, matchedBgStates);
         } catch (Throwable t) {
             Log.w(TAG, "inspectMaterialColors failed", t);
@@ -627,6 +635,8 @@ public final class DynamicCoverThemeManager {
         if (!enabledCached && !isEnabled()) return;
         enabledCached = true;
         if (next == null) return;
+        Log.i(TAG, "palette: primary=#" + Integer.toHexString(next.primaryAccent)
+                + " resumed=" + (resumedActivityRef != null && resumedActivityRef.get() != null));
         latestPalette = next;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             dispatchPaletteOnMain(next);
@@ -2034,6 +2044,7 @@ public final class DynamicCoverThemeManager {
             DisplayMetrics dm = activity.getResources().getDisplayMetrics();
             if (dm == null || dm.widthPixels <= 0 || dm.heightPixels <= 0) return;
             scanViewTree(content, dm.widthPixels, dm.heightPixels, dm.density, target, bindAtInitialColors, false, targets, tmpLoc);
+            Log.i(TAG, "scan: " + activity.getClass().getSimpleName() + " targets=" + targets.size());
         }
     }
 
