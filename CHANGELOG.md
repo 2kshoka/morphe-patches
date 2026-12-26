@@ -1,3 +1,9 @@
+## [1.12.0-dev.32](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.31...v1.12.0-dev.32) (2026-12-26)
+
+### 🐛 Bug Fixes
+
+* dynamic colortheme ([93da5f2](https://github.com/2kshoka/morphe-patches/commit/93da5f21ac2ba3e3b276cd8d37d61339be86230c))
+
 ## [1.12.0-dev.31](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.30...v1.12.0-dev.31) (2026-12-26)
 
 ### 🐛 Bug Fixes

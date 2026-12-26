@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-26T15:31:00",
-  "description": "## [1.12.0-dev.31](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.30...v1.12.0-dev.31) (2026-12-26)\n\n### 🐛 Bug Fixes\n\n* smooth animation ([4f0d592](https://github.com/2kshoka/morphe-patches/commit/4f0d5923d0278780b4f86cc98e8e7f659f9eecb1))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.31/patches-1.12.0-dev.31.mpp",
+  "created_at": "2026-12-26T15:46:51",
+  "description": "## [1.12.0-dev.32](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.31...v1.12.0-dev.32) (2026-12-26)\n\n### 🐛 Bug Fixes\n\n* dynamic colortheme ([93da5f2](https://github.com/2kshoka/morphe-patches/commit/93da5f21ac2ba3e3b276cd8d37d61339be86230c))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.0-dev.32/patches-1.12.0-dev.32.mpp",
   "signature_download_url": "",
-  "version": "1.12.0-dev.31",
+  "version": "1.12.0-dev.32",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
