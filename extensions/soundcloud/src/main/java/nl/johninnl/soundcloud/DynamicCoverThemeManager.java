@@ -56,8 +56,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Dynamically themes SoundCloud natively across BOTH:
  * - Jetpack Compose (reactive MutableState / MutableLongState for surface, background, dialog,
  *   elevated header/menu tokens, and divider/border tokens while preserving lightness & alpha);
- * - Classic Android Views & BottomSheetDialogs (window-space aligned gradients on split-pane
- *   tablet containers, RailTabBar, tab headers/toolbars, cards, and menu dividers).
+ * - Classic Android Views & BottomSheetDialogs (NavigationToolbar, CollapsingAppBar,
+ *   context_view_divider, fullScreenTrackBottomMenu, window-space gradients on split-pane
+ *   tablet containers and RailTabBar, plus menu dividers).
  *
  * Pure Android SDK (no androidx imports).
  */
@@ -69,6 +70,10 @@ public final class DynamicCoverThemeManager {
     private static final String STYLE_FULL = "full";
     private static final String STYLE_AMOLED = "amoled";
     private static final String STYLE_SUBTLE = "subtle";
+
+    private static final String CLS_NAV_TOOLBAR = "com.soundcloud.android.ui.components.toolbars.NavigationToolbar";
+    private static final String CLS_COLLAPSING_APPBAR = "com.soundcloud.android.ui.components.toolbars.CollapsingAppBar";
+    private static final String CLS_SEARCH_BAR_VIEW = "com.soundcloud.android.ui.components.toolbars.SearchBarView";
 
     private static final int ROLE_NONE = 0;
     private static final int ROLE_FULL_GRADIENT = 1;
@@ -304,7 +309,7 @@ public final class DynamicCoverThemeManager {
         });
     }
 
-    /** Hooked globally on Dialog.show() to theme classic BottomSheetDialog track menus & dividers. */
+    /** Hooked globally on Dialog.show() to theme BottomSheetDialog track/playlist/profile menus & dividers. */
     public static void onDialogShow(Dialog dialog) {
         if (dialog == null) return;
         dialog.show();
@@ -393,11 +398,6 @@ public final class DynamicCoverThemeManager {
 
             primaryDarkDialogArgb = cDialog != 0 ? cDialog : primaryDarkBgArgb;
             primaryLightSurfaceArgb = cLightSurface != 0 ? cLightSurface : (cLightMode != 0 ? cLightMode : 0xFFFFFFFF);
-
-            Log.i(TAG, "tokens: darkBg=0x" + Integer.toHexString(primaryDarkBgArgb)
-                    + " darkIds=[" + resDarkSurface + "," + resDarkModeSurface + "," + resDesignDarkBg + "," + resDesignDarkSurface + "," + resDialogDark + "]"
-                    + " elevIds=[" + resDarkGray + "," + resDarkOverlay + "," + resDarkModeOverlay + "," + resDarkModeHighlight + "," + resGrey900 + "," + resGrey950 + "]"
-                    + " divIds=[" + resDarkModeImageBorders + "," + resGrey800 + "," + resZinc800 + "]");
         } catch (Throwable t) {
             Log.w(TAG, "loadColorTokens failed", t);
         }
@@ -441,7 +441,6 @@ public final class DynamicCoverThemeManager {
             lastWrittenComposeDialog = seedDialog;
             lastWrittenComposeLight = seedLight;
             lastWrittenComposeTint = seedTint;
-            Log.i(TAG, "composeStates ok: " + composeBgState.getClass().getSimpleName());
         } catch (Throwable t) {
             Log.e(TAG, "failed to create compose states", t);
         }
@@ -455,8 +454,8 @@ public final class DynamicCoverThemeManager {
         }
         if (resId == resDialogDark) return RES_DARK_DIALOG;
         if (resId == resDarkGray || resId == resDarkOverlay || resId == resDarkModeOverlay
-                || resId == resDarkModeHighlight || resId == resGrey900 || resId == resGrey950
-                || resId == resZinc900 || resId == resZinc950) {
+                || resId == resDarkModeHighlight || resId == resGrey900 || resGrey950
+                || resZinc900 || resZinc950) {
             return RES_DARK_ELEVATED;
         }
         if (resId == resDarkModeImageBorders || resId == resGrey800 || resId == resZinc800) {
@@ -595,7 +594,6 @@ public final class DynamicCoverThemeManager {
             }
 
             if (matchedBgStates.isEmpty()) return null;
-            Log.i(TAG, "MaterialColors: isDark=" + isDark + " slots=" + matchedBgStates.size());
             return new MaterialColorsEntry(isDark, matchedBgStates);
         } catch (Throwable t) {
             Log.w(TAG, "inspectMaterialColors failed", t);
@@ -635,8 +633,6 @@ public final class DynamicCoverThemeManager {
         if (!enabledCached && !isEnabled()) return;
         enabledCached = true;
         if (next == null) return;
-        Log.i(TAG, "palette: primary=#" + Integer.toHexString(next.primaryAccent)
-                + " resumed=" + (resumedActivityRef != null && resumedActivityRef.get() != null));
         latestPalette = next;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             dispatchPaletteOnMain(next);
@@ -943,7 +939,6 @@ public final class DynamicCoverThemeManager {
         rgbToHsl((coverAccentRgb >>> 16) & 0xFF, (coverAccentRgb >>> 8) & 0xFF, coverAccentRgb & 0xFF, accHsl);
 
         if (accHsl[1] < 0.08f) {
-            // Monochrome cover: stay sleek neutral gray.
             origHsl[1] = Math.min(origHsl[1], 0.05f);
         } else {
             origHsl[0] = accHsl[0];
@@ -1082,6 +1077,15 @@ public final class DynamicCoverThemeManager {
         return false;
     }
 
+    private static boolean isExactScToolbar(View view) {
+        String cls = view.getClass().getName();
+        return CLS_NAV_TOOLBAR.equals(cls) || CLS_COLLAPSING_APPBAR.equals(cls);
+    }
+
+    private static boolean isExactSheetGap(String entryName) {
+        return "context_view_divider".equals(entryName) || "fullscreentrackbottommenu".equals(entryName);
+    }
+
     // ---- Wrapper unwrapping for classic Views ----
 
     private static final class BgSlot {
@@ -1099,6 +1103,7 @@ public final class DynamicCoverThemeManager {
     }
 
     private static BgSlot resolveBgSlot(Drawable ownerBg) {
+        if (ownerBg == null) return null;
         Drawable parent = null;
         int layerIdx = -1;
         Drawable cur = ownerBg;
@@ -1337,7 +1342,8 @@ public final class DynamicCoverThemeManager {
         @Override public Drawable getOwnerBackground() { return ownerBg; }
 
         private int pickColor(ThemeColors t) {
-            if (role == ROLE_TOP_BAR) return t.top;
+            // Top bars and bottom-sheet gaps match composeSurface seamlessly with zero horizontal step.
+            if (role == ROLE_TOP_BAR) return t.composeSurface;
             if (role == ROLE_BOTTOM_BAR) return t.bottomBar;
             return t.card;
         }
@@ -1529,12 +1535,15 @@ public final class DynamicCoverThemeManager {
         if (view == null || depth > MAX_TREE_DEPTH) return;
         if (view.getClass().getName().startsWith("nl.johninnl.soundcloud.")) return;
 
+        String entryName = getEntryNameCached(res, view.getId());
+        boolean forceBind = isExactScToolbar(view) || isExactSheetGap(entryName);
+
         ManagedTarget existing = targets.get(view);
         Drawable bg = view.getBackground();
         if (existing != null && bg == existing.getOwnerBackground()) {
             // Already managed; still descend into children.
-        } else if (bg != null) {
-            tryBindView(view, bg, res, containerW, screenH, density, target, bindAtInitialColors, isDialog, targets, tmpLoc);
+        } else if (bg != null || forceBind) {
+            tryBindView(view, bg, entryName, forceBind, containerW, screenH, density, target, bindAtInitialColors, isDialog, targets, tmpLoc);
         }
 
         if (view instanceof ViewGroup) {
@@ -1546,10 +1555,20 @@ public final class DynamicCoverThemeManager {
         }
     }
 
+    private static void bindForcedSurface(View view, ThemeColors target, boolean bindAtInitialColors, WeakHashMap<View, ManagedTarget> targets) {
+        int seed = target.isDark ? primaryDarkBgArgb : primaryLightSurfaceArgb;
+        ColorDrawable cd = new ColorDrawable(bindAtInitialColors ? seed : target.composeSurface);
+        view.setBackground(cd);
+        SolidTarget st = new SolidTarget(cd, cd, ROLE_TOP_BAR, seed);
+        if (!bindAtInitialColors) st.snapTo(target);
+        targets.put(view, st);
+    }
+
     private static void tryBindView(
             View view,
             Drawable bg,
-            Resources res,
+            String entryName,
+            boolean forceBind,
             int containerW,
             int screenH,
             float density,
@@ -1559,20 +1578,31 @@ public final class DynamicCoverThemeManager {
             WeakHashMap<View, ManagedTarget> targets,
             int[] tmpLoc
     ) {
-        if (view instanceof ImageView || view instanceof TextView || view instanceof ProgressBar) {
-            return;
-        }
         if (bg instanceof WindowSpaceGradientDrawable) {
             WindowSpaceGradientDrawable wgd = (WindowSpaceGradientDrawable) bg;
-            // Snap only untracked views: snapping a tracked one would cancel its crossfade.
-            if (!bindAtInitialColors && !targets.containsKey(view)) {
+            if (!bindAtInitialColors) {
                 wgd.snapTo(target.top, target.mid, target.bottom);
             }
             targets.put(view, new GradientTarget(bg, wgd));
             return;
         }
 
-        String entryName = getEntryNameCached(res, view.getId());
+        // Exact SoundCloud headers & bottom-sheet gaps from verified APK layouts.
+        if (isExactScToolbar(view) || "context_view_divider".equals(entryName)) {
+            bindForcedSurface(view, target, bindAtInitialColors, targets);
+            return;
+        }
+        if ("fullscreentrackbottommenu".equals(entryName)) {
+            BgSlot rawMenuSlot = resolveBgSlot(bg);
+            if (rawMenuSlot == null) {
+                bindForcedSurface(view, target, bindAtInitialColors, targets);
+                return;
+            }
+        }
+
+        if (bg == null) return;
+        if (view instanceof ImageView || view instanceof TextView || view instanceof ProgressBar) return;
+        if (CLS_SEARCH_BAR_VIEW.equals(view.getClass().getName())) return;
         if (isBlacklistedName(entryName)) return;
 
         int role = classifyRole(view, entryName, containerW, screenH, density, isDialog, tmpLoc);
@@ -1616,9 +1646,9 @@ public final class DynamicCoverThemeManager {
             return;
         }
 
+        // Top bars use solid composeSurface to blend seamlessly with Compose bodies underneath.
         boolean useWindowGradient = !isDialog
                 && (role == ROLE_FULL_GRADIENT
-                || role == ROLE_TOP_BAR
                 || (role == ROLE_BOTTOM_BAR && !target.isAmoledBottom));
 
         if (slot.inner instanceof ColorDrawable) {
@@ -1678,7 +1708,6 @@ public final class DynamicCoverThemeManager {
         int h = view.getHeight();
         if (w <= 0 || h <= 0) return ROLE_NONE;
 
-        // Dividers (e.g. horizontal hairlines in track menus, settings, lists).
         if (!(view instanceof ViewGroup)
                 && w >= containerW * 0.50f
                 && h >= 1
@@ -1687,15 +1716,13 @@ public final class DynamicCoverThemeManager {
         }
 
         String viewCls = view.getClass().getName();
-        // Tablet left navigation rail (stock RailTabBar; LiquidGlass drawable is untouched).
         if (!isDialog && (viewCls.endsWith(".RailTabBar") || viewCls.contains("NavigationRail")) && h >= screenH * 0.50f) {
             return ROLE_FULL_GRADIENT;
         }
 
         if (isDialog) {
-            if (w >= containerW * 0.60f && h >= 28f * density) {
-                return ROLE_CARD;
-            }
+            if ("fullscreentrackbottommenu".equals(entryName)) return ROLE_TOP_BAR;
+            if (w >= containerW * 0.60f && h >= 28f * density) return ROLE_CARD;
             return ROLE_NONE;
         }
 
@@ -1715,7 +1742,6 @@ public final class DynamicCoverThemeManager {
                 || entryName.contains("header")
                 || entryName.contains("top_bar")
                 || entryName.contains("topbar")
-                || entryName.contains("search_bar")
                 || entryName.contains("action_bar")
                 || entryName.contains("status_bar");
         boolean isHeaderClass = viewCls.contains("Toolbar")
@@ -1730,12 +1756,8 @@ public final class DynamicCoverThemeManager {
         if (!inScrollingList && w >= containerW * 0.80f && h >= 1 && h <= Math.round(screenH * 0.42f)) {
             view.getLocationInWindow(tmpLoc);
             int topY = tmpLoc[1];
-            if (topY <= screenH * 0.22f) {
-                return ROLE_TOP_BAR;
-            }
-            if (h >= 40f * density && h <= 145f * density && topY + h >= screenH * 0.72f) {
-                return ROLE_BOTTOM_BAR;
-            }
+            if (topY <= screenH * 0.22f) return ROLE_TOP_BAR;
+            if (h >= 40f * density && h <= 145f * density && topY + h >= screenH * 0.72f) return ROLE_BOTTOM_BAR;
         }
 
         if (w >= containerW * 0.60f && h >= 48f * density && h < screenH * 0.45f) {
@@ -1751,7 +1773,6 @@ public final class DynamicCoverThemeManager {
         final WeakReference<View> decorRef;
         final WeakHashMap<View, ManagedTarget> targets = new WeakHashMap<>();
         final int[] tmpLoc = new int[2];
-
         boolean observerAttached;
         boolean scanScheduled;
         int lastLoggedCount = -1;
@@ -1869,8 +1890,8 @@ public final class DynamicCoverThemeManager {
         int fromNavColor;
         int toNavColor;
         float barProgress = 1f;
+        int lastLoggedTargets = -1;
 
-        int lastLoggedCount = -1;
         ThemeColors activeColors;
 
         final Runnable scanRunnable = new Runnable() {
@@ -2046,7 +2067,7 @@ public final class DynamicCoverThemeManager {
                 fromStatusColor = bindFromExisting
                         ? curStatus
                         : WidgetPaletteExtractor.lerpArgb(fromStatusColor, toStatusColor, barProgress);
-                toStatusColor = target.top;
+                toStatusColor = target.composeSurface;
             }
 
             int curNav = window.getNavigationBarColor();
@@ -2102,8 +2123,8 @@ public final class DynamicCoverThemeManager {
             if (dm == null || dm.widthPixels <= 0 || dm.heightPixels <= 0) return;
             scanViewTree(content, dm.widthPixels, dm.heightPixels, dm.density, target, bindAtInitialColors, false, targets, tmpLoc);
             int sz = targets.size();
-            if (sz != lastLoggedCount) {
-                lastLoggedCount = sz;
+            if (sz != lastLoggedTargets) {
+                lastLoggedTargets = sz;
                 Log.i(TAG, "scan: " + activity.getClass().getSimpleName() + " targets=" + sz);
             }
         }
