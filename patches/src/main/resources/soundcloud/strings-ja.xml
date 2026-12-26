@@ -356,6 +356,23 @@
     <string name="morphe_lg_zalgo_filter">グリッチ文字の除去</string>
     <string name="morphe_lg_zalgo_filter_sub">タイトル内の Zalgo 結合文字を除去</string>
     <string name="morphe_lg_haptics">触覚フィードバック</string>
+    <string name="morphe_viz_presets_browse_sub">タップで適用・長押しでメニュー</string>
+    <string name="morphe_viz_preset_import">JSON を読み込む</string>
+    <string name="morphe_viz_preset_import_sub">プリセットの JSON 設定を貼り付け</string>
+    <string name="morphe_viz_preset_copy">JSON をコピー</string>
+    <string name="morphe_viz_toast_copied">プリセットの JSON をコピーしました</string>
+    <string name="morphe_viz_toast_import_fail">無効な JSON プリセットです</string>
+    <string name="morphe_viz_audio_offset">音声オフセット（遅延補正）</string>
+    <string name="morphe_viz_audio_offset_sub">プラス値で Bluetooth イヤホンの遅延を補正</string>
+    <string name="morphe_viz_idle_speed">待機アニメーション速度</string>
+    <string name="morphe_lg_enable">Liquid Glass を有効化</string>
+    <string name="morphe_lg_enable_sub">ガラスタブバーとミニプレイヤーの切替</string>
+    <string name="morphe_lg_glass_sliders">ガラススライダー</string>
+    <string name="morphe_lg_glass_sliders_sub">パッチ設定内のスライダーにガラスレンズを使用</string>
+    <string name="morphe_lg_presets_sub">タップで適用・長押しでメニュー</string>
+    <string name="morphe_lg_hide_plus">+ ボタンを非表示</string>
+    <string name="morphe_lg_hide_plus_sub">作成・アップロードタブを非表示（再起動が必要）</string>
+    <string name="morphe_lg_restart_hint">反映するには SoundCloud を再起動してください</string>
     
     <string name="abc_action_bar_home_description">ホームへ</string>
     <string name="abc_action_bar_up_description">戻る</string>
