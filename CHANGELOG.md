@@ -1,3 +1,9 @@
+## [1.12.0-dev.31](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.30...v1.12.0-dev.31) (2026-12-26)
+
+### 🐛 Bug Fixes
+
+* smooth animation ([4f0d592](https://github.com/2kshoka/morphe-patches/commit/4f0d5923d0278780b4f86cc98e8e7f659f9eecb1))
+
 ## [1.12.0-dev.30](https://github.com/2kshoka/morphe-patches/compare/v1.12.0-dev.29...v1.12.0-dev.30) (2026-12-25)
 
 ### 🐛 Bug Fixes

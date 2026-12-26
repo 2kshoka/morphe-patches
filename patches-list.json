@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.12.0-dev.30",
+  "version": "1.12.0-dev.31",
   "patches": [
     {
       "name": "AMOLED theme & colors",
@@ -705,7 +705,7 @@
     },
     {
       "name": "Smooth Waveform",
-      "description": "Fixes 2 FPS waveform stuttering during playback (60 FPS ProgressAnimator + 100ms polling) and eliminates laggy landscape/tablet player expand animations with GPU layer promotion and redundant layout/status-bar deduplication.",
+      "description": "Fixes 2 FPS waveform stuttering (60 FPS ProgressAnimator + 100ms polling), stops landscape waveform jumping between 0:00 and playhead during sheet expand/collapse, and promotes the sliding player to a GPU layer with layout/status-bar deduplication.",
       "default": true,
       "category": "Playback & Features",
       "compatiblePackages": [
