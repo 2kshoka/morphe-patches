@@ -504,10 +504,4 @@ public final class CoverPaletteTracker {
             d.setBounds(oldBounds);
         }
     }
-
-    /** Safe cross-package primary cover accent getter for LyricsOverlayController. */
-    public static int resolvePrimaryAccent(View page) {
-        WidgetPaletteExtractor.PaletteColors p = resolveForPage(page);
-        return p != null ? p.primaryAccent : 0;
-    }
 }
