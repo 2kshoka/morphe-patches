@@ -1,3 +1,9 @@
+## [1.12.1-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.3...v1.12.1-dev.4) (2026-12-27)
+
+### 🐛 Bug Fixes
+
+* animation ([8090fa6](https://github.com/2kshoka/morphe-patches/commit/8090fa6a3b260aad7b847e1ed9cf233d110cc1a4))
+
 ## [1.12.1-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.2...v1.12.1-dev.3) (2026-12-27)
 
 ### 🐛 Bug Fixes
