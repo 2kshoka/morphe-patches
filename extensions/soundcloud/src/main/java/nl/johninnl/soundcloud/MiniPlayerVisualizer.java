@@ -36,6 +36,9 @@ final class MiniPlayerVisualizer {
     private final float[] peaks = new float[RealtimeAudioAnalyzer.MAX_BARS];
     private final float[] idleBuf = new float[RealtimeAudioAnalyzer.MAX_BARS];
 
+    private final float[] gravXY = new float[]{0f, 0f}; // [x: -1..1, y: 0=bottom..1=top]
+    private boolean gravityWasActive;
+
     private final int[] pal2 = new int[2];
     private final int[] pal3 = new int[3];
     private final int[] waveColors3 = new int[3];
@@ -106,10 +109,12 @@ final class MiniPlayerVisualizer {
         VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
         boolean isPreview = (previewBars != null);
 
-        if (!isPreview && !allowIdleWithoutPlayback && (!RealtimeAudioAnalyzer.isEnabled() || !cfg.enabled)) {
+        boolean syntheticMode = cfg.signalMode != VisualizerConfig.SIGNAL_AUDIO;
+        if (!isPreview && !syntheticMode && !allowIdleWithoutPlayback
+                && (!RealtimeAudioAnalyzer.isEnabled() || !cfg.enabled)) {
             return false;
         }
-        if (allowIdleWithoutPlayback && !cfg.enabled && !isPreview) {
+        if (!cfg.enabled && !isPreview) {
             return false;
         }
         if (rect.width() <= 0f || rect.height() <= 0f) return false;
@@ -144,6 +149,14 @@ final class MiniPlayerVisualizer {
             for (int i = copy; i < n; i++) {
                 rawBars[i] = 0f;
             }
+            hasAudio = true;
+            audible = true;
+            silentSec = 0f;
+            activityEnv = 1f;
+            idleEnv = 0f;
+        } else if (syntheticMode) {
+            fillSyntheticSignal(rawBars, cfg.signalMode, n, nowNanos / 1e9,
+                    cfg.idleSpeed, cfg.lineAngle, cfg.lineVolume);
             hasAudio = true;
             audible = true;
             silentSec = 0f;
@@ -186,7 +199,7 @@ final class MiniPlayerVisualizer {
 
         // Populate bars array
         if (hasAudio && (audible || !idleActive)) {
-            if (cfg.spatialSmooth && !isPreview) {
+            if (cfg.spatialSmooth && !isPreview && !syntheticMode) {
                 for (int i = 0; i < n; i++) {
                     int li = i > 0 ? i - 1 : 0;
                     int ri = i < n - 1 ? i + 1 : n - 1;
@@ -212,7 +225,7 @@ final class MiniPlayerVisualizer {
         }
 
         // Beat detection
-        if (cfg.beatPulse && !isPreview && audible) {
+        if (cfg.beatPulse && !isPreview && !syntheticMode && audible) {
             float level = cfg.beatSource == RealtimeAudioAnalyzer.SRC_BASS
                     ? RealtimeAudioAnalyzer.getBassLevel()
                     : RealtimeAudioAnalyzer.getSourceLevel(cfg.beatSource);
@@ -283,6 +296,16 @@ final class MiniPlayerVisualizer {
         int bloomAlpha = Math.round(cfg.bloomAlpha * renderEnv);
         boolean drawBloom = cfg.bloom && glowR > 0.5f && bloomAlpha > 0;
         boolean shadowPerBar = drawBloom && !cfg.bloomWhite && perBarColor;
+
+        boolean isGravity = dir == VisualizerConfig.DIR_GRAVITY;
+        if (isGravity) {
+            GravityTiltHelper.sample(page != null ? page.getContext() : null,
+                    cfg.gravityInvert, dtSec, gravXY);
+            gravityWasActive = true;
+        } else if (gravityWasActive) {
+            GravityTiltHelper.unregister();
+            gravityWasActive = false;
+        }
 
         // Shader setup
         if (perBarColor) {
@@ -360,8 +383,10 @@ final class MiniPlayerVisualizer {
                 } else {
                     peakPaint.clearShadowLayer();
                 }
-                canvas.drawPath(peakPath, peakPaint);
-                if (dir == VisualizerConfig.DIR_CENTER_IN) {
+                if (!isGravity || gravXY[1] < 0.85f) {
+                    canvas.drawPath(peakPath, peakPaint);
+                }
+                if (dir == VisualizerConfig.DIR_CENTER_IN || (isGravity && gravXY[1] > 0.15f)) {
                     canvas.drawPath(peakPathMirror, peakPaint);
                 }
             }
@@ -379,6 +404,8 @@ final class MiniPlayerVisualizer {
                 || pulse > 0f
                 || animGrad
                 || forceAnimate
+                || syntheticMode
+                || isGravity
                 || (cfg.colorMode == VisualizerConfig.COLOR_COVER && CoverPaletteTracker.isFading());
     }
 
@@ -394,6 +421,11 @@ final class MiniPlayerVisualizer {
                 : 0f;
 
         if (shape == VisualizerConfig.SHAPE_WAVE || shape == VisualizerConfig.SHAPE_FILLED_WAVE) {
+            if (dir == VisualizerConfig.DIR_GRAVITY) {
+                drawGravityWave(canvas, paint, colorPass, shape == VisualizerConfig.SHAPE_FILLED_WAVE,
+                        n, rect, minHPx, spanHPx, density);
+                return;
+            }
             float top = rect.top;
             float bottom = rect.bottom;
             float mid = rect.centerY();
@@ -517,12 +549,22 @@ final class MiniPlayerVisualizer {
                 }
                 float cxBar = rect.left + i * (barW + gap) + barW * 0.5f;
                 float h = minHPx + lvl * spanHPx;
-                float cyBar = barY(dir, h, top, bottom, mid);
                 float cr = (1f + 3f * lvl) * density;
-                canvas.drawCircle(cxBar, cyBar, cr, paint);
-                if (centered) {
-                    float mirrorCy = mid + h * 0.5f;
-                    canvas.drawCircle(cxBar, mirrorCy, cr, paint);
+                if (dir == VisualizerConfig.DIR_GRAVITY) {
+                    float gy = gravXY[1];
+                    float upperR = cr * Math.min(1f, 2f * (1f - gy));
+                    float lowerR = cr * Math.min(1f, 2f * gy);
+                    if (upperR > 0.1f) {
+                        canvas.drawCircle(cxBar, (bottom - h) * (1f - gy) + top * gy, upperR, paint);
+                    }
+                    if (lowerR > 0.1f) {
+                        canvas.drawCircle(cxBar, bottom * (1f - gy) + (top + h) * gy, lowerR, paint);
+                    }
+                } else {
+                    canvas.drawCircle(cxBar, barY(dir, h, top, bottom, mid), cr, paint);
+                    if (centered) {
+                        canvas.drawCircle(cxBar, mid + h * 0.5f, cr, paint);
+                    }
                 }
             }
             return;
@@ -556,7 +598,11 @@ final class MiniPlayerVisualizer {
                 float h = minHPx + lvl * spanHPx;
                 float bTop;
                 float bBot;
-                if (dir == VisualizerConfig.DIR_TOP_IN) {
+                if (dir == VisualizerConfig.DIR_GRAVITY) {
+                    float gy = gravXY[1];
+                    bTop = (bottom - h) * (1f - gy) + top * gy;
+                    bBot = bottom * (1f - gy) + (top + h) * gy;
+                } else if (dir == VisualizerConfig.DIR_TOP_IN) {
                     bTop = top;
                     bBot = top + h;
                 } else if (dir == VisualizerConfig.DIR_CENTER_IN) {
@@ -575,7 +621,13 @@ final class MiniPlayerVisualizer {
                     setBarColor(paint, pc, shadowPerBar, glowR, rawBloomAlpha);
                 }
                 float ph = minHPx + pk * spanHPx;
-                if (dir == VisualizerConfig.DIR_TOP_IN) {
+                if (dir == VisualizerConfig.DIR_GRAVITY) {
+                    float gy = gravXY[1];
+                    float pt = (bottom - ph) * (1f - gy) + top * gy;
+                    float pb = bottom * (1f - gy) + (top + ph) * gy;
+                    if (gy < 0.70f) drawRectBar(canvas, paint, xLeft, pt - capH, xRight, pt, cornerR);
+                    if (gy > 0.30f) drawRectBar(canvas, paint, xLeft, pb, xRight, pb + capH, cornerR);
+                } else if (dir == VisualizerConfig.DIR_TOP_IN) {
                     drawRectBar(canvas, paint, xLeft, top + ph, xRight, top + ph + capH, cornerR);
                 } else if (dir == VisualizerConfig.DIR_CENTER_IN) {
                     float pt = mid - ph * 0.5f;
@@ -585,6 +637,155 @@ final class MiniPlayerVisualizer {
                 } else {
                     drawRectBar(canvas, paint, xLeft, bottom - ph - capH, xRight, bottom - ph, cornerR);
                 }
+            }
+        }
+    }
+
+    /** Liquid-like wave: flows vertically with gravity and sloshes sideways on tilt. */
+    private void drawGravityWave(Canvas canvas, Paint paint, boolean colorPass, boolean filled,
+                                 int n, RectF rect, float minHPx, float spanHPx, float density) {
+        float top = rect.top;
+        float bottom = rect.bottom;
+        float gx = gravXY[0];
+        float gy = gravXY[1];
+        float startX = rect.left;
+        float endX = rect.right;
+        float stepX = n > 1 ? (endX - startX) / (n - 1) : (endX - startX);
+        float sloshAmp = rect.height() * 0.72f;
+
+        wavePath.reset();
+        if (!filled) wavePathMirror.reset();
+        if (colorPass) {
+            peakPath.reset();
+            peakPathMirror.reset();
+        }
+
+        float prevX = startX, prevTopY = bottom, prevBotY = bottom;
+        float prevPTopY = bottom, prevPBotY = bottom;
+
+        for (int i = 0; i < n; i++) {
+            float u = n > 1 ? (float) i / (n - 1) : 0.5f;
+            float x = (i == n - 1) ? endX : (startX + i * stepX);
+            float pool = gravityPool(gx, u);
+            float slosh = gx * (u - 0.5f) * sloshAmp;
+
+            float h = Math.min(rect.height(), (minHPx + bars[i] * spanHPx) * pool);
+            float topY = clampRange((bottom - h) * (1f - gy) + top * gy - (1f - gy) * slosh, top, bottom);
+            float botY = clampRange(bottom * (1f - gy) + (top + h) * gy + gy * slosh, top, bottom);
+
+            float ph = Math.min(rect.height(), (minHPx + peaks[i] * spanHPx) * pool);
+            float pTopY = clampRange((bottom - ph) * (1f - gy) + top * gy - (1f - gy) * slosh, top, bottom);
+            float pBotY = clampRange(bottom * (1f - gy) + (top + ph) * gy + gy * slosh, top, bottom);
+
+            if (i == 0) {
+                wavePath.moveTo(x, topY);
+                if (!filled) wavePathMirror.moveTo(x, botY);
+                if (colorPass) {
+                    peakPath.moveTo(x, pTopY);
+                    peakPathMirror.moveTo(x, pBotY);
+                }
+            } else if (i == n - 1) {
+                wavePath.quadTo(prevX, prevTopY, x, topY);
+                if (!filled) wavePathMirror.quadTo(prevX, prevBotY, x, botY);
+                if (colorPass) {
+                    peakPath.quadTo(prevX, prevPTopY, x, pTopY);
+                    peakPathMirror.quadTo(prevX, prevPBotY, x, pBotY);
+                }
+            } else {
+                float mx = (prevX + x) * 0.5f;
+                wavePath.quadTo(prevX, prevTopY, mx, (prevTopY + topY) * 0.5f);
+                if (!filled) wavePathMirror.quadTo(prevX, prevBotY, mx, (prevBotY + botY) * 0.5f);
+                if (colorPass) {
+                    peakPath.quadTo(prevX, prevPTopY, mx, (prevPTopY + pTopY) * 0.5f);
+                    peakPathMirror.quadTo(prevX, prevPBotY, mx, (prevPBotY + pBotY) * 0.5f);
+                }
+            }
+            prevX = x;
+            prevTopY = topY;
+            prevBotY = botY;
+            prevPTopY = pTopY;
+            prevPBotY = pBotY;
+        }
+
+        if (filled) {
+            float bPrevX = endX;
+            float bPrevY = prevBotY;
+            wavePath.lineTo(bPrevX, bPrevY);
+            for (int i = n - 2; i >= 0; i--) {
+                float u = (float) i / (n - 1);
+                float x = (i == 0) ? startX : (startX + i * stepX);
+                float h = Math.min(rect.height(), (minHPx + bars[i] * spanHPx) * gravityPool(gx, u));
+                float slosh = gx * (u - 0.5f) * sloshAmp;
+                float by = clampRange(bottom * (1f - gy) + (top + h) * gy + gy * slosh, top, bottom);
+                if (i == 0) {
+                    wavePath.quadTo(bPrevX, bPrevY, x, by);
+                } else {
+                    float mx = (bPrevX + x) * 0.5f;
+                    wavePath.quadTo(bPrevX, bPrevY, mx, (bPrevY + by) * 0.5f);
+                }
+                bPrevX = x;
+                bPrevY = by;
+            }
+            wavePath.close();
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawPath(wavePath, paint);
+        } else {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, 2f * density));
+            if (gy < 0.85f) canvas.drawPath(wavePath, paint);
+            if (gy > 0.15f) canvas.drawPath(wavePathMirror, paint);
+        }
+    }
+
+    /** More liquid gathers on the lower side of a tilted capsule. */
+    private static float gravityPool(float gx, float u) {
+        return Math.max(0.35f, Math.min(1.65f, 1f + gx * (u - 0.5f) * 0.65f));
+    }
+
+    private static float clampRange(float v, float min, float max) {
+        return v < min ? min : Math.min(max, v);
+    }
+
+    /** Decorative signals that ignore audio; also used by the settings preview. */
+    static void fillSyntheticSignal(float[] out, int mode, int n, double nowSec,
+                                    float speed, float lineAngle, float lineVolume) {
+        double tSec = nowSec * Math.max(0.1f, speed);
+        if (mode == VisualizerConfig.SIGNAL_LINE) {
+            double deg = Math.max(-89.9, Math.min(89.9, lineAngle));
+            double tan = Math.tan(Math.toRadians(deg));
+            double vol = lineVolume * 2.0;
+            for (int i = 0; i < n; i++) {
+                double t = n > 1 ? (double) i / (n - 1) : 0.5;
+                out[i] = (float) Math.max(0.0, Math.min(1.0, ((t - 0.5) * tan + 0.5) * vol));
+            }
+        } else if (mode == VisualizerConfig.SIGNAL_SINE) {
+            for (int i = 0; i < n; i++) {
+                double v = 0.5 + 0.45 * Math.sin(3.0 * tSec + ((double) i / Math.max(1, n)) * 2.0 * Math.PI);
+                out[i] = (float) Math.max(0.01, Math.min(1.0, v));
+            }
+        } else if (mode == VisualizerConfig.SIGNAL_PINGPONG) {
+            double t = (tSec % 2.0) / 2.0;
+            if (t > 0.5) t = 1.0 - t;
+            t *= 2.0;
+            double denom = Math.max(1, n - 1);
+            for (int i = 0; i < n; i++) {
+                double d = Math.abs((i / denom) - t) / 0.08;
+                out[i] = (float) Math.max(0.01, Math.exp(-d * d));
+            }
+        } else if (mode == VisualizerConfig.SIGNAL_BREATHE) {
+            float v = (float) (0.50 + 0.42 * Math.sin(2.2 * tSec));
+            for (int i = 0; i < n; i++) {
+                out[i] = v;
+            }
+        } else if (mode == VisualizerConfig.SIGNAL_AURORA) {
+            double inv = 1.0 / Math.max(1, n);
+            for (int i = 0; i < n; i++) {
+                double x = i * inv * 2.0 * Math.PI;
+                double v = 0.50
+                        + 0.24 * Math.sin(2.1 * tSec + x)
+                        + 0.16 * Math.sin(-1.4 * tSec + 2.0 * x + 1.1)
+                        + 0.08 * Math.sin(3.7 * tSec + 3.0 * x);
+                out[i] = (float) Math.max(0.02, Math.min(1.0, v));
             }
         }
     }
@@ -663,10 +864,19 @@ final class MiniPlayerVisualizer {
         boolean centerByLevel = (cfg.gradOrient == VisualizerConfig.GRAD_BY_LEVEL
                 && dir == VisualizerConfig.DIR_CENTER_IN);
 
+        boolean gravityByLevel = (cfg.gradOrient == VisualizerConfig.GRAD_BY_LEVEL
+                && dir == VisualizerConfig.DIR_GRAVITY);
+
         if (cfg.gradOrient == VisualizerConfig.GRAD_BY_LEVEL) {
             x0 = rect.centerX();
             x1 = x0;
-            if (dir == VisualizerConfig.DIR_TOP_IN) {
+            if (gravityByLevel) {
+                // Anchor follows the liquid; mirrored tiling makes the direction irrelevant
+                float gy = gravXY[1];
+                float centerness = 1f - Math.abs(2f * gy - 1f);
+                y0 = rect.bottom * (1f - gy) + rect.top * gy;
+                y1 = y0 - maxHPx * (1f - 0.5f * centerness);
+            } else if (dir == VisualizerConfig.DIR_TOP_IN) {
                 y0 = rect.top;
                 y1 = rect.top + maxHPx;
             } else if (dir == VisualizerConfig.DIR_CENTER_IN) {
@@ -689,7 +899,7 @@ final class MiniPlayerVisualizer {
         }
 
         boolean anim = cfg.animatedGradient && cfg.gradOrient != VisualizerConfig.GRAD_BY_LEVEL;
-        boolean useMirror = anim || centerByLevel;
+        boolean useMirror = anim || centerByLevel || gravityByLevel;
 
         if (cachedShader == null
                 || shaderHash != palHash

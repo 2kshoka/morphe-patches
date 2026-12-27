@@ -52,6 +52,8 @@ public final class LiquidGlassConfig {
     public static final String K_ZALGO_FILTER = "lg_zalgo_filter";
     public static final String K_HAPTICS = "lg_haptics";
 
+    public static final String K_SEARCH_DOUBLE_TAP = "lg_search_double_tap";
+
     // User presets JSON map
     public static final String K_USER_PRESETS = "lg_user_presets";
     public static final String K_HIDDEN_BUILTINS = "lg_hidden_builtins";
@@ -117,6 +119,7 @@ public final class LiquidGlassConfig {
         public final boolean accentControls;
         public final boolean zalgoFilter;
         public final boolean haptics;
+        public final boolean searchDoubleTap;
 
         Snapshot(int version, SharedPreferences p) {
             this.version = version;
@@ -151,6 +154,7 @@ public final class LiquidGlassConfig {
                 accentControls = false;
                 zalgoFilter = true;
                 haptics = true;
+                searchDoubleTap = true;
                 return;
             }
             enabled = p.getBoolean(K_ENABLED, true);
@@ -183,6 +187,7 @@ public final class LiquidGlassConfig {
             accentControls = p.getBoolean(K_ACCENT_CONTROLS, false);
             zalgoFilter = p.getBoolean(K_ZALGO_FILTER, true);
             haptics = p.getBoolean(K_HAPTICS, true);
+            searchDoubleTap = p.getBoolean(K_SEARCH_DOUBLE_TAP, true);
         }
     }
 
@@ -313,6 +318,7 @@ public final class LiquidGlassConfig {
                 o.put("accent_controls", false);
                 o.put("zalgo_filter", true);
                 o.put("haptics", true);
+                o.put("search_double_tap", true);
             }
         } catch (Throwable ignored) {
         }
@@ -345,6 +351,7 @@ public final class LiquidGlassConfig {
             o.put("accent_controls", s.accentControls);
             o.put("zalgo_filter", s.zalgoFilter);
             o.put("haptics", s.haptics);
+            o.put("search_double_tap", s.searchDoubleTap);
         } catch (Throwable ignored) {
         }
         return o;
@@ -394,6 +401,7 @@ public final class LiquidGlassConfig {
         ed.putBoolean(K_ACCENT_CONTROLS, base.optBoolean("accent_controls", false));
         ed.putBoolean(K_ZALGO_FILTER, base.optBoolean("zalgo_filter", true));
         ed.putBoolean(K_HAPTICS, base.optBoolean("haptics", true));
+        ed.putBoolean(K_SEARCH_DOUBLE_TAP, base.optBoolean("search_double_tap", true));
         ed.apply();
         reload();
         MorphePrefs.notifyChanged(K_TRANSPARENCY);

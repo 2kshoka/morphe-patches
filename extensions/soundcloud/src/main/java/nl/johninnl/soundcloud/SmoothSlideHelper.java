@@ -1,6 +1,8 @@
 package nl.johninnl.soundcloud;
 
 import android.app.Activity;
+import android.content.res.Resources;
+import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -12,12 +14,9 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Clean, zero-clipBounds optimizations for phone + tablet/landscape player expand/collapse:
- * - Skips LAYER_TYPE_HARDWARE on width-animating tablet sheets (avoids 16 MB texture reallocation per frame).
- * - Merges MiniPlayerLargeScreenSlider.c() + d() into a SINGLE player_root.setLayoutParams() per frame.
- * - Keeps inner children (including recycled ViewPager pages / footer_controls) at MATCH_PARENT (-1)
- *   so there are zero clipping or missing-miniplayer bugs when swiping tracks.
- * - Defers WaveformViewController.a(newWidth) during drag/settle/collapsed and restores playhead state.
+ * Zero-requestLayout() GPU clipBounds expand/collapse for landscape/tablet SoundCloud player,
+ * plus safe deduplication for phone/tablet slides, WidthView, DrawableRoundCorners, ArtworkView,
+ * TrackPagePresenterInsetsKt, and WaveformViewController width deferral.
  */
 @SuppressWarnings("unused")
 public final class SmoothSlideHelper {
@@ -42,24 +41,93 @@ public final class SmoothSlideHelper {
     private static int slideFrameDepth;
     private static final WeakHashMap<View, int[]> INSET_CACHE_0 = new WeakHashMap<>();
     private static final WeakHashMap<View, int[]> INSET_CACHE_1 = new WeakHashMap<>();
+    private static final WeakHashMap<View, int[]> BG_CACHE = new WeakHashMap<>();
+    private static final WeakHashMap<View, Integer> ARTWORK_CORNER_CACHE = new WeakHashMap<>();
 
     private static volatile int currentSheetState = STATE_COLLAPSED;
     private static boolean flushingWidth;
     private static boolean reapplyingState;
     private static final WeakHashMap<Object, WfCtrlState> WF_STATES = new WeakHashMap<>();
 
-    // Large-screen slider merge state (no ViewPager page caching!)
+    // Large-screen slider state
     private static WeakReference<View> cachedPlayerRoot = new WeakReference<>(null);
     private static WeakReference<Activity> cachedRootAct = new WeakReference<>(null);
     private static final LinkedHashSet<View> ROOT_ONLY_SET = new LinkedHashSet<>(1);
     private static View rootOnlyView;
+
+    private static boolean sheetIsWidthAnimating;
+    private static boolean clipSlideActive;
+    private static int activeSysW;
+    private static int activeMiniW;
+    private static int activeMiniMargin;
+    private static int activeCollapsedFooterW;
+    private static int currentSlideMargin;
     private static int pendingSlideMargin;
     private static boolean hasPendingSlideMargin;
-    private static boolean sheetIsWidthAnimating;
+
     private static int idPlayerRoot;
-    private static boolean idPlayerRootResolved;
+    private static int idPlayerTrackPager;
+    private static int idFooterControls;
+    private static int idMiniPlayerWidth;
+    private static int idFooterHorizPad;
+    private static boolean idsResolved;
+
+    private static boolean layoutListenerAttached;
+    private static final Rect CLIP_RECT = new Rect();
+
+    private static final View.OnLayoutChangeListener CLIP_SYNC_LISTENER =
+            (v, l, t, r, b, ol, ot, or, ob) -> {
+                if (!clipSlideActive) return;
+                int w = r - l;
+                int h = b - t;
+                if (w >= activeSysW - 4 && h > 0) {
+                    if (currentSlideMargin > 0) {
+                        CLIP_RECT.set(currentSlideMargin, 0, w, h);
+                        v.setClipBounds(CLIP_RECT);
+                    } else if (v.getClipBounds() != null) {
+                        v.setClipBounds(null);
+                    }
+                    syncAllPagerFooters(v, true);
+                }
+            };
 
     private SmoothSlideHelper() {
+    }
+
+    private static void ensureIds(View anyView) {
+        if (idsResolved || anyView == null) return;
+        Resources res = anyView.getResources();
+        String pkg = anyView.getContext().getPackageName();
+        idPlayerRoot = res.getIdentifier("player_root", "id", pkg);
+        idPlayerTrackPager = res.getIdentifier("player_track_pager", "id", pkg);
+        idFooterControls = res.getIdentifier("footer_controls", "id", pkg);
+        idMiniPlayerWidth = res.getIdentifier("miniplayer_width", "dimen", pkg);
+        idFooterHorizPad = res.getIdentifier("mini_player_horizontal_tablets_padding", "dimen", pkg);
+        idsResolved = true;
+    }
+
+    private static boolean computeTabletMetrics(View anyView) {
+        if (anyView == null) return false;
+        ensureIds(anyView);
+        int sysW = Resources.getSystem().getDisplayMetrics().widthPixels;
+        int actW = anyView.getResources().getDisplayMetrics().widthPixels;
+        // Disable clipBounds mode in multi-window / split-screen (safe layout-param fallback).
+        if (sysW <= 0 || actW != sysW || idMiniPlayerWidth == 0) {
+            return false;
+        }
+        int rawMiniW = anyView.getResources().getDimensionPixelSize(idMiniPlayerWidth);
+        int miniW = Math.min(rawMiniW, sysW / 2);
+        if (miniW <= 0 || miniW >= sysW - 4) {
+            return false;
+        }
+        int footerPad = idFooterHorizPad != 0
+                ? anyView.getResources().getDimensionPixelSize(idFooterHorizPad)
+                : 0;
+        activeSysW = sysW;
+        activeMiniW = miniW;
+        activeMiniMargin = sysW - miniW;
+        activeCollapsedFooterW = Math.max(1, miniW - 2 * footerPad);
+        return true;
     }
 
     private static boolean isSlidingState(int state) {
@@ -123,29 +191,146 @@ public final class SmoothSlideHelper {
         win.setStatusBarColor(color);
     }
 
+    public static void setBackgroundResIfChanged(View v, int resId) {
+        if (v == null) return;
+        int[] entry = BG_CACHE.get(v);
+        if (entry != null && entry[0] == 1 && entry[1] == resId) return;
+        if (entry == null) {
+            BG_CACHE.put(v, new int[]{1, resId});
+        } else {
+            entry[0] = 1;
+            entry[1] = resId;
+        }
+        v.setBackgroundResource(resId);
+    }
+
+    public static void setBackgroundColorIfChanged(View v, int color) {
+        if (v == null) return;
+        int[] entry = BG_CACHE.get(v);
+        if (entry != null && entry[0] == 2 && entry[1] == color) return;
+        if (entry == null) {
+            BG_CACHE.put(v, new int[]{2, color});
+        } else {
+            entry[0] = 2;
+            entry[1] = color;
+        }
+        v.setBackgroundColor(color);
+    }
+
+    public static boolean shouldApplyArtworkCorner(View v, int radiusPx) {
+        if (v == null) return false;
+        Integer prev = ARTWORK_CORNER_CACHE.get(v);
+        if (prev != null && prev == radiusPx) return false;
+        ARTWORK_CORNER_CACHE.put(v, radiusPx);
+        return true;
+    }
+
+    public static boolean shouldClearArtworkCorner(View v) {
+        if (v == null) return false;
+        Integer prev = ARTWORK_CORNER_CACHE.get(v);
+        if (prev != null && prev == 0) return false;
+        ARTWORK_CORNER_CACHE.put(v, 0);
+        return true;
+    }
+
+    private static void attachClipListener(View sheet) {
+        if (sheet != null && !layoutListenerAttached) {
+            sheet.addOnLayoutChangeListener(CLIP_SYNC_LISTENER);
+            layoutListenerAttached = true;
+        }
+    }
+
+    private static void detachClipListener(View sheet) {
+        if (sheet != null && layoutListenerAttached) {
+            sheet.removeOnLayoutChangeListener(CLIP_SYNC_LISTENER);
+            layoutListenerAttached = false;
+        }
+    }
+
+    private static void syncAllPagerFooters(View root, boolean slidingClip) {
+        if (root == null || idPlayerTrackPager == 0 || idFooterControls == 0) return;
+        View pagerRaw = root.findViewById(idPlayerTrackPager);
+        if (!(pagerRaw instanceof ViewGroup)) return;
+        ViewGroup pager = (ViewGroup) pagerRaw;
+        boolean rootReadyForTx = root.getWidth() >= activeSysW - 4;
+
+        for (int i = 0; i < pager.getChildCount(); i++) {
+            View page = pager.getChildAt(i);
+            if (page == null) continue;
+            View fc = page.findViewById(idFooterControls);
+            if (fc == null) continue;
+            if (slidingClip) {
+                setWidthIfChanged(fc, activeCollapsedFooterW);
+                float targetTx = rootReadyForTx ? activeMiniMargin : 0f;
+                if (Math.abs(fc.getTranslationX() - targetTx) > 0.5f) {
+                    fc.setTranslationX(targetTx);
+                }
+            } else {
+                if (fc.getTranslationX() != 0f) {
+                    fc.setTranslationX(0f);
+                }
+                setWidthIfChanged(fc, ViewGroup.LayoutParams.MATCH_PARENT);
+            }
+        }
+    }
+
     public static void onSheetStateChanged(int state, View sheet) {
         currentSheetState = state;
         if (sheet == null) return;
+        ensureIds(sheet);
+
+        View prev = cachedPlayerRoot.get();
+        if (prev != null && prev != sheet) {
+            detachClipListener(prev);
+        }
         cachedPlayerRoot = new WeakReference<>(sheet);
 
         if (isSlidingState(state)) {
-            // Only use a GPU hardware layer when sheet width stays constant (phones).
-            // On width-animating tablets (sw600dp / MiniPlayerLargeScreenSlider), HARDWARE layers
-            // re-allocate and re-rasterize the full tablet texture on every single pixel of drag!
-            boolean isTabletLayout = sheet.getResources().getConfiguration().smallestScreenWidthDp >= 600;
-            if (!isTabletLayout && !sheetIsWidthAnimating
-                    && sheet.isHardwareAccelerated()
-                    && sheet.getLayerType() != View.LAYER_TYPE_HARDWARE) {
-                sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            boolean canUseClip = sheetIsWidthAnimating && computeTabletMetrics(sheet);
+            if (canUseClip) {
+                if (!clipSlideActive) {
+                    clipSlideActive = true;
+                    currentSlideMargin = activeMiniMargin;
+                    attachClipListener(sheet);
+                }
+                if (sheet.getLayerType() == View.LAYER_TYPE_HARDWARE) {
+                    sheet.setLayerType(View.LAYER_TYPE_NONE, null);
+                }
+            } else {
+                boolean isTablet = sheet.getResources().getConfiguration().smallestScreenWidthDp >= 600;
+                if (!isTablet && !sheetIsWidthAnimating
+                        && sheet.isHardwareAccelerated()
+                        && sheet.getLayerType() != View.LAYER_TYPE_HARDWARE) {
+                    sheet.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                }
             }
         } else {
-            if (hasPendingSlideMargin) {
-                hasPendingSlideMargin = false;
-                setMarginStartIfChanged(sheet, pendingSlideMargin);
+            boolean wasClip = clipSlideActive;
+            clipSlideActive = false;
+            detachClipListener(sheet);
+            if (sheet.getClipBounds() != null) {
+                sheet.setClipBounds(null);
             }
             if (sheet.getLayerType() == View.LAYER_TYPE_HARDWARE) {
                 sheet.setLayerType(View.LAYER_TYPE_NONE, null);
             }
+
+            if (wasClip || sheetIsWidthAnimating) {
+                syncAllPagerFooters(sheet, false);
+                if (computeTabletMetrics(sheet)) {
+                    if (state == STATE_EXPANDED) {
+                        hasPendingSlideMargin = false;
+                        setMarginStartAndWidthIfChanged(sheet, 0, activeSysW);
+                    } else if (state == STATE_COLLAPSED || state == STATE_HIDDEN) {
+                        hasPendingSlideMargin = false;
+                        setMarginStartAndWidthIfChanged(sheet, activeMiniMargin, activeMiniW);
+                    }
+                }
+            } else if (hasPendingSlideMargin) {
+                hasPendingSlideMargin = false;
+                setMarginStartIfChanged(sheet, pendingSlideMargin);
+            }
+
             if (state == STATE_EXPANDED) {
                 flushPendingWaveformWidths();
             }
@@ -182,7 +367,7 @@ public final class SmoothSlideHelper {
         return slideFrameDepth > 0 && unchanged;
     }
 
-    // ------------------------------------------------------------ MiniPlayerLargeScreenSlider merge
+    // ------------------------------------------------------------ MiniPlayerLargeScreenSlider hooks
 
     public static boolean handleSliderMargin(Activity act, int marginStart) {
         if (act == null) return false;
@@ -192,12 +377,30 @@ public final class SmoothSlideHelper {
         View root = resolvePlayerRoot(act);
         if (root == null) return false;
 
-        if (sheetIsWidthAnimating && root.getLayerType() == View.LAYER_TYPE_HARDWARE) {
-            root.setLayerType(View.LAYER_TYPE_NONE, null);
+        if (isSlidingState(currentSheetState) && sheetIsWidthAnimating && computeTabletMetrics(root)) {
+            if (!clipSlideActive) {
+                clipSlideActive = true;
+                attachClipListener(root);
+            }
+            if (root.getLayerType() == View.LAYER_TYPE_HARDWARE) {
+                root.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
+            currentSlideMargin = Math.max(0, Math.min(activeMiniMargin, marginStart));
+            // Single layout pass to full width at start of slide; 0 setLayoutParams() on frames 2..120!
+            setMarginStartAndWidthIfChanged(root, 0, activeSysW);
+            syncAllPagerFooters(root, true);
+            if (root.getWidth() >= activeSysW - 4 && root.getHeight() > 0) {
+                if (currentSlideMargin > 0) {
+                    CLIP_RECT.set(currentSlideMargin, 0, root.getWidth(), root.getHeight());
+                    root.setClipBounds(CLIP_RECT);
+                } else if (root.getClipBounds() != null) {
+                    root.setClipBounds(null);
+                }
+            }
+            return true;
         }
 
         if (isSlidingState(currentSheetState)) {
-            // Defer applying marginStart until d() arrives in the same onSlide frame -> 1 layout pass instead of 7!
             pendingSlideMargin = marginStart;
             hasPendingSlideMargin = true;
             return true;
@@ -219,31 +422,58 @@ public final class SmoothSlideHelper {
         return ROOT_ONLY_SET;
     }
 
+    public static int resolveActiveWidth(LinkedHashSet<?> views, int requestedWidth) {
+        if (clipSlideActive && activeSysW > requestedWidth) {
+            // Keep BottomSheetBehavior.maxWidth at full screen width while clipBounds runs.
+            return activeSysW;
+        }
+        return requestedWidth;
+    }
+
     public static boolean applySliderWidthsMerged(LinkedHashSet<?> views, int width) {
         if (views == null) return false;
 
         View root = cachedPlayerRoot.get();
-        int rootId = ensurePlayerRootId(root, views);
-        if (rootId == 0) return false;
+        if (root != null) ensureIds(root);
+        if (idPlayerRoot == 0) {
+            for (Object o : views) {
+                if (o instanceof View) {
+                    ensureIds((View) o);
+                    break;
+                }
+            }
+        }
+        if (idPlayerRoot == 0) return false;
 
-        int fullW = root != null ? root.getResources().getDisplayMetrics().widthPixels : 0;
+        if (clipSlideActive && isSlidingState(currentSheetState)) {
+            // Ensure inner structural wrappers are MATCH_PARENT; leave footer_controls to syncAllPagerFooters.
+            for (Object o : views) {
+                if (!(o instanceof View)) continue;
+                View v = (View) o;
+                int id = v.getId();
+                if (id == idPlayerRoot) {
+                    cachedPlayerRoot = new WeakReference<>(v);
+                } else if (id != idFooterControls) {
+                    setWidthIfChanged(v, ViewGroup.LayoutParams.MATCH_PARENT);
+                }
+            }
+            // ZERO setLayoutParams() during active clipBounds slide!
+            return true;
+        }
+
+        int fullW = Resources.getSystem().getDisplayMetrics().widthPixels;
         if (fullW > 0 && width < fullW - 4) {
             sheetIsWidthAnimating = true;
-            if (root != null && root.getLayerType() == View.LAYER_TYPE_HARDWARE) {
-                root.setLayerType(View.LAYER_TYPE_NONE, null);
-            }
         }
 
         View foundRoot = null;
         for (Object o : views) {
             if (!(o instanceof View)) continue;
             View v = (View) o;
-            if (v.getId() == rootId) {
+            if (v.getId() == idPlayerRoot) {
                 foundRoot = v;
                 cachedPlayerRoot = new WeakReference<>(v);
             } else {
-                // Keep all inner children MATCH_PARENT (-1) once so only player_root triggers layout
-                // and recycled ViewPager pages / footer_controls never get stuck at a stale miniW.
                 setWidthIfChanged(v, ViewGroup.LayoutParams.MATCH_PARENT);
             }
         }
@@ -260,31 +490,20 @@ public final class SmoothSlideHelper {
         return true;
     }
 
-    private static int ensurePlayerRootId(View root, LinkedHashSet<?> views) {
-        if (idPlayerRootResolved) return idPlayerRoot;
-        View sample = root;
-        if (sample == null) {
-            for (Object o : views) {
-                if (o instanceof View) {
-                    sample = (View) o;
-                    break;
-                }
-            }
-        }
-        if (sample == null) return 0;
-        idPlayerRoot = sample.getResources().getIdentifier("player_root", "id", sample.getContext().getPackageName());
-        idPlayerRootResolved = true;
-        return idPlayerRoot;
-    }
-
     private static View resolvePlayerRoot(Activity act) {
         View cached = cachedPlayerRoot.get();
         if (cached != null && cachedRootAct.get() == act && cached.isAttachedToWindow()) {
             return cached;
         }
-        if (!idPlayerRootResolved) {
-            idPlayerRoot = act.getResources().getIdentifier("player_root", "id", act.getPackageName());
-            idPlayerRootResolved = true;
+        if (!idsResolved) {
+            Resources res = act.getResources();
+            String pkg = act.getPackageName();
+            idPlayerRoot = res.getIdentifier("player_root", "id", pkg);
+            idPlayerTrackPager = res.getIdentifier("player_track_pager", "id", pkg);
+            idFooterControls = res.getIdentifier("footer_controls", "id", pkg);
+            idMiniPlayerWidth = res.getIdentifier("miniplayer_width", "dimen", pkg);
+            idFooterHorizPad = res.getIdentifier("mini_player_horizontal_tablets_padding", "dimen", pkg);
+            idsResolved = true;
         }
         if (idPlayerRoot == 0) return null;
         View found = act.findViewById(idPlayerRoot);

@@ -24,7 +24,7 @@ public final class VisualizerConfig {
     // Core keys
     public static final String K_ENABLED = "viz_enabled";
     public static final String K_SHAPE_MODE = "viz_shape_mode";           // engine id: 0,1,2,3,5,6
-    public static final String K_RENDER_DIR = "viz_render_direction";     // 0=bottom, 1=top, 2=center
+    public static final String K_RENDER_DIR = "viz_render_direction";     // 0=bottom, 1=top, 2=center, 5=gravity
     public static final String K_COLOR_MODE = "viz_color_mode";           // 0..7
     public static final String K_CUSTOM_HEX = "viz_custom_hex";
     public static final String K_GRAD_ORIENT = "viz_gradient_orientation";// 0=horiz, 1=vert, 2=by level
@@ -63,6 +63,19 @@ public final class VisualizerConfig {
     public static final String K_IDLE_MODE = "viz_idle_mode";             // 0..3
     public static final String K_IDLE_SPEED = "viz_idle_speed";           // 0.25..3.0x
 
+    // Signal source & gravity
+    public static final String K_SIGNAL_MODE = "viz_signal_mode";     // 0=Audio, 1=Line, 2=Sine, 3=Ping-pong, 4=Breathe, 5=Aurora
+    public static final String K_LINE_ANGLE = "viz_line_angle";       // -85..+85 deg
+    public static final String K_LINE_VOLUME = "viz_line_volume";     // 0..1
+    public static final String K_GRAVITY_INVERT = "viz_gravity_invert";
+
+    public static final int SIGNAL_AUDIO = 0;
+    public static final int SIGNAL_LINE = 1;
+    public static final int SIGNAL_SINE = 2;
+    public static final int SIGNAL_PINGPONG = 3;
+    public static final int SIGNAL_BREATHE = 4;
+    public static final int SIGNAL_AURORA = 5;
+
     // User presets JSON map
     public static final String K_USER_PRESETS = "viz_user_presets";
     public static final String K_HIDDEN_BUILTINS = "viz_hidden_builtins";
@@ -79,6 +92,7 @@ public final class VisualizerConfig {
     public static final int DIR_BOTTOM_IN = 0;
     public static final int DIR_TOP_IN = 1;
     public static final int DIR_CENTER_IN = 2;
+    public static final int DIR_GRAVITY = 5; // 3/4 are taken by legacy imported JSON
 
     // Color mode IDs
     public static final int COLOR_NEON = 0;
@@ -150,6 +164,10 @@ public final class VisualizerConfig {
         public final boolean silenceGate;
         public final int idleMode;
         public final float idleSpeed;
+        public final int signalMode;
+        public final float lineAngle;
+        public final float lineVolume;
+        public final boolean gravityInvert;
 
         Snapshot(int version, SharedPreferences p) {
             this.version = version;
@@ -187,6 +205,10 @@ public final class VisualizerConfig {
                 silenceGate = true;
                 idleMode = 0;
                 idleSpeed = 1.0f;
+                signalMode = SIGNAL_AUDIO;
+                lineAngle = 45f;
+                lineVolume = 0.6f;
+                gravityInvert = false;
                 return;
             }
             enabled = p.getBoolean(K_ENABLED, true);
@@ -223,6 +245,10 @@ public final class VisualizerConfig {
             silenceGate = p.getBoolean(K_SILENCE_GATE, true);
             idleMode = clampInt(p.getInt(K_IDLE_MODE, 0), 0, 3);
             idleSpeed = clampFloat(p.getFloat(K_IDLE_SPEED, 1.0f), 0.1f, 5.0f);
+            signalMode = clampInt(p.getInt(K_SIGNAL_MODE, SIGNAL_AUDIO), 0, 5);
+            lineAngle = clampFloat(p.getFloat(K_LINE_ANGLE, 45f), -85f, 85f);
+            lineVolume = clampFloat(p.getFloat(K_LINE_VOLUME, 0.6f), 0f, 1f);
+            gravityInvert = p.getBoolean(K_GRAVITY_INVERT, false);
         }
     }
 
@@ -349,9 +375,19 @@ public final class VisualizerConfig {
     }
 
     private static int sanitizeDirection(int dir) {
+        if (dir == DIR_GRAVITY) return DIR_GRAVITY;
         if (dir == 3) return DIR_BOTTOM_IN;
         if (dir == 4) return DIR_TOP_IN;
         return clampInt(dir, 0, 2);
+    }
+
+    /** Position selector index (0..3) to engine direction id. */
+    public static int localDirToEngine(int uiIndex) {
+        return uiIndex == 3 ? DIR_GRAVITY : clampInt(uiIndex, 0, 2);
+    }
+
+    public static int engineDirToLocal(int engineDir) {
+        return engineDir == DIR_GRAVITY ? 3 : clampInt(engineDir, 0, 2);
     }
 
     public static int localUiToEngine(int uiIndex) {
@@ -589,6 +625,10 @@ public final class VisualizerConfig {
                 o.put("beat_strength", 0.5);
                 o.put("idle_animation", 0);
                 o.put("idle_speed", 1.0);
+                o.put("signal_mode", SIGNAL_AUDIO);
+                o.put("line_angle", 45.0);
+                o.put("line_volume", 0.6);
+                o.put("gravity_invert", false);
             }
         } catch (Throwable ignored) {
         }
@@ -629,6 +669,10 @@ public final class VisualizerConfig {
             o.put("beat_strength", s.beatStrength);
             o.put("idle_animation", s.idleMode);
             o.put("idle_speed", s.idleSpeed);
+            o.put("signal_mode", s.signalMode);
+            o.put("line_angle", s.lineAngle);
+            o.put("line_volume", s.lineVolume);
+            o.put("gravity_invert", s.gravityInvert);
         } catch (Throwable ignored) {
         }
         return o;
@@ -652,7 +696,7 @@ public final class VisualizerConfig {
         }
         SharedPreferences.Editor ed = p.edit();
         ed.putInt(K_SHAPE_MODE, sanitizeShape(jsonUiToEngine(optInt(base, "shape_mode", 3, 0, 6))));
-        ed.putInt(K_RENDER_DIR, sanitizeDirection(optInt(base, "render_direction", 0, 0, 4)));
+        ed.putInt(K_RENDER_DIR, sanitizeDirection(optInt(base, "render_direction", 0, 0, DIR_GRAVITY)));
         ed.putInt(K_COLOR_MODE, optInt(base, "color_mode", COLOR_COVER, 0, 7));
         ed.putInt(K_GRAD_ORIENT, optInt(base, "gradient_orientation", GRAD_BY_LEVEL, 0, 2));
         String hex = base.isNull("custom_hex") ? DEFAULT_CUSTOM_HEX : base.optString("custom_hex", DEFAULT_CUSTOM_HEX);
@@ -683,6 +727,10 @@ public final class VisualizerConfig {
         ed.putFloat(K_BEAT_STRENGTH, optFloat(base, "beat_strength", 0.5f, 0f, 5f));
         ed.putInt(K_IDLE_MODE, optInt(base, "idle_animation", 0, 0, 3));
         ed.putFloat(K_IDLE_SPEED, optFloat(base, "idle_speed", 1.0f, 0.1f, 5.0f));
+        ed.putInt(K_SIGNAL_MODE, optInt(base, "signal_mode", SIGNAL_AUDIO, 0, 5));
+        ed.putFloat(K_LINE_ANGLE, optFloat(base, "line_angle", 45f, -85f, 85f));
+        ed.putFloat(K_LINE_VOLUME, optFloat(base, "line_volume", 0.6f, 0f, 1f));
+        ed.putBoolean(K_GRAVITY_INVERT, base.optBoolean("gravity_invert", false));
         ed.apply();
         reload();
         MorphePrefs.notifyChanged(K_SHAPE_MODE);

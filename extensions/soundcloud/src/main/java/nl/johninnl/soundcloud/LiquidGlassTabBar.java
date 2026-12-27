@@ -2400,7 +2400,9 @@ public final class LiquidGlassTabBar {
                     try { bar.getClass().getMethod("setSelectedItemId", int.class).invoke(bar, itemId); } catch (Throwable ignored) {}
                 }
             }
-            if (!beforeSelected && tabView != plusTabView && classifyTabView(tabView, visibleIndex) == KIND_SEARCH) {
+            if (LiquidGlassConfig.get().searchDoubleTap
+                    && !beforeSelected && tabView != plusTabView
+                    && classifyTabView(tabView, visibleIndex) == KIND_SEARCH) {
                 final long startMs = SystemClock.uptimeMillis();
                 final long[] lastLayout = {startMs};
                 final View root = bar.getRootView();

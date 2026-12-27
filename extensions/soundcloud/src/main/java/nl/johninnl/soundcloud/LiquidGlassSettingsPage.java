@@ -284,6 +284,11 @@ final class LiquidGlassSettingsPage {
                 1.05f, 1.65f, 0.02f, 1.0f, 2.0f,
                 lg.lensPressScale, "%.2f\u00D7",
                 v -> MorphePrefs.putFloat(LiquidGlassConfig.K_LENS_PRESS_SCALE, v), true);
+        host.addSwitchRow(barCard, LiquidGlassConfig.K_SEARCH_DOUBLE_TAP,
+                s("morphe_lg_search_double_tap", "Double-tap Search"),
+                s("morphe_lg_search_double_tap_sub", "Auto-open keyboard when switching to Search"),
+                lg.searchDoubleTap,
+                on -> MorphePrefs.putBoolean(LiquidGlassConfig.K_SEARCH_DOUBLE_TAP, on), true);
         host.addSwitchRow(barCard, LiquidGlassConfig.K_LENS_HIGHLIGHT,
                 s("morphe_lg_lens_highlight", "Touch highlight glow"),
                 s("morphe_lg_lens_highlight_sub", "Radial glow under finger inside the bar"),
@@ -371,6 +376,7 @@ final class LiquidGlassSettingsPage {
         host.setSwitchSilent(LiquidGlassConfig.K_ACCENT_CONTROLS, lg.accentControls);
         host.setSwitchSilent(LiquidGlassConfig.K_ZALGO_FILTER, lg.zalgoFilter);
         host.setSwitchSilent(LiquidGlassConfig.K_HAPTICS, lg.haptics);
+        host.setSwitchSilent(LiquidGlassConfig.K_SEARCH_DOUBLE_TAP, lg.searchDoubleTap);
 
         if (preview != null) preview.onConfigChanged();
     }

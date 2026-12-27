@@ -107,9 +107,8 @@ final class MorpheSettingsDialog {
     private ScrollView vizScroll;
     private LinearLayout vizList;
     private PreviewStageView previewView;
-    private int previewMode;
-    private float previewAngle = 45f;
-    private float previewVolume = 0.6f;
+    private boolean previewTestSine;
+    private TextView previewTestChip;
 
     private LiquidGlassSettingsPage.PreviewHandle lgPreview;
 
@@ -441,6 +440,8 @@ final class MorpheSettingsDialog {
             previewView.stopLoop();
             previewView = null;
         }
+        previewTestSine = false;
+        previewTestChip = null;
         if (lgPreview != null) {
             lgPreview.stop();
             lgPreview = null;
@@ -859,56 +860,25 @@ final class MorpheSettingsDialog {
         previewLabel.setTypeface(Typeface.DEFAULT_BOLD);
         chipRow.addView(previewLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        String[] modes = {
-                s("morphe_viz_preview_live", "Live"),
-                s("morphe_viz_preview_line", "Line"),
-                s("morphe_viz_preview_sine", "Sine")
-        };
-        LinearLayout lineControls = new LinearLayout(activity);
-        lineControls.setOrientation(LinearLayout.VERTICAL);
-        lineControls.setPadding(dp(12), 0, dp(12), dp(8));
-        lineControls.setVisibility(previewMode == 1 ? View.VISIBLE : View.GONE);
-
-        TextView[] chips = new TextView[modes.length];
-        for (int i = 0; i < modes.length; i++) {
-            final int idx = i;
-            TextView chip = new TextView(activity);
-            chip.setText(modes[i]);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            chip.setPadding(dp(10), dp(4), dp(10), dp(4));
-            chip.setOnClickListener(v -> {
-                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(60L).withEndAction(() ->
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()).start();
-                previewMode = idx;
-                stylePreviewChips(chips);
-                lineControls.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
-                if (previewView != null) previewView.setMode(idx);
-            });
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            clp.leftMargin = dp(4);
-            chipRow.addView(chip, clp);
-            chips[i] = chip;
-        }
-        stylePreviewChips(chips);
+        previewTestChip = new TextView(activity);
+        previewTestChip.setText(s("morphe_viz_preview_test", "Test"));
+        previewTestChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        previewTestChip.setPadding(dp(12), dp(4), dp(12), dp(4));
+        previewTestChip.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(60L).withEndAction(() ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()).start();
+            previewTestSine = !previewTestSine;
+            styleTestChip();
+            if (previewView != null) previewView.onConfigChanged();
+        });
+        chipRow.addView(previewTestChip);
+        styleTestChip();
         previewCard.addView(chipRow);
 
         previewView = new PreviewStageView(activity);
         previewCard.addView(previewView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        addCompactSlider(lineControls, s("morphe_viz_preview_angle", "Angle"),
-                -85f, 85f, 1f, previewAngle, "%.0f\u00B0", v -> {
-                    previewAngle = v;
-                    if (previewView != null) previewView.invalidate();
-                });
-        addCompactSlider(lineControls, s("morphe_viz_preview_volume", "Level"),
-                0f, 100f, 1f, previewVolume * 100f, "%.0f%%", v -> {
-                    previewVolume = v / 100f;
-                    if (previewView != null) previewView.invalidate();
-                });
-        previewCard.addView(lineControls);
 
         root.addView(previewCard, pCardLp);
 
@@ -926,15 +896,16 @@ final class MorpheSettingsDialog {
         return root;
     }
 
-    private void stylePreviewChips(TextView[] chips) {
-        for (int i = 0; i < chips.length; i++) {
-            boolean sel = i == previewMode;
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(10));
-            bg.setColor(sel ? accent : (dark ? 0x1AFFFFFF : 0x14000000));
-            chips[i].setBackground(bg);
-            chips[i].setTextColor(sel ? Color.WHITE : subInk);
-        }
+    private void styleTestChip() {
+        if (previewTestChip == null) return;
+        boolean isAudio = VisualizerConfig.get().signalMode == VisualizerConfig.SIGNAL_AUDIO;
+        previewTestChip.setVisibility(isAudio ? View.VISIBLE : View.GONE);
+        if (!isAudio) previewTestSine = false;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(10));
+        bg.setColor(previewTestSine ? accent : (dark ? 0x1AFFFFFF : 0x14000000));
+        previewTestChip.setBackground(bg);
+        previewTestChip.setTextColor(previewTestSine ? Color.WHITE : subInk);
     }
 
     private void rebuildVisualizerSections(boolean preserveScroll, boolean animateCards,
@@ -943,6 +914,7 @@ final class MorpheSettingsDialog {
         final int savedY = preserveScroll ? vizScroll.getScrollY() : 0;
         vizList.removeAllViews();
         clearBindings();
+        styleTestChip();
 
         VisualizerConfig.Snapshot cfg = VisualizerConfig.get();
         int cardIdx = 0;
@@ -956,7 +928,43 @@ final class MorpheSettingsDialog {
                     MorphePrefs.putBoolean(VisualizerConfig.K_ENABLED, on);
                     if (previewView != null) previewView.onConfigChanged();
                 },
-                false);
+                true);
+        String[] signalModes = {
+                s("morphe_viz_signal_audio", "Audio (reactive)"),
+                s("morphe_viz_signal_line", "Line (static)"),
+                s("morphe_viz_signal_sine", "Sine wave"),
+                s("morphe_viz_signal_pingpong", "Ping-pong"),
+                s("morphe_viz_signal_breathe", "Breathing"),
+                s("morphe_viz_signal_aurora", "Aurora"),
+        };
+        addSelectorRow(genCard, VisualizerConfig.K_SIGNAL_MODE,
+                s("morphe_viz_signal_mode", "Mode"),
+                signalModes, cfg.signalMode,
+                picked -> {
+                    MorphePrefs.putInt(VisualizerConfig.K_SIGNAL_MODE, picked);
+                    rebuildVisualizerSections(true, false, null);
+                }, cfg.signalMode != VisualizerConfig.SIGNAL_AUDIO);
+        if (cfg.signalMode == VisualizerConfig.SIGNAL_LINE) {
+            addSliderRow(genCard, VisualizerConfig.K_LINE_ANGLE,
+                    s("morphe_viz_line_angle", "Line angle"),
+                    null,
+                    -85f, 85f, 1f, -85f, 85f,
+                    cfg.lineAngle, "%.0f\u00B0",
+                    v -> MorphePrefs.putFloat(VisualizerConfig.K_LINE_ANGLE, v), true);
+            addSliderRow(genCard, VisualizerConfig.K_LINE_VOLUME,
+                    s("morphe_viz_line_volume", "Line level"),
+                    null,
+                    0f, 100f, 1f, 0f, 100f,
+                    cfg.lineVolume * 100f, "%.0f%%",
+                    v -> MorphePrefs.putFloat(VisualizerConfig.K_LINE_VOLUME, v / 100f), false);
+        } else if (cfg.signalMode >= VisualizerConfig.SIGNAL_SINE) {
+            addSliderRow(genCard, VisualizerConfig.K_IDLE_SPEED,
+                    s("morphe_viz_anim_speed", "Animation speed"),
+                    null,
+                    0.25f, 3.0f, 0.05f, 0.1f, 5.0f,
+                    cfg.idleSpeed, "%.2f\u00D7",
+                    v -> MorphePrefs.putFloat(VisualizerConfig.K_IDLE_SPEED, v), false);
+        }
         vizList.addView(genCard);
         if (animateCards) staggerAppear(genCard, cardIdx++);
 
@@ -1006,12 +1014,22 @@ final class MorpheSettingsDialog {
                 s("morphe_viz_dir_bottom_in", "Bottom inside"),
                 s("morphe_viz_dir_top_in", "Top inside"),
                 s("morphe_viz_dir_center", "Center"),
+                s("morphe_viz_dir_gravity", "Gravity (tilt)"),
         };
         addSelectorRow(appCard, VisualizerConfig.K_RENDER_DIR,
                 s("morphe_viz_direction", "Position"),
-                dirs, cfg.renderDirection,
-                picked -> MorphePrefs.putInt(VisualizerConfig.K_RENDER_DIR, picked),
-                true);
+                dirs, VisualizerConfig.engineDirToLocal(cfg.renderDirection),
+                picked -> {
+                    MorphePrefs.putInt(VisualizerConfig.K_RENDER_DIR, VisualizerConfig.localDirToEngine(picked));
+                    rebuildVisualizerSections(true, false, null);
+                }, true);
+        if (cfg.renderDirection == VisualizerConfig.DIR_GRAVITY) {
+            addSwitchRow(appCard, VisualizerConfig.K_GRAVITY_INVERT,
+                    s("morphe_viz_gravity_invert", "Invert gravity"),
+                    s("morphe_viz_gravity_invert_sub", "Reverse vertical and horizontal tilt response"),
+                    cfg.gravityInvert,
+                    on -> MorphePrefs.putBoolean(VisualizerConfig.K_GRAVITY_INVERT, on), true);
+        }
 
         String[] colorNames = {
                 s("morphe_viz_color_neon", "Neon (Cyan \u2192 Purple)"),
@@ -1260,14 +1278,15 @@ final class MorpheSettingsDialog {
                 s("morphe_viz_idle_pingpong", "Ping-pong"),
                 s("morphe_viz_idle_line", "Underscores"),
         };
+        boolean showIdleSpeed = cfg.signalMode == VisualizerConfig.SIGNAL_AUDIO && cfg.idleMode != 0;
         addSelectorRow(dspCard, VisualizerConfig.K_IDLE_MODE,
                 s("morphe_viz_idle", "Idle animation"),
                 idles, cfg.idleMode,
                 picked -> {
                     MorphePrefs.putInt(VisualizerConfig.K_IDLE_MODE, picked);
                     rebuildVisualizerSections(true, false, null);
-                }, cfg.idleMode != 0);
-        if (cfg.idleMode != 0) {
+                }, showIdleSpeed);
+        if (showIdleSpeed) {
             addSliderRow(dspCard, VisualizerConfig.K_IDLE_SPEED,
                     s("morphe_viz_idle_speed", "Idle animation speed"),
                     null,
@@ -1311,13 +1330,20 @@ final class MorpheSettingsDialog {
                         || before.beatPulse != after.beatPulse
                         || before.peakHold != after.peakHold
                         || before.bloom != after.bloom
-                        || (before.idleMode != 0) != (after.idleMode != 0);
+                        || (before.idleMode != 0) != (after.idleMode != 0)
+                        || before.signalMode != after.signalMode
+                        || (before.renderDirection == VisualizerConfig.DIR_GRAVITY)
+                        != (after.renderDirection == VisualizerConfig.DIR_GRAVITY);
 
         if (structural) {
             rebuildVisualizerSections(true, false, oldVals);
         } else {
             setSelectorSilent(VisualizerConfig.K_SHAPE_MODE, VisualizerConfig.engineToLocalUi(after.shapeMode));
-            setSelectorSilent(VisualizerConfig.K_RENDER_DIR, after.renderDirection);
+            setSelectorSilent(VisualizerConfig.K_SIGNAL_MODE, after.signalMode);
+            setSelectorSilent(VisualizerConfig.K_RENDER_DIR, VisualizerConfig.engineDirToLocal(after.renderDirection));
+            setSwitchSilent(VisualizerConfig.K_GRAVITY_INVERT, after.gravityInvert);
+            animateSliderTo(VisualizerConfig.K_LINE_ANGLE, after.lineAngle);
+            animateSliderTo(VisualizerConfig.K_LINE_VOLUME, after.lineVolume * 100f);
             setSelectorSilent(VisualizerConfig.K_COLOR_MODE, after.colorMode);
             setSelectorSilent(VisualizerConfig.K_GRAD_ORIENT, after.gradOrient);
             setSelectorSilent(VisualizerConfig.K_GRAD_ANIM_TYPE, after.gradAnimType);
@@ -1349,6 +1375,7 @@ final class MorpheSettingsDialog {
             animateSliderTo(VisualizerConfig.K_RELEASE_MS, after.releaseMs);
             animateSliderTo(VisualizerConfig.K_IDLE_SPEED, after.idleSpeed);
         }
+        styleTestChip();
         if (previewView != null) previewView.onConfigChanged();
     }
 
@@ -2047,63 +2074,6 @@ final class MorpheSettingsDialog {
         if (dividerAfter) addDivider(card);
     }
 
-    private void addCompactSlider(LinearLayout parent, String label, float min, float max, float step,
-                                  float current, String fmt, FloatConsumer onChange) {
-        final ObjectAnimator[] snapAnim = new ObjectAnimator[1];
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setClipChildren(false);
-        row.setClipToPadding(false);
-        row.setPadding(0, dp(2), 0, dp(2));
-
-        TextView lbl = new TextView(activity);
-        lbl.setText(label);
-        lbl.setTextColor(subInk);
-        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        row.addView(lbl, new LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView valTv = new TextView(activity);
-        valTv.setText(String.format(Locale.ROOT, fmt, current));
-        valTv.setTextColor(ink);
-        valTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        valTv.setGravity(Gravity.END);
-
-        final GlassThumbDrawable[] glassThumbHolder = new GlassThumbDrawable[1];
-        SeekBar bar = createSeekBar(min, max, current, glassThumbHolder);
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
-                if (!fromUser) return;
-                float raw = progressToValue(p, min, max);
-                valTv.setText(String.format(Locale.ROOT, fmt, raw));
-                onChange.accept(raw);
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar sb) {
-                if (snapAnim[0] != null) snapAnim[0].cancel();
-                if (glassThumbHolder[0] != null) glassThumbHolder[0].animatePress(1f);
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar sb) {
-                if (glassThumbHolder[0] != null) glassThumbHolder[0].animatePress(0f);
-                float raw = progressToValue(sb.getProgress(), min, max);
-                float snapped = snapValue(raw, min, step, min, max);
-                valTv.setText(String.format(Locale.ROOT, fmt, snapped));
-                onChange.accept(snapped);
-                snapAnim[0] = ObjectAnimator.ofInt(sb, "progress", sb.getProgress(), valueToProgress(snapped, min, max));
-                snapAnim[0].setDuration(150L);
-                snapAnim[0].setInterpolator(new OvershootInterpolator(0.8f));
-                snapAnim[0].start();
-            }
-        });
-        row.addView(bar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(valTv, new LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT));
-        parent.addView(row);
-    }
-
     private SeekBar createSeekBar(float min, float max, float current, GlassThumbDrawable[] outGlass) {
         boolean useGlass = LiquidGlassConfig.get().glassSliders;
         SeekBar bar = new SeekBar(activity);
@@ -2351,12 +2321,6 @@ final class MorpheSettingsDialog {
             removeCallbacks(tick);
         }
 
-        void setMode(int mode) {
-            previewMode = mode;
-            viz.allowIdleWithoutPlayback = (mode == 0);
-            invalidate();
-        }
-
         void onConfigChanged() {
             invalidate();
         }
@@ -2402,17 +2366,20 @@ final class MorpheSettingsDialog {
             p.setColor(dark ? 0x22FFFFFF : 0x1A000000);
             canvas.drawRoundRect(pillRect, radius, radius, p);
 
+            boolean isAudioMode = cfg.signalMode == VisualizerConfig.SIGNAL_AUDIO;
+            boolean useTest = isAudioMode && previewTestSine;
+            viz.allowIdleWithoutPlayback = isAudioMode && !useTest;
+
             float[] signal = null;
-            if (previewMode == 1) {
-                fillLineSignal(cfg.numBars);
-                signal = buf;
-            } else if (previewMode == 2) {
-                fillSineSignal(cfg.numBars);
+            if (useTest) {
+                MiniPlayerVisualizer.fillSyntheticSignal(buf, VisualizerConfig.SIGNAL_SINE, cfg.numBars,
+                        System.nanoTime() / 1e9, cfg.idleSpeed, cfg.lineAngle, cfg.lineVolume);
                 signal = buf;
             }
 
-            boolean forceAnim = previewMode == 2
-                    || (previewMode == 1 && cfg.animatedGradient && cfg.gradOrient != VisualizerConfig.GRAD_BY_LEVEL);
+            boolean forceAnim = useTest
+                    || !isAudioMode
+                    || cfg.renderDirection == VisualizerConfig.DIR_GRAVITY;
             boolean drawAgain = viz.draw(canvas, this, pillRect, radius, density, signal, forceAnim, false);
 
             float playCx = left + dp(28);
@@ -2437,7 +2404,7 @@ final class MorpheSettingsDialog {
             p.setColor(dark ? 0x33FFFFFF : 0x26000000);
             canvas.drawRoundRect(barX, playCy + dp(2), Math.min(right - dp(96), barX + dp(84)), playCy + dp(6.5f), dp(2.5f), dp(2.5f), p);
 
-            if (previewMode == 0 && !RealtimeAudioAnalyzer.isPlaying() && cfg.idleMode == 0) {
+            if (isAudioMode && !useTest && !RealtimeAudioAnalyzer.isPlaying() && cfg.idleMode == 0) {
                 p.setColor(subInk);
                 p.setTextSize(12f * activity.getResources().getDisplayMetrics().scaledDensity);
                 p.setTextAlign(Paint.Align.RIGHT);
@@ -2447,7 +2414,7 @@ final class MorpheSettingsDialog {
 
             if (running) {
                 removeCallbacks(tick);
-                if (drawAgain || previewMode == 2) {
+                if (drawAgain || forceAnim) {
                     postOnAnimation(tick);
                 } else {
                     postDelayed(tick, 220L);
@@ -2455,23 +2422,5 @@ final class MorpheSettingsDialog {
             }
         }
 
-        private void fillLineSignal(int n) {
-            double clampedDeg = Math.max(-89.9, Math.min(89.9, previewAngle));
-            double tan = Math.tan(Math.toRadians(clampedDeg));
-            double vol = previewVolume * 2.0;
-            for (int i = 0; i < n; i++) {
-                double t = n > 1 ? (double) i / (n - 1) : 0.5;
-                double v = ((t - 0.5) * tan + 0.5) * vol;
-                buf[i] = (float) Math.max(0.0, Math.min(1.0, v));
-            }
-        }
-
-        private void fillSineSignal(int n) {
-            double nowSec = System.nanoTime() / 1e9;
-            for (int i = 0; i < n; i++) {
-                double v = 0.5 + 0.45 * Math.sin(3.0 * nowSec + ((double) i / Math.max(1, n)) * 2.0 * Math.PI);
-                buf[i] = (float) Math.max(0.0, Math.min(1.0, v));
-            }
-        }
     }
 }

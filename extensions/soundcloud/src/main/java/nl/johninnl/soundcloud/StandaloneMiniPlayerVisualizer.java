@@ -174,7 +174,8 @@ public final class StandaloneMiniPlayerVisualizer {
                 super.draw(canvas);
             }
             if (LiquidGlassTabBar.isActive()) return;
-            if (!RealtimeAudioAnalyzer.isEnabled()) return;
+            if (!RealtimeAudioAnalyzer.isEnabled()
+                    && VisualizerConfig.get().signalMode == VisualizerConfig.SIGNAL_AUDIO) return;
             if (blockedCheck != null && blockedCheck.isBlocked()) return;
 
             Callback cb = getCallback();
@@ -354,8 +355,10 @@ public final class StandaloneMiniPlayerVisualizer {
             try {
                 locateAndStyle();
                 boolean blocked = isMiniVisualizerBlocked();
-                boolean playing = RealtimeAudioAnalyzer.isPlaying();
-                if (!blocked && playing) {
+                VisualizerConfig.Snapshot viz = VisualizerConfig.get();
+                boolean active = RealtimeAudioAnalyzer.isPlaying()
+                        || (viz.enabled && viz.signalMode != VisualizerConfig.SIGNAL_AUDIO);
+                if (!blocked && active) {
                     long now = SystemClock.uptimeMillis();
                     for (int i = 0; i < pages.size(); i++) {
                         View page = pages.get(i);
