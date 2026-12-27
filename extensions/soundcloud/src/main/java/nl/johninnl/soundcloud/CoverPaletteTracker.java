@@ -75,6 +75,7 @@ public final class CoverPaletteTracker {
     private static WidgetPaletteExtractor.PaletteColors targetPalette = WidgetPaletteExtractor.defaultPalette();
     private static WidgetPaletteExtractor.PaletteColors shownPalette = targetPalette;
     private static long changedAtMs;
+    private static volatile boolean paletteExtracted;
 
     private CoverPaletteTracker() {
     }
@@ -288,6 +289,19 @@ public final class CoverPaletteTracker {
         }
         return null;
     }
+  
+    public static boolean hasExtractedPalette() {
+        return paletteExtracted;
+    }
+
+    public static WidgetPaletteExtractor.PaletteColors getTargetPalette() {
+        return targetPalette;
+    }
+
+    public static int resolvePrimaryAccent(View page) {
+        WidgetPaletteExtractor.PaletteColors p = resolveForPage(page);
+        return p != null ? p.primaryAccent : 0;
+    }
 
     public static WidgetPaletteExtractor.PaletteColors resolveForPage(View page) {
         if (page != null && appContext == null) {
@@ -430,13 +444,16 @@ public final class CoverPaletteTracker {
     }
 
     private static void applyPalette(WidgetPaletteExtractor.PaletteColors next, String sourceTag) {
-        if (next == null || next.equals(targetPalette)) return;
+        if (next == null) return;
+        paletteExtracted = true;
+        if (next.equals(targetPalette)) return;
         fromPalette = shownPalette != null ? shownPalette : targetPalette;
         targetPalette = next;
         changedAtMs = SystemClock.uptimeMillis();
         Log.i(TAG, "cover palette (" + sourceTag + "): primary=#"
                 + Integer.toHexString(next.primaryAccent)
                 + " secondary=#" + Integer.toHexString(next.secondaryAccent));
+        DynamicCoverThemeManager.onPaletteChanged(next);
     }
 
     private static Bitmap extractBitmapFromDrawable(Drawable d) {
