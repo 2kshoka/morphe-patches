@@ -608,6 +608,16 @@ public final class SmoothSlideHelper {
         return st;
     }
 
+    public static void setWaveformVisibilityOnSlide(View wf, int origVis, float slideOffset) {
+        if (wf == null) return;
+        int target = (origVis == View.VISIBLE
+                && (slideOffset >= 0.99f || currentSheetState == STATE_EXPANDED))
+                ? View.VISIBLE : View.GONE;
+        if (wf.getVisibility() != target) {
+            wf.setVisibility(target);
+        }
+    }
+
     // ------------------------------------------------------------ Patch-filled stubs
 
     public static View getControllerWaveformView(Object ctrl) {
