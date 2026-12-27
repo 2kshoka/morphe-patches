@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-27T14:08:26",
-  "description": "## [1.12.1-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.1...v1.12.1-dev.2) (2026-12-27)\n\n### 🐛 Bug Fixes\n\n* Merge pull request [#21](https://github.com/2kshoka/morphe-patches/issues/21) from 2kshoka/dev ([05a7ca0](https://github.com/2kshoka/morphe-patches/commit/05a7ca09b5bdea8fe598f5c17a3f9046dfd831f8))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.1-dev.2/patches-1.12.1-dev.2.mpp",
+  "created_at": "2026-12-27T14:10:45",
+  "description": "## [1.12.1-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.2...v1.12.1-dev.3) (2026-12-27)\n\n### 🐛 Bug Fixes\n\n* add gravity mode, sound-unaware modes, fix smooth ([c55641b](https://github.com/2kshoka/morphe-patches/commit/c55641bda10342f2e87acdab0d15c31954d4a0e1))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.1-dev.3/patches-1.12.1-dev.3.mpp",
   "signature_download_url": "",
-  "version": "1.12.1-dev.2",
+  "version": "1.12.1-dev.3",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

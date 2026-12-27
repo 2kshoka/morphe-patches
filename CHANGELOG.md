@@ -1,3 +1,9 @@
+## [1.12.1-dev.3](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.2...v1.12.1-dev.3) (2026-12-27)
+
+### 🐛 Bug Fixes
+
+* add gravity mode, sound-unaware modes, fix smooth ([c55641b](https://github.com/2kshoka/morphe-patches/commit/c55641bda10342f2e87acdab0d15c31954d4a0e1))
+
 ## [1.12.1-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.1...v1.12.1-dev.2) (2026-12-27)
 
 ### 🐛 Bug Fixes
