@@ -1,3 +1,9 @@
+## [1.12.1-dev.2](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.1...v1.12.1-dev.2) (2026-12-27)
+
+### 🐛 Bug Fixes
+
+* Merge pull request [#21](https://github.com/2kshoka/morphe-patches/issues/21) from 2kshoka/dev ([05a7ca0](https://github.com/2kshoka/morphe-patches/commit/05a7ca09b5bdea8fe598f5c17a3f9046dfd831f8))
+
 ## [1.12.1-dev.1](https://github.com/2kshoka/morphe-patches/compare/v1.12.0...v1.12.1-dev.1) (2026-12-26)
 
 ### 🐛 Bug Fixes
