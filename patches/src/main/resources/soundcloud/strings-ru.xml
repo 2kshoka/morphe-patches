@@ -365,7 +365,7 @@
     <string name="morphe_viz_toast_copied">JSON пресета скопирован</string>
     <string name="morphe_viz_toast_import_fail">Некорректный JSON пресета</string>
     <string name="morphe_viz_audio_offset">Смещение звука (задержка)</string>
-    <string name="morphe_viz_audio_offset_sub">Плюс — задержка под Bluetooth-наушники</string>
+    <string name="morphe_viz_audio_offset_sub">Задержка под Bluetooth-наушники</string>
     <string name="morphe_viz_idle_speed">Скорость заглушки</string>
     <string name="morphe_lg_enable">Включить Liquid Glass</string>
     <string name="morphe_lg_enable_sub">Вкл/выкл стеклянную панель и мини-плеер</string>
@@ -375,6 +375,23 @@
     <string name="morphe_lg_hide_plus">Скрыть кнопку +</string>
     <string name="morphe_lg_hide_plus_sub">Убрать вкладку создания (нужен перезапуск)</string>
     <string name="morphe_lg_restart_hint">Перезапустите SoundCloud для применения</string>
+
+    <string name="morphe_viz_preview_test">Тест</string>
+    <string name="morphe_viz_signal_mode">Режим</string>
+    <string name="morphe_viz_signal_audio">Звук (реактивный)</string>
+    <string name="morphe_viz_signal_line">Прямая (статичная)</string>
+    <string name="morphe_viz_signal_sine">Синусоида</string>
+    <string name="morphe_viz_signal_pingpong">Пинг-понг</string>
+    <string name="morphe_viz_signal_breathe">Дыхание</string>
+    <string name="morphe_viz_signal_aurora">Аврора</string>
+    <string name="morphe_viz_line_angle">Угол прямой</string>
+    <string name="morphe_viz_line_volume">Уровень прямой</string>
+    <string name="morphe_viz_anim_speed">Скорость анимации</string>
+    <string name="morphe_viz_dir_gravity">Гравитация (наклон)</string>
+    <string name="morphe_viz_gravity_invert">Инвертировать гравитацию</string>
+    <string name="morphe_viz_gravity_invert_sub">Развернуть реакцию на наклон телефона</string>
+    <string name="morphe_lg_search_double_tap">Дабл-тап по поиску</string>
+    <string name="morphe_lg_search_double_tap_sub">Сразу открывать клавиатуру при переходе в поиск</string>
 
     <string name="abc_action_bar_home_description">На главную</string>
     <string name="abc_action_bar_up_description">Назад</string>
