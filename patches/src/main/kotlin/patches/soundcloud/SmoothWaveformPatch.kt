@@ -256,6 +256,49 @@ private fun BytecodePatchContext.optimizePlayerSlideAnimation() {
             m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", "F")
     } ?: return
 
+    // Hide WaveformView during the entire slide animation; show only once player is fully expanded.
+    val wfCtrlCls = "${SC_ROOT}player/progress/waveform/WaveformViewController;"
+    val wfViewCls = "${SC_ROOT}player/progress/waveform/WaveformView;"
+    run {
+        val sInsns = slideMethod.instructions.toList()
+        val wfGetIdx = sInsns.indexOfFirst { insn ->
+            val fr = (insn as? ReferenceInstruction)?.reference as? FieldReference
+            insn.opcode == Opcode.IGET_OBJECT &&
+                fr?.definingClass == wfCtrlCls &&
+                fr.type == wfViewCls
+        }
+        if (wfGetIdx >= 0) {
+            val end = minOf(sInsns.lastIndex, wfGetIdx + 10)
+            val cmpIdx = (wfGetIdx + 1..end).firstOrNull { sInsns[it].opcode == Opcode.CMPL_FLOAT }
+            val setVisIdx = (wfGetIdx + 1..end).firstOrNull { idx ->
+                val mr = sInsns[idx].methodRefOrNull()
+                sInsns[idx].opcode == Opcode.INVOKE_VIRTUAL &&
+                    mr?.definingClass == "Landroid/view/View;" &&
+                    mr.name == "setVisibility"
+            }
+            if (cmpIdx != null && setVisIdx != null) {
+                val cmpInsn = sInsns[cmpIdx] as? com.android.tools.smali.dexlib2.iface.instruction.ThreeRegisterInstruction
+                val visInsn = sInsns[setVisIdx] as? FiveRegisterInstruction
+                if (cmpInsn != null && visInsn != null) {
+                    val wfReg = visInsn.registerC
+                    val visReg = visInsn.registerD
+                    val slideReg = cmpInsn.registerB
+                    // Skip if slideReg is overwritten before the call (would fail verification).
+                    val slideClobbered = (cmpIdx until setVisIdx).any {
+                        sInsns[it].opcode.setsRegister() &&
+                            (sInsns[it] as? OneRegisterInstruction)?.registerA == slideReg
+                    }
+                    if (!slideClobbered && wfReg <= 15 && visReg <= 15 && slideReg <= 15) {
+                        slideMethod.replaceInstruction(
+                            setVisIdx,
+                            "invoke-static { v$wfReg, v$visReg, v$slideReg }, $SLIDE_HELPER->setWaveformVisibilityOnSlide(Landroid/view/View;IF)V",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     val insetMethodNames = slideMethod.instructions
         .mapNotNull { it.methodRefOrNull() }
         .filter {
