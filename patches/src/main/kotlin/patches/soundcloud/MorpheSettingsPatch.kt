@@ -25,6 +25,22 @@ private const val SETTINGS_REGISTRY = "Lnl/johninnl/soundcloud/MorpheSettingsReg
 private const val VIEW_TYPE = "Landroid/view/View;"
 
 private val BASE_MORPHE_STRINGS = linkedMapOf(
+    "morphe_viz_preview_test" to "Test",
+    "morphe_viz_signal_mode" to "Mode",
+    "morphe_viz_signal_audio" to "Audio (reactive)",
+    "morphe_viz_signal_line" to "Line (static)",
+    "morphe_viz_signal_sine" to "Sine wave",
+    "morphe_viz_signal_pingpong" to "Ping-pong",
+    "morphe_viz_signal_breathe" to "Breathing",
+    "morphe_viz_signal_aurora" to "Aurora",
+    "morphe_viz_line_angle" to "Line angle",
+    "morphe_viz_line_volume" to "Line level",
+    "morphe_viz_anim_speed" to "Animation speed",
+    "morphe_viz_dir_gravity" to "Gravity (tilt)",
+    "morphe_viz_gravity_invert" to "Invert gravity",
+    "morphe_viz_gravity_invert_sub" to "Reverse vertical and horizontal tilt response",
+    "morphe_lg_search_double_tap" to "Double-tap Search",
+    "morphe_lg_search_double_tap_sub" to "Auto-open keyboard when switching to Search",
     "morphe_settings_title" to "Patch settings",
     "morphe_settings_empty" to "No configurable patches enabled in this build.",
     "morphe_viz_title" to "Audio Visualizer",

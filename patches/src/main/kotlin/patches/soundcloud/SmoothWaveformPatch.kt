@@ -386,6 +386,13 @@ private fun BytecodePatchContext.optimizeLargeScreenSliderMerged() {
                 """.trimIndent(),
                 ExternalLabel("orig_slider_d", iterInsn),
             )
+            m.addInstructions(
+                0,
+                """
+                    invoke-static { p0, p2 }, $SLIDE_HELPER->resolveActiveWidth(${linkedSetCls}I)I
+                    move-result p2
+                """.trimIndent(),
+            )
         }
     }
 }
