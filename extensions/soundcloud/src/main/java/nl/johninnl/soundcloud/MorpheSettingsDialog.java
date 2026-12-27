@@ -71,6 +71,7 @@ final class MorpheSettingsDialog {
     private static final int PAGE_MAIN = 0;
     private static final int PAGE_VISUALIZER = 1;
     private static final int PAGE_LIQUID_GLASS = 2;
+    private static final int PAGE_LYRICS = 3;
     private static final int SLIDER_RESOLUTION = 1000;
     private static final int BACKDROP_MAX_ALPHA = 0x99;
 
@@ -80,10 +81,10 @@ final class MorpheSettingsDialog {
     final int accent;
     final int bgColor;
     final int cardColor;
-    private final int cardStroke;
+    final int cardStroke;
     final int ink;
     final int subInk;
-    private final int dividerColor;
+    final int dividerColor;
 
     private final Dialog dialog;
     private final FrameLayout backdrop;
@@ -491,6 +492,10 @@ final class MorpheSettingsDialog {
             LiquidGlassSettingsPage.PreviewHandle[] holder = new LiquidGlassSettingsPage.PreviewHandle[1];
             newContent = LiquidGlassSettingsPage.build(this, holder);
             lgPreview = holder[0];
+        } else if (page == PAGE_LYRICS) {
+            titleView.setText(s("morphe_lyrics_title", "Synced Lyrics"));
+            navBtn.setText("\u2190");
+            newContent = LyricsSettingsPage.build(this);
         } else {
             titleView.setText(s("morphe_viz_title", "Audio Visualizer"));
             navBtn.setText("\u2190");
@@ -643,6 +648,7 @@ final class MorpheSettingsDialog {
         LinearLayout patchesCard = makeCard();
         boolean showViz = MorpheSettingsRegistry.isVisualizerEnabled();
         boolean showLg = MorpheSettingsRegistry.isLiquidGlassEnabled();
+        boolean showLyrics = MorpheSettingsRegistry.isLyricsEnabled();
 
         if (showViz) {
             addPatchEntryRow(
@@ -651,7 +657,7 @@ final class MorpheSettingsDialog {
                     s("morphe_viz_title", "Audio Visualizer"),
                     s("morphe_viz_subtitle", "Shapes, colors, bloom, beat pulse & DSP"),
                     () -> showPage(PAGE_VISUALIZER, true),
-                    showLg);
+                    showLg || showLyrics);
         }
 
         if (showLg) {
@@ -661,10 +667,20 @@ final class MorpheSettingsDialog {
                     s("morphe_lg_title", "Liquid Glass"),
                     s("morphe_lg_subtitle", "Blur, refraction, dispersion & mini-player"),
                     () -> showPage(PAGE_LIQUID_GLASS, true),
+                    showLyrics);
+        }
+
+        if (showLyrics) {
+            addPatchEntryRow(
+                    patchesCard,
+                    new LyricsBadgeView(activity, accent),
+                    s("morphe_lyrics_title", "Synced Lyrics"),
+                    s("morphe_lyrics_subtitle", "Animations, sources, transliteration & cache"),
+                    () -> showPage(PAGE_LYRICS, true),
                     false);
         }
 
-        if (!showViz && !showLg) {
+        if (!showViz && !showLg && !showLyrics) {
             addInfoRow(patchesCard,
                     s("morphe_settings_empty", "No configurable patches enabled in this build."));
         }
@@ -765,6 +781,38 @@ final class MorpheSettingsDialog {
     }
 
     /** Crisp bright Liquid Glass droplet/prism badge matching VisualizerBadgeView's punch. */
+    private static final class LyricsBadgeView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bgRect = new RectF();
+        private final int accentColor;
+
+        LyricsBadgeView(Context ctx, int accentColor) {
+            super(ctx);
+            this.accentColor = accentColor;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            bgRect.set(0f, 0f, w, h);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(WidgetPaletteExtractor.withAlpha(accentColor, 0x26));
+            canvas.drawRoundRect(bgRect, w * 0.28f, h * 0.28f, paint);
+
+            paint.setColor(accentColor);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(w * 0.085f);
+
+            float lx = w * 0.25f;
+            canvas.drawLine(lx, h * 0.32f, w * 0.62f, h * 0.32f, paint);
+            canvas.drawLine(lx, h * 0.50f, w * 0.76f, h * 0.50f, paint);
+            canvas.drawLine(lx, h * 0.68f, w * 0.52f, h * 0.68f, paint);
+        }
+    }
+
     private static final class GlassBadgeView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint cutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1482,7 +1530,7 @@ final class MorpheSettingsDialog {
 
     // ── Zero-Jump Centered Dialogs (no post-show background swap!) ───────────
 
-    private Dialog createCenteredDialog(String title, View body, Runnable onPositive, String posLabel) {
+    Dialog createCenteredDialog(String title, View body, Runnable onPositive, String posLabel) {
         final Dialog d = new Dialog(activity);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -1565,7 +1613,7 @@ final class MorpheSettingsDialog {
         return d;
     }
 
-    private void showSingleChoiceDialog(String title, String[] options, int selected, IntConsumer onPick) {
+    void showSingleChoiceDialog(String title, String[] options, int selected, IntConsumer onPick) {
         ScrollView sv = new ScrollView(activity);
         LinearLayout col = new LinearLayout(activity);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -1945,7 +1993,7 @@ final class MorpheSettingsDialog {
         if (dividerAfter) addDivider(card);
     }
 
-    private void addSelectorRow(LinearLayout card, String prefKey, String title, String[] options,
+    void addSelectorRow(LinearLayout card, String prefKey, String title, String[] options,
                                 int selected, IntConsumer onPick, boolean dividerAfter) {
         final int[] curSel = {Math.max(0, Math.min(options.length - 1, selected))};
         final TextView[] subHolder = new TextView[1];
@@ -2256,7 +2304,7 @@ final class MorpheSettingsDialog {
                         .setInterpolator(new DecelerateInterpolator(2f)).start()).start();
     }
 
-    private RippleDrawable ripple() {
+    RippleDrawable ripple() {
         return new RippleDrawable(
                 ColorStateList.valueOf(dark ? 0x22FFFFFF : 0x1A000000),
                 null,

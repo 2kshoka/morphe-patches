@@ -183,7 +183,7 @@ public final class MorpheSettingsMenu {
         return VisualizerConfig.lerpColor(bgColor, Color.WHITE, 0.07f);
     }
 
-    static int resolveAccentColor(Context c) {
+    public static int resolveAccentColor(Context c) {
         if (c != null) {
             for (String name : new String[]{"shared_colors_special_action", "soundcloud_orange"}) {
                 int id = resId(c, "color", name);
