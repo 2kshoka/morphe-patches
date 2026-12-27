@@ -41,10 +41,12 @@ val syncedLyricsPatch = bytecodePatch(
 ) {
     compatibleWith(soundcloud)
     category(PLAYBACK)
-    dependsOn(originalInput)
+    dependsOn(originalInput, morpheSettingsPatch)
     extendWith("extensions/soundcloud.mpe")
 
     execute {
+        enableSettingsFeature("isLyricsEnabled")
+
         // 1. BaseExoPlayer instance & seek bridge
         val baseExoCls = "${SC_ROOT}exoplayer/BaseExoPlayer;"
         val playbackItemCls = "${SC_ROOT}playback/core/PlaybackItem;"
