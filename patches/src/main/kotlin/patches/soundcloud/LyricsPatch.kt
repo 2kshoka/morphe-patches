@@ -19,6 +19,7 @@ import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
@@ -32,6 +33,7 @@ import patches.shared.uniqueMatch
 private const val SC_ROOT = "Lcom/soundcloud/android/"
 private const val EXT_PKG = "Lnl/johninnl/soundcloud/lyrics/"
 private const val BRIDGE = "${EXT_PKG}LyricsBridge;"
+private const val ARTWORK_SMOOTH = "${EXT_PKG}ArtworkSmoothHelper;"
 
 @Suppress("unused")
 val syncedLyricsPatch = bytecodePatch(
@@ -405,6 +407,73 @@ val syncedLyricsPatch = bytecodePatch(
                     """.trimIndent(),
                 )
                 scrollMut.methods.add(synth)
+            }
+        }
+
+        // 8. Smooth artwork panning on seek (TranslateXHelper.c & TranslateXAnimator.a)
+        val translateHelperCls = "${SC_ROOT}player/progress/TranslateXHelper;"
+        mutableClassDefByOrNull(translateHelperCls)?.let { helperMut ->
+            val setTransMethod = helperMut.methods.singleOrNull { m ->
+                m.implementation != null &&
+                    m.returnType == "V" &&
+                    m.parameterTypes.map(CharSequence::toString) == listOf("Landroid/view/View;", "F")
+            }
+            if (setTransMethod != null) {
+                val hookRef = ImmutableMethodReference(
+                    ARTWORK_SMOOTH,
+                    "setTranslationX",
+                    listOf("Landroid/view/View;", "F"),
+                    "V",
+                )
+                val insns = setTransMethod.implementation!!.instructions.toList()
+                for (i in insns.lastIndex downTo 0) {
+                    val insn = insns[i]
+                    if (insn.opcode != Opcode.INVOKE_VIRTUAL && insn.opcode != Opcode.INVOKE_VIRTUAL_RANGE) continue
+                    val ref = insn.methodRefOrNull() ?: continue
+                    if (ref.definingClass == "Landroid/view/View;" && ref.name == "setTranslationX") {
+                        val replacement = when (insn) {
+                            is FiveRegisterInstruction -> BuilderInstruction35c(
+                                Opcode.INVOKE_STATIC,
+                                2,
+                                insn.registerC,
+                                insn.registerD,
+                                0, 0, 0,
+                                hookRef,
+                            )
+                            is RegisterRangeInstruction -> BuilderInstruction3rc(
+                                Opcode.INVOKE_STATIC_RANGE,
+                                insn.startRegister,
+                                2,
+                                hookRef,
+                            )
+                            else -> null
+                        }
+                        if (replacement != null) setTransMethod.replaceInstruction(i, replacement)
+                    }
+                }
+            }
+        }
+
+        val translateAnimCls = "${SC_ROOT}player/progress/TranslateXAnimator;"
+        mutableClassDefByOrNull(translateAnimCls)?.let { animMut ->
+            val createAnimMethod = animMut.methods.singleOrNull { m ->
+                m.implementation != null &&
+                    m.returnType == "Landroid/animation/ObjectAnimator;" &&
+                    m.parameterTypes.map(CharSequence::toString) == listOf("F", "F")
+            }
+            if (createAnimMethod != null) {
+                val retIndices = createAnimMethod.instructions.withIndex()
+                    .filter { it.value.opcode == Opcode.RETURN_OBJECT }
+                    .map { it.index }
+                    .sortedDescending()
+                for (idx in retIndices) {
+                    val reg = (createAnimMethod.getInstruction(idx) as OneRegisterInstruction).registerA
+                    createAnimMethod.replaceInstruction(
+                        idx,
+                        "invoke-static/range { v$reg .. v$reg }, $ARTWORK_SMOOTH->attachSmoothPan(Landroid/animation/ObjectAnimator;)V",
+                    )
+                    createAnimMethod.addInstruction(idx + 1, "return-object v$reg")
+                }
             }
         }
     }

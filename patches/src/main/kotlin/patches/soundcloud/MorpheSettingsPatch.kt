@@ -248,6 +248,132 @@ private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_lyrics_set_anim_lift_glow_sub" to "Gentle float and soft glow on sustained words",
     "morphe_lyrics_set_anim_dots" to "Waiting dots",
     "morphe_lyrics_set_anim_dots_sub" to "Animated indicator during intros and long pauses",
+    "morphe_lyrics_set_line_gap" to "Line spacing",
+    "morphe_lyrics_set_container_h" to "Container height",
+    "morphe_lyrics_set_blur_strength" to "Blur intensity",
+    "morphe_lyrics_set_line_anim" to "Active line animation",
+    "morphe_lyrics_line_anim_off" to "Off",
+    "morphe_lyrics_line_anim_sweep" to "Soft sweep",
+    "morphe_lyrics_line_anim_shimmer" to "Shimmer",
+    "morphe_lyrics_line_anim_wave" to "Wave",
+    "morphe_lyrics_line_anim_breathe" to "Breathe",
+        FrameLayout headerActions = new FrameLayout(ctx);
+        headerActions.setClipChildren(false);
+        headerActions.setLayoutParams(new LinearLayout.LayoutParams(dp(74), dp(34)));
+
+        final ImageView copyBtn = new ImageView(ctx);
+        copyBtn.setScaleType(ImageView.ScaleType.CENTER);
+        copyBtn.setImageDrawable(new CopyIconDrawable(inkCol));
+        GradientDrawable copyBg = new GradientDrawable();
+        copyBg.setShape(GradientDrawable.OVAL);
+        copyBg.setColor(headerBtnBg);
+        copyBg.setStroke(Math.max(1, dp(0.75f)), headerBtnStroke);
+        copyBtn.setBackground(copyBg);
+        FrameLayout.LayoutParams copyLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.END | Gravity.CENTER_VERTICAL);
+        copyLp.rightMargin = dp(40);
+        headerActions.addView(copyBtn, copyLp);
+
+        final PasteClearMorphDrawable morphIcon = new PasteClearMorphDrawable(inkCol);
+        final ImageView pasteClearBtn = new ImageView(ctx);
+        pasteClearBtn.setScaleType(ImageView.ScaleType.CENTER);
+        pasteClearBtn.setImageDrawable(morphIcon);
+        GradientDrawable pcBg = new GradientDrawable();
+        pcBg.setShape(GradientDrawable.OVAL);
+        pcBg.setColor(headerBtnBg);
+        pcBg.setStroke(Math.max(1, dp(0.75f)), headerBtnStroke);
+        pasteClearBtn.setBackground(pcBg);
+        FrameLayout.LayoutParams pcLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.END | Gravity.CENTER_VERTICAL);
+        headerActions.addView(pasteClearBtn, pcLp);
+
+        final boolean[] hadText = {editor.getText().length() > 0};
+        if (hadText[0]) {
+            morphIcon.setImmediate(1f);
+            copyBtn.setVisibility(View.VISIBLE);
+            copyBtn.setAlpha(1f);
+            copyBtn.setTranslationX(0f);
+            copyBtn.setScaleX(1f);
+            copyBtn.setScaleY(1f);
+            copyBtn.setEnabled(true);
+        } else {
+            morphIcon.setImmediate(0f);
+            copyBtn.setVisibility(View.INVISIBLE);
+            copyBtn.setAlpha(0f);
+            copyBtn.setTranslationX(dp(40));
+            copyBtn.setScaleX(0.72f);
+            copyBtn.setScaleY(0.72f);
+            copyBtn.setEnabled(false);
+        }
+
+        editor.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                boolean has = s != null && s.length() > 0;
+                if (has == hadText[0]) return;
+                hadText[0] = has;
+                morphIcon.animateTo(has ? 1f : 0f);
+                copyBtn.animate().cancel();
+                if (has) {
+                    copyBtn.setVisibility(View.VISIBLE);
+                    copyBtn.setEnabled(true);
+                    copyBtn.animate()
+                            .translationX(0f).alpha(1f).scaleX(1f).scaleY(1f)
+                            .setDuration(260L)
+                            .setInterpolator(new DecelerateInterpolator(2.2f))
+                            .withEndAction(null)
+                            .start();
+                } else {
+                    copyBtn.setEnabled(false);
+                    copyBtn.animate()
+                            .translationX(dp(40)).alpha(0f).scaleX(0.72f).scaleY(0.72f)
+                            .setDuration(200L)
+                            .setInterpolator(new DecelerateInterpolator(1.8f))
+                            .withEndAction(() -> {
+                                if (!hadText[0]) copyBtn.setVisibility(View.INVISIBLE);
+                            })
+                            .start();
+                }
+            }
+        });
+
+        copyBtn.setOnClickListener(v -> {
+            String txt = editor.getText().toString();
+            if (txt.isEmpty()) return;
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Lyrics", txt));
+                Toast.makeText(ctx, str("morphe_lyrics_toast_copied", "Copied"), Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        pasteClearBtn.setOnClickListener(v -> {
+            if (hadText[0]) {
+                editor.setText("");
+                editor.requestFocus();
+                return;
+            }
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = cm != null ? cm.getPrimaryClip() : null;
+            if (clip != null && clip.getItemCount() > 0) {
+                CharSequence txt = clip.getItemAt(0).coerceToText(ctx);
+                if (txt != null && txt.length() > 0) {
+                    editor.setText(txt);
+                    editor.setSelection(editor.getText().length());
+                    return;
+                }
+            }
+            Toast.makeText(ctx, str("morphe_lyrics_toast_clip_empty", "Clipboard is empty"), Toast.LENGTH_SHORT).show();
+        });
+    "morphe_footer_support" to "Support project",
+    "morphe_footer_feature" to "Feature request",
+    "morphe_footer_bug" to "Bug report",
+    "morphe_support_title" to "Support project",
+    "morphe_support_body" to "If you enjoy these patches and want to support development, any donation is genuinely appreciated. It helps me spend more time on updates, new features, and bug fixes.",
+    "morphe_support_star_gh" to "Star on GitHub",
+    "morphe_support_copy" to "Copy",
+    "morphe_support_addr_copied" to "USDT address copied",
+    "morphe_support_soon" to "Donation link will be added soon",
     "morphe_lyrics_set_anim_blur" to "Depth blur",
     "morphe_lyrics_set_anim_blur_sub" to "Softly blur distant lines (Android 12+)",
     "morphe_lyrics_set_anim_cascade" to "Cascade scroll",
@@ -304,6 +430,14 @@ private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_lyrics_speed_reset" to "Off",
 )
 
+private fun readPatchesVersion(): String =
+    object {}.javaClass.classLoader
+        ?.getResourceAsStream("morphe_version.txt")
+        ?.bufferedReader(Charsets.UTF_8)
+        ?.use { it.readText().trim() }
+        ?.takeIf { it.isNotEmpty() && it != "unspecified" }
+        ?: ""
+
 private val morpheSettingsResourcePatch = resourcePatch {
     execute {
         document("res/values/strings.xml").use { doc ->
@@ -318,6 +452,13 @@ private val morpheSettingsResourcePatch = resourcePatch {
                 val el = doc.createElement("string")
                 el.setAttribute("name", name)
                 el.textContent = value
+                doc.documentElement.appendChild(el)
+            }
+            val patchVer = readPatchesVersion()
+            if (patchVer.isNotEmpty() && "morphe_patches_version" !in existing) {
+                val el = doc.createElement("string")
+                el.setAttribute("name", "morphe_patches_version")
+                el.textContent = patchVer
                 doc.documentElement.appendChild(el)
             }
         }
