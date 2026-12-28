@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-28T16:14:01",
-  "description": "## [1.12.1-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.4...v1.12.1-dev.5) (2026-12-28)\n\n### 🐛 Bug Fixes\n\n* lyrics update ([eb06e7c](https://github.com/2kshoka/morphe-patches/commit/eb06e7ce2e1ce3cf44d9428fcb0bf19b50ab5e9a))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.1-dev.5/patches-1.12.1-dev.5.mpp",
+  "created_at": "2026-12-28T23:50:39",
+  "description": "## [1.12.1-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.5...v1.12.1-dev.6) (2026-12-28)\n\n### 🐛 Bug Fixes\n\n* lyrics fix, add footer ([980b451](https://github.com/2kshoka/morphe-patches/commit/980b45117ea48219ca0274dab2f649af638daa57))\n* lyrics overlay ([596ecdd](https://github.com/2kshoka/morphe-patches/commit/596ecdd53266cfcb9cf99553eef54cd593ddaa56))\n* settings ([95ed444](https://github.com/2kshoka/morphe-patches/commit/95ed444ccb33e4dbd9d2989235e8c7e3e4672e56))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.1-dev.6/patches-1.12.1-dev.6.mpp",
   "signature_download_url": "",
-  "version": "1.12.1-dev.5",
+  "version": "1.12.1-dev.6",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }

@@ -1,3 +1,11 @@
+## [1.12.1-dev.6](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.5...v1.12.1-dev.6) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* lyrics fix, add footer ([980b451](https://github.com/2kshoka/morphe-patches/commit/980b45117ea48219ca0274dab2f649af638daa57))
+* lyrics overlay ([596ecdd](https://github.com/2kshoka/morphe-patches/commit/596ecdd53266cfcb9cf99553eef54cd593ddaa56))
+* settings ([95ed444](https://github.com/2kshoka/morphe-patches/commit/95ed444ccb33e4dbd9d2989235e8c7e3e4672e56))
+
 ## [1.12.1-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.4...v1.12.1-dev.5) (2026-12-28)
 
 ### 🐛 Bug Fixes
