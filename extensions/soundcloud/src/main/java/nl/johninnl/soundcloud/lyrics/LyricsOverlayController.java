@@ -172,17 +172,7 @@ public final class LyricsOverlayController {
     private boolean tickerRunning;
 
     private final OverlayCloseTouchListener closeDetector;
-    private final ViewTreeObserver.OnWindowFocusChangeListener windowFocusListener = hasFocus -> {
-        if (!hasFocus) return;
-        this.rootView.post(() -> {
-            if (!isOpen()
-                    && !boundTrackKey.isEmpty()
-                    && boundTrackKey.equals(persistedOpenTrackKey)
-                    && !isMiniPlayerShowing()) {
-                restoreOpenSync();
-            }
-        });
-    };
+    private final ViewTreeObserver.OnWindowFocusChangeListener windowFocusListener;
 
     private int holdDeltaMs;
     private final Runnable offsetHoldRunnable = new Runnable() {
@@ -309,6 +299,17 @@ public final class LyricsOverlayController {
 
     public LyricsOverlayController(View rootPageView) {
         this.rootView = rootPageView;
+        this.windowFocusListener = hasFocus -> {
+            if (!hasFocus) return;
+            this.rootView.post(() -> {
+                if (!isOpen()
+                        && !boundTrackKey.isEmpty()
+                        && boundTrackKey.equals(persistedOpenTrackKey)
+                        && !isMiniPlayerShowing()) {
+                    restoreOpenSync();
+                }
+            });
+        };
         this.ctx = rootPageView.getContext();
         PatchStrings.init(this.ctx);
         this.density = ctx.getResources().getDisplayMetrics().density;
