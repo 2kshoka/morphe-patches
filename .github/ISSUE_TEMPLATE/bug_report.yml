@@ -21,34 +21,12 @@ body:
       required: true
 
   - type: input
-    id: app_version
-    attributes:
-      label: SoundCloud version
-      placeholder: "e.g. 2026.12.01-release"
-    validations:
-      required: true
-
-  - type: input
     id: patch_version
     attributes:
       label: Patches version
       placeholder: "e.g. 1.0.0"
     validations:
       required: true
-
-  - type: input
-    id: android_version
-    attributes:
-      label: Android version
-      placeholder: "e.g. Android 15 (API 35)"
-    validations:
-      required: true
-
-  - type: input
-    id: device
-    attributes:
-      label: Device model
-      placeholder: "e.g. Pixel 8 / Galaxy S24"
 
   - type: textarea
     id: description
@@ -57,15 +35,6 @@ body:
       description: Briefly describe the bug.
     validations:
       required: true
-
-  - type: textarea
-    id: steps
-    attributes:
-      label: Steps to reproduce
-      placeholder: |
-        1. Open ...
-        2. Tap ...
-        3. See error
 
   - type: textarea
     id: logs
