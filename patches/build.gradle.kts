@@ -34,3 +34,20 @@ tasks {
         dependsOn("generatePatchesList")
     }
 }
+
+// Puts project.version (gradle.properties) into the .mpp so the settings footer can show it.
+val generateMorpheVersion by tasks.registering {
+    val outDir = layout.buildDirectory.dir("generated/morphe-version")
+    val ver = project.version.toString()
+    inputs.property("version", ver)
+    outputs.dir(outDir)
+    doLast {
+        val dir = outDir.get().asFile
+        dir.mkdirs()
+        dir.resolve("morphe_version.txt").writeText(ver, Charsets.UTF_8)
+    }
+}
+
+tasks.withType<org.gradle.language.jvm.tasks.ProcessResources>().configureEach {
+    from(generateMorpheVersion)
+}
