@@ -9,6 +9,8 @@ import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -27,6 +29,8 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -54,6 +58,7 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -74,6 +79,13 @@ final class MorpheSettingsDialog {
     private static final int PAGE_LYRICS = 3;
     private static final int SLIDER_RESOLUTION = 1000;
     private static final int BACKDROP_MAX_ALPHA = 0x99;
+    private static final String REPO_URL = "https://github.com/2kshoka/morphe-patches";
+    private static final String ISSUE_FEATURE_URL = REPO_URL + "/issues/new?template=feature_request.yml";
+    private static final String ISSUE_BUG_URL = REPO_URL + "/issues/new?template=bug_report.yml";
+    private static final String USDT_TRC20_ADDRESS = "TL3iVYDfpSJnJru8imWdetaJRLraZ1sopp";
+    private static final String LAVA_TOP_URL = "https://app.lava.top/products/6e6e918e-2db4-45c0-bc83-71f2acfe3b00/c5ded697-8fa6-447e-bf2a-d08cedceedf6";
+
+    private LinearLayout mainFooter;
 
     final Activity activity;
     final boolean dark;
@@ -319,6 +331,9 @@ final class MorpheSettingsDialog {
                 sheetLp.setMargins(0, 0, 0, 0);
                 sheet.setLayoutParams(sheetLp);
             }
+            if (mainFooter != null) {
+                mainFooter.setPadding(dp(16), dp(10), dp(16), dp(16) + bottomInsetPx);
+            }
             if (vizList != null) {
                 vizList.setPadding(dp(14), 0, dp(14), dp(32) + bottomInsetPx);
             }
@@ -480,6 +495,7 @@ final class MorpheSettingsDialog {
         currentPage = page;
         stopAllPreviews();
         clearBindings();
+        mainFooter = null;
 
         View newContent;
         if (page == PAGE_MAIN) {
@@ -643,7 +659,7 @@ final class MorpheSettingsDialog {
         ScrollView scroll = new ScrollView(activity);
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(14), dp(4), dp(14), dp(28) + bottomInsetPx);
+        content.setPadding(dp(14), dp(4), dp(14), dp(12));
 
         LinearLayout patchesCard = makeCard();
         boolean showViz = MorpheSettingsRegistry.isVisualizerEnabled();
@@ -688,7 +704,385 @@ final class MorpheSettingsDialog {
         staggerAppear(patchesCard, 0);
 
         scroll.addView(content);
-        return scroll;
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        mainFooter = buildMainFooter();
+        root.addView(mainFooter, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return root;
+    }
+
+    // ── Main Page Footer & Support Sheet ────────────────────────────────────
+
+    private LinearLayout buildMainFooter() {
+        LinearLayout footer = new LinearLayout(activity);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setGravity(Gravity.CENTER_HORIZONTAL);
+        footer.setPadding(dp(16), dp(10), dp(16), dp(16) + bottomInsetPx);
+
+        LinearLayout linksRow = new LinearLayout(activity);
+        linksRow.setOrientation(LinearLayout.HORIZONTAL);
+        linksRow.setGravity(Gravity.CENTER);
+
+        linksRow.addView(makeFooterLink(
+                s("morphe_footer_support", "Support project"),
+                this::showSupportSheet));
+        linksRow.addView(makeFooterDot());
+        linksRow.addView(makeFooterLink(
+                s("morphe_footer_feature", "Feature request"),
+                () -> openUrl(ISSUE_FEATURE_URL)));
+        linksRow.addView(makeFooterDot());
+        linksRow.addView(makeFooterLink(
+                s("morphe_footer_bug", "Bug report"),
+                this::openBugReport));
+
+        footer.addView(linksRow);
+
+        String scVer = resolveSoundCloudVersion();
+        String patchVer = resolvePatchesVersion();
+        String verLine = patchVer.isEmpty()
+                ? ("SoundCloud " + scVer)
+                : ("SoundCloud " + scVer + " \u00B7 Patches " + patchVer);
+
+        TextView verTv = new TextView(activity);
+        verTv.setText(verLine);
+        verTv.setTextColor(subInk);
+        verTv.setAlpha(0.75f);
+        verTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        verTv.setGravity(Gravity.CENTER);
+        verTv.setPadding(0, dp(4), 0, 0);
+        footer.addView(verTv);
+
+        return footer;
+    }
+
+    private TextView makeFooterLink(String label, Runnable onClick) {
+        TextView tv = new TextView(activity);
+        tv.setText(label);
+        tv.setTextColor(accent);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setSingleLine(true);
+        tv.setPadding(dp(6), dp(4), dp(6), dp(4));
+        tv.setBackground(ripple());
+        tv.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            onClick.run();
+        });
+        return tv;
+    }
+
+    private TextView makeFooterDot() {
+        TextView dot = new TextView(activity);
+        dot.setText("\u00B7");
+        dot.setTextColor(subInk);
+        dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        dot.setPadding(dp(2), 0, dp(2), 0);
+        return dot;
+    }
+
+    private void showSupportSheet() {
+        final Dialog sd = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
+        sd.setCanceledOnTouchOutside(true);
+
+        FrameLayout dimLayer = new FrameLayout(activity);
+        final ColorDrawable dimBg = new ColorDrawable(Color.argb(0, 0, 0, 0));
+        dimLayer.setBackground(dimBg);
+
+        final LinearLayout panel = new LinearLayout(activity);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setClickable(true);
+        panel.setPadding(dp(20), dp(12), dp(20), dp(22) + bottomInsetPx);
+
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setColor(cardColor);
+        float r = dp(24);
+        panelBg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
+        panelBg.setStroke(Math.max(1, dp(0.75f)), cardStroke);
+        panel.setBackground(panelBg);
+
+        final Runnable closeSheet = () -> {
+            panel.animate()
+                    .translationY(panel.getHeight() > 0 ? panel.getHeight() : dp(420))
+                    .setDuration(200L)
+                    .setInterpolator(new DecelerateInterpolator(1.8f))
+                    .setListener(new AnimatorListenerAdapter() {
+                        @Override
+                        public void onAnimationEnd(Animator animation) {
+                            if (sd.isShowing()) {
+                                try {
+                                    sd.dismiss();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                    }).start();
+            ObjectAnimator.ofInt(dimBg, "alpha", dimBg.getAlpha(), 0).setDuration(180L).start();
+        };
+        dimLayer.setOnClickListener(v -> closeSheet.run());
+
+        // Handle
+        View handle = new View(activity);
+        GradientDrawable hBg = new GradientDrawable();
+        hBg.setColor(dark ? 0x55FFFFFF : 0x33000000);
+        hBg.setCornerRadius(dp(2.5f));
+        handle.setBackground(hBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(40), dp(4.5f));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(16);
+        panel.addView(handle, hLp);
+
+        // Header
+        TextView hdr = new TextView(activity);
+        hdr.setText(s("morphe_support_title", "Support project"));
+        hdr.setTextColor(ink);
+        hdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        hdr.setTypeface(Typeface.DEFAULT_BOLD);
+        hdr.setGravity(Gravity.CENTER);
+        panel.addView(hdr);
+
+        // Description
+        TextView desc = new TextView(activity);
+        desc.setText(s("morphe_support_body",
+                "Enjoy the patches? Any support helps me keep working on updates and new features."));
+        desc.setTextColor(subInk);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        desc.setGravity(Gravity.CENTER);
+        desc.setLineSpacing(dp(2), 1.15f);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = dp(10);
+        dLp.bottomMargin = dp(18);
+        panel.addView(desc, dLp);
+
+        // Star on GitHub button
+        LinearLayout ghBtn = new LinearLayout(activity);
+        ghBtn.setOrientation(LinearLayout.HORIZONTAL);
+        ghBtn.setGravity(Gravity.CENTER);
+        ghBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        GradientDrawable ghBg = new GradientDrawable();
+        ghBg.setColor(dark ? 0x16FFFFFF : 0x0D000000);
+        ghBg.setCornerRadius(dp(14));
+        ghBg.setStroke(Math.max(1, dp(0.85f)), cardStroke);
+        ghBtn.setBackground(ghBg);
+        ghBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            openUrl(REPO_URL);
+        });
+
+        StarIconView starIcon = new StarIconView(activity, accent);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        stLp.rightMargin = dp(8);
+        ghBtn.addView(starIcon, stLp);
+
+        TextView ghLabel = new TextView(activity);
+        ghLabel.setText(s("morphe_support_star_gh", "Star on GitHub"));
+        ghLabel.setTextColor(ink);
+        ghLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        ghLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        ghBtn.addView(ghLabel);
+
+        LinearLayout.LayoutParams ghLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ghLp.bottomMargin = dp(10);
+        panel.addView(ghBtn, ghLp);
+
+        // USDT TRC-20 copy row
+        LinearLayout usdtCard = new LinearLayout(activity);
+        usdtCard.setOrientation(LinearLayout.HORIZONTAL);
+        usdtCard.setGravity(Gravity.CENTER_VERTICAL);
+        usdtCard.setPadding(dp(14), dp(11), dp(12), dp(11));
+        GradientDrawable usdtBg = new GradientDrawable();
+        usdtBg.setColor(dark ? 0x12FFFFFF : 0x0A000000);
+        usdtBg.setCornerRadius(dp(14));
+        usdtBg.setStroke(Math.max(1, dp(0.85f)), cardStroke);
+        usdtCard.setBackground(usdtBg);
+
+        LinearLayout usdtTexts = new LinearLayout(activity);
+        usdtTexts.setOrientation(LinearLayout.VERTICAL);
+
+        TextView usdtTitle = new TextView(activity);
+        usdtTitle.setText("USDT (TRC-20)");
+        usdtTitle.setTextColor(accent);
+        usdtTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        usdtTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        usdtTexts.addView(usdtTitle);
+
+        TextView usdtAddr = new TextView(activity);
+        usdtAddr.setText(USDT_TRC20_ADDRESS);
+        usdtAddr.setTextColor(ink);
+        usdtAddr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        usdtAddr.setTypeface(Typeface.MONOSPACE);
+        usdtAddr.setSingleLine(true);
+        usdtAddr.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        usdtAddr.setPadding(0, dp(2), 0, 0);
+        usdtTexts.addView(usdtAddr);
+
+        usdtCard.addView(usdtTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView copyChip = new TextView(activity);
+        copyChip.setText(s("morphe_support_copy", "Copy"));
+        copyChip.setTextColor(accent);
+        copyChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        copyChip.setTypeface(Typeface.DEFAULT_BOLD);
+        copyChip.setPadding(dp(10), dp(6), dp(10), dp(6));
+        GradientDrawable cpBg = new GradientDrawable();
+        cpBg.setColor(WidgetPaletteExtractor.withAlpha(accent, 0x22));
+        cpBg.setCornerRadius(dp(10));
+        copyChip.setBackground(cpBg);
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cpLp.leftMargin = dp(8);
+        usdtCard.addView(copyChip, cpLp);
+
+        usdtCard.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            copyToClipboard(USDT_TRC20_ADDRESS);
+            toast(s("morphe_support_addr_copied", "USDT address copied"));
+            copyChip.animate().scaleX(0.92f).scaleY(0.92f).setDuration(70L).withEndAction(() ->
+                    copyChip.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()).start();
+        });
+
+        LinearLayout.LayoutParams usLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        usLp.bottomMargin = dp(12);
+        panel.addView(usdtCard, usLp);
+
+        // Primary Support Project (lava.top) button
+        TextView donateBtn = new TextView(activity);
+        donateBtn.setText(s("morphe_support_title", "Support project"));
+        donateBtn.setTextColor(Color.luminance(accent) > 0.55f ? 0xFF141416 : Color.WHITE);
+        donateBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        donateBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        donateBtn.setGravity(Gravity.CENTER);
+        donateBtn.setPadding(dp(16), dp(13), dp(16), dp(13));
+        GradientDrawable dnBg = new GradientDrawable();
+        dnBg.setColor(accent);
+        dnBg.setCornerRadius(dp(14));
+        donateBtn.setBackground(dnBg);
+        donateBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            if (LAVA_TOP_URL.trim().isEmpty()) {
+                toast(s("morphe_support_soon", "Donation link will be added soon"));
+                return;
+            }
+            openUrl(LAVA_TOP_URL);
+        });
+        panel.addView(donateBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dimLayer.addView(panel, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        sd.setContentView(dimLayer);
+        applyEdgeToEdgeWindow(sd.getWindow());
+        sd.setOnKeyListener((d, code, ev) -> {
+            if (code == KeyEvent.KEYCODE_BACK && ev.getAction() == KeyEvent.ACTION_UP) {
+                closeSheet.run();
+                return true;
+            }
+            return false;
+        });
+
+        panel.setTranslationY(dp(420));
+        sd.show();
+        applyEdgeToEdgeWindow(sd.getWindow());
+        panel.post(() -> {
+            panel.setTranslationY(panel.getHeight());
+            panel.animate()
+                    .translationY(0f)
+                    .setDuration(260L)
+                    .setInterpolator(new DecelerateInterpolator(2.3f))
+                    .start();
+            ObjectAnimator.ofInt(dimBg, "alpha", 0, BACKDROP_MAX_ALPHA).setDuration(220L).start();
+        });
+    }
+
+    private void openBugReport() {
+        String scVer = resolveSoundCloudVersion();
+        String patchVer = resolvePatchesVersion();
+        String androidVer = "Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
+        String device = Build.MANUFACTURER + " " + Build.MODEL;
+        String url = ISSUE_BUG_URL
+                + "&app_version=" + urlEnc(scVer)
+                + "&patch_version=" + urlEnc(patchVer.isEmpty() ? "unknown" : patchVer)
+                + "&android_version=" + urlEnc(androidVer)
+                + "&device=" + urlEnc(device);
+        openUrl(url);
+    }
+
+    private String resolveSoundCloudVersion() {
+        try {
+            PackageInfo pi = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "?";
+        } catch (Throwable ignored) {
+            return "?";
+        }
+    }
+
+    private String resolvePatchesVersion() {
+        try {
+            int id = activity.getResources().getIdentifier(
+                    "morphe_patches_version", "string", activity.getPackageName());
+            if (id != 0) {
+                String v = activity.getResources().getString(id);
+                if (v != null && !v.trim().isEmpty()) return v.trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private void openUrl(String url) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String urlEnc(String s) {
+        try {
+            return URLEncoder.encode(s == null ? "" : s, "UTF-8");
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static final class StarIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+
+        StarIconView(Context ctx, int color) {
+            super(ctx);
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float outer = Math.min(w, h) * 0.48f;
+            float inner = outer * 0.42f;
+            path.reset();
+            for (int i = 0; i < 10; i++) {
+                double ang = Math.toRadians(-90 + i * 36);
+                float rad = (i % 2 == 0) ? outer : inner;
+                float x = cx + (float) Math.cos(ang) * rad;
+                float y = cy + (float) Math.sin(ang) * rad;
+                if (i == 0) path.moveTo(x, y);
+                else path.lineTo(x, y);
+            }
+            path.close();
+            canvas.drawPath(path, paint);
+        }
     }
 
     private void addPatchEntryRow(LinearLayout card, View iconBadge, String title, String sub,

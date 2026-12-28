@@ -146,7 +146,7 @@ public final class MorpheSettingsMenu {
         return null;
     }
 
-    static boolean isDarkTheme(Context c) {
+    public static boolean isDarkTheme(Context c) {
         if (c == null) return true;
         TypedValue bg = new TypedValue();
         try {
@@ -161,7 +161,7 @@ public final class MorpheSettingsMenu {
         return (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    static int resolveSurfaceBg(Context c, boolean dark) {
+    public static int resolveSurfaceBg(Context c, boolean dark) {
         if (!dark) return 0xFFF2F2F7;
         if (c != null) {
             int id = resId(c, "color", "dark_mode_surface");
@@ -175,7 +175,7 @@ public final class MorpheSettingsMenu {
         return 0xFF101012;
     }
 
-    static int resolveCardBg(int bgColor, boolean dark) {
+    public static int resolveCardBg(int bgColor, boolean dark) {
         if (!dark) return Color.WHITE;
         if (Color.luminance(bgColor) < 0.01f) {
             return 0xFF0E0E10;

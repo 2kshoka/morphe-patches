@@ -86,6 +86,18 @@ final class LyricsSettingsPage {
                 16f, 28f, 0.5f, 15f, 30f,
                 cfg.fontSizeSp, "%.1f sp",
                 v -> MorphePrefs.putFloat(LyricsConfig.K_FONT_SIZE_SP, v), true);
+        host.addSliderRow(dispCard, LyricsConfig.K_LINE_GAP_DP,
+                s("morphe_lyrics_set_line_gap", "Line spacing"),
+                null,
+                8f, 30f, 1f, 6f, 34f,
+                cfg.lineGapDp, "%.0f dp",
+                v -> MorphePrefs.putFloat(LyricsConfig.K_LINE_GAP_DP, v), true);
+        host.addSliderRow(dispCard, LyricsConfig.K_CONTAINER_HEIGHT_PCT,
+                s("morphe_lyrics_set_container_h", "Container height"),
+                null,
+                50f, 100f, 5f, 45f, 100f,
+                cfg.containerHeightPct, "%.0f%%",
+                v -> MorphePrefs.putFloat(LyricsConfig.K_CONTAINER_HEIGHT_PCT, v), true);
         String[] aligns = {
                 s("morphe_lyrics_align_left", "Left"),
                 s("morphe_lyrics_align_center", "Center"),
@@ -117,6 +129,17 @@ final class LyricsSettingsPage {
                 s("morphe_lyrics_set_anim_syllable_sub", "Smooth word-by-word highlight fill when available"),
                 cfg.animSyllable,
                 on -> MorphePrefs.putBoolean(LyricsConfig.K_ANIM_SYLLABLE, on), true);
+        String[] lineAnims = {
+                s("morphe_lyrics_line_anim_off", "Off"),
+                s("morphe_lyrics_line_anim_sweep", "Soft sweep"),
+                s("morphe_lyrics_line_anim_shimmer", "Shimmer"),
+                s("morphe_lyrics_line_anim_wave", "Wave"),
+                s("morphe_lyrics_line_anim_breathe", "Breathe"),
+        };
+        host.addSelectorRow(animCard, LyricsConfig.K_ACTIVE_LINE_ANIM,
+                s("morphe_lyrics_set_line_anim", "Active line animation"),
+                lineAnims, cfg.activeLineAnim,
+                picked -> MorphePrefs.putString(LyricsConfig.K_ACTIVE_LINE_ANIM, String.valueOf(picked)), true);
         host.addSwitchRow(animCard, LyricsConfig.K_ANIM_DYNAMIC_SPACING,
                 s("morphe_lyrics_set_anim_dynamic", "Dynamic line scale & spacing"),
                 s("morphe_lyrics_set_anim_dynamic_sub", "Subtle focus expansion and breathing gaps around the active line"),
@@ -136,7 +159,18 @@ final class LyricsSettingsPage {
                 s("morphe_lyrics_set_anim_blur", "Depth blur"),
                 s("morphe_lyrics_set_anim_blur_sub", "Softly blur distant lines (Android 12+)"),
                 cfg.animBlurInactive,
-                on -> MorphePrefs.putBoolean(LyricsConfig.K_ANIM_BLUR_INACTIVE, on), true);
+                on -> {
+                    MorphePrefs.putBoolean(LyricsConfig.K_ANIM_BLUR_INACTIVE, on);
+                    rebuildSections(true, false);
+                }, true);
+        if (cfg.animBlurInactive) {
+            host.addSliderRow(animCard, LyricsConfig.K_BLUR_STRENGTH_DP,
+                    s("morphe_lyrics_set_blur_strength", "Blur intensity"),
+                    null,
+                    0.5f, 6.0f, 0.2f, 0f, 6.0f,
+                    cfg.blurStrengthDp, "%.1f dp",
+                    v -> MorphePrefs.putFloat(LyricsConfig.K_BLUR_STRENGTH_DP, v), true);
+        }
         host.addSwitchRow(animCard, LyricsConfig.K_ANIM_CASCADE_SCROLL,
                 s("morphe_lyrics_set_anim_cascade", "Cascade scroll"),
                 s("morphe_lyrics_set_anim_cascade_sub", "Neighboring lines follow with fluid wave delay"),
