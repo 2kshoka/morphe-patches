@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Releases
+    url: https://github.com/2kshoka/morphe-patches/releases
+    about: Check if a newer patch release already fixes your issue.

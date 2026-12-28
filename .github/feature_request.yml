@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a new feature or improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Patch / area
+      options:
+        - Synced Lyrics Overlay
+        - Audio Visualizer
+        - Liquid Glass
+        - Theme / UI
+        - Localization
+        - New patch idea
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to add or change?
+      description: Describe the feature and how it should behave.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context / examples (optional)
+      description: Screenshots, links, or references if helpful.
