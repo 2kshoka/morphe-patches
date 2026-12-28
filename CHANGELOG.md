@@ -1,3 +1,9 @@
+## [1.12.1-dev.5](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.4...v1.12.1-dev.5) (2026-12-28)
+
+### 🐛 Bug Fixes
+
+* lyrics update ([eb06e7c](https://github.com/2kshoka/morphe-patches/commit/eb06e7ce2e1ce3cf44d9428fcb0bf19b50ab5e9a))
+
 ## [1.12.1-dev.4](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.3...v1.12.1-dev.4) (2026-12-27)
 
 ### 🐛 Bug Fixes
