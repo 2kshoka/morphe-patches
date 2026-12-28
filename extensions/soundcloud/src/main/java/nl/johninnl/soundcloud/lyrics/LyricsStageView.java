@@ -68,6 +68,8 @@ final class LyricsStageView extends View {
     // Reusable shaders & matrices (zero allocations in onDraw)
     private final LinearGradient sweepGradient;
     private final Matrix sweepMatrix = new Matrix();
+    private LinearGradient shimmerGradient;
+    private int lastShimmerAccent = 0;
     private final LinearGradient topFadeShader;
     private final LinearGradient botFadeShader;
     private final Matrix fadeMatrix = new Matrix();
@@ -102,6 +104,9 @@ final class LyricsStageView extends View {
     private boolean fingerDown;
     private boolean draggingScroll;
     private boolean handingOffClose;
+    private boolean startedInSideMargin;
+    private boolean wasFlinging;
+    private final float sideCloseMarginPx;
     private float downRawX, downRawY, lastRawY;
     private MotionEvent savedDownEvent;
     private VelocityTracker vt;
@@ -158,6 +163,7 @@ final class LyricsStageView extends View {
 
         // Isolated API 31+ RenderNode blur wrapper
         Object blurHolder;
+        long activeDurMs; // cache for the plain-line animation
 
         Row(boolean isInterlude, boolean isBackground, boolean isCredits,
             int lineIndex, boolean oppositeAligned, long startMs, long endMs, String creditUrl) {
@@ -219,6 +225,7 @@ final class LyricsStageView extends View {
         this.maxFlingVel = vc.getScaledMaximumFlingVelocity();
         this.scroller = new OverScroller(context);
         this.fadePx = dp(28f);
+        this.sideCloseMarginPx = dp(32f);
 
         leadPaint.setTypeface(Typeface.DEFAULT_BOLD);
         leadPaint.setColor(0xFFFFFFFF);
@@ -292,6 +299,7 @@ final class LyricsStageView extends View {
         if (this.accentColor != opaque) {
             this.accentColor = opaque;
             this.lastGlowKey = -1;
+            this.lastShimmerAccent = 0;
             invalidate();
         }
     }
@@ -335,6 +343,10 @@ final class LyricsStageView extends View {
         return mid < getOpticalCenterY() - dp(12f);
     }
 
+    boolean isFlinging() {
+        return !scroller.isFinished();
+    }
+
     boolean isUserScrolling() {
         return userScrolling;
     }
@@ -368,7 +380,7 @@ final class LyricsStageView extends View {
         rows.clear();
         if (data == null || !data.hasContent()) return;
 
-        float sidePad = dp(20f);
+        float sidePad = dp(28f);
         float maxTextW = Math.max(dp(120f), w - sidePad * 2f);
         float leadSizePx = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, cfg.fontSizeSp, getResources().getDisplayMetrics());
@@ -426,11 +438,16 @@ final class LyricsStageView extends View {
                     waitRow.contentHeight = dp(38f);
                     waitRow.curHeight = 0f;
                     rows.add(waitRow);
-                } else if (!isSyllable && (ln.timeMs - prev.timeMs) >= 6500L) {
-                    Row waitRow = new Row(true, false, false, -1, false, prev.timeMs + 2500L, ln.timeMs, "");
-                    waitRow.contentHeight = dp(38f);
-                    waitRow.curHeight = 0f;
-                    rows.add(waitRow);
+                } else if (!isSyllable) {
+                    long lineGap = ln.timeMs - prev.timeMs;
+                    long estSingMs = estimateLineSingDurationMs(prev.text);
+                    long waitStart = prev.timeMs + estSingMs;
+                    if (lineGap >= estSingMs + 3000L && (ln.timeMs - waitStart) >= 2600L) {
+                        Row waitRow = new Row(true, false, false, -1, false, waitStart, ln.timeMs, "");
+                        waitRow.contentHeight = dp(38f);
+                        waitRow.curHeight = 0f;
+                        rows.add(waitRow);
+                    }
                 }
             }
 
@@ -594,6 +611,31 @@ final class LyricsStageView extends View {
                 curX = 0f;
                 gap = 0f;
             }
+            if (wordW > maxW && word.size() > 1) {
+                if (curX > 0f) {
+                    finalizeVisualLine(vl, curX, lineSb.toString(), maxW, center, rightAlign, row.lines.size(), lineH, ascent);
+                    row.lines.add(vl);
+                    vl = new VisualLine();
+                    lineSb.setLength(0);
+                    curX = 0f;
+                }
+                for (int si = 0; si < word.size(); si++) {
+                    LyricsModels.Syllable s = word.get(si);
+                    float sw = p.measureText(s.text);
+                    if (curX > 0f && curX + sw > maxW) {
+                        finalizeVisualLine(vl, curX, lineSb.toString(), maxW, center, rightAlign, row.lines.size(), lineH, ascent);
+                        row.lines.add(vl);
+                        vl = new VisualLine();
+                        lineSb.setLength(0);
+                        curX = 0f;
+                    }
+                    vl.segs.add(new WordSeg(s.text, curX, sw, s.startMs, s.endMs, true));
+                    curX += sw;
+                    lineSb.append(s.text);
+                }
+                prevWordLastText = word.get(word.size() - 1).text;
+                continue;
+            }
             if (gap > 0f) {
                 curX += gap;
                 lineSb.append(' ');
@@ -629,6 +671,39 @@ final class LyricsStageView extends View {
             if (w.isEmpty()) continue;
             float ww = p.measureText(w);
             float gap = curX > 0f ? spaceW : 0f;
+
+            if (ww > maxW) {
+                if (curX > 0f) {
+                    finalizeVisualLine(vl, curX, sb.toString(), maxW, center, false, row.lines.size(), lineH, ascent);
+                    row.lines.add(vl);
+                    vl = new VisualLine();
+                    sb.setLength(0);
+                    curX = 0f;
+                }
+                int pos = 0;
+                int len = w.length();
+                while (pos < len) {
+                    int count = p.breakText(w, pos, len, true, maxW, null);
+                    if (count <= 0) count = Character.charCount(w.codePointAt(pos));
+                    int end = pos + count;
+                    // Avoid splitting surrogate pair
+                    if (end < len && Character.isHighSurrogate(w.charAt(end - 1))
+                            && Character.isLowSurrogate(w.charAt(end))) {
+                        end = (count > 1) ? end - 1 : Math.min(len, end + 1);
+                    }
+                    String chunk = w.substring(pos, end);
+                    float cw = p.measureText(chunk);
+                    vl.segs.add(new WordSeg(chunk, 0f, cw, -1L, -1L, false));
+                    finalizeVisualLine(vl, cw, chunk, maxW, center, false, row.lines.size(), lineH, ascent);
+                    row.lines.add(vl);
+                    vl = new VisualLine();
+                    sb.setLength(0);
+                    curX = 0f;
+                    pos = end;
+                }
+                continue;
+            }
+
             if (curX > 0f && curX + gap + ww > maxW) {
                 finalizeVisualLine(vl, curX, sb.toString(), maxW, center, false, row.lines.size(), lineH, ascent);
                 row.lines.add(vl);
@@ -658,6 +733,195 @@ final class LyricsStageView extends View {
         vl.fullText = fullText;
         vl.offsetX = center ? (maxW - w) * 0.5f : (rightAlign ? Math.max(0f, maxW - w) : 0f);
         vl.baselineY = rowIdx * lineH + ascent + (lineH - ascent) * 0.25f;
+    }
+
+    private long computeRowActiveDurationMs(int rowIdx, Row r) {
+        if (r.activeDurMs > 0L) return r.activeDurMs;
+        if (r.endMs > r.startMs + 400L) {
+            r.activeDurMs = r.endMs - r.startMs;
+            return r.activeDurMs;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < r.lines.size(); i++) {
+            if (i > 0) sb.append(' ');
+            sb.append(r.lines.get(i).fullText);
+        }
+        long est = estimateLineSingDurationMs(sb.toString());
+        for (int i = rowIdx + 1; i < rows.size(); i++) {
+            Row next = rows.get(i);
+            if (!next.isInterlude && !next.isBackground && !next.isCredits && next.startMs > r.startMs) {
+                est = Math.min(Math.max(800L, next.startMs - r.startMs), est);
+                break;
+            }
+        }
+        r.activeDurMs = est;
+        return est;
+    }
+
+    private void ensureShimmerShader() {
+        if (shimmerGradient != null && lastShimmerAccent == accentColor) return;
+        lastShimmerAccent = accentColor;
+        int tint = blendRgb(0xFFFFFFFF, accentColor, 0.34f);
+        shimmerGradient = new LinearGradient(
+                0f, 0f, 1f, 0f,
+                new int[]{0xD8FFFFFF, 0xFFFFFFFF, tint, 0xFFFFFFFF, 0xD8FFFFFF},
+                new float[]{0f, 0.30f, 0.50f, 0.70f, 1f},
+                Shader.TileMode.CLAMP);
+    }
+
+    private static int blendRgb(int a, int b, float t) {
+        int ar = (a >>> 16) & 0xFF, ag = (a >>> 8) & 0xFF, ab = a & 0xFF;
+        int br = (b >>> 16) & 0xFF, bg = (b >>> 8) & 0xFF, bb = b & 0xFF;
+        return 0xFF000000
+                | (Math.round(ar + (br - ar) * t) << 16)
+                | (Math.round(ag + (bg - ag) * t) << 8)
+                | Math.round(ab + (bb - ab) * t);
+    }
+
+    private void drawAnimatedActiveRow(Canvas c, Row r, Paint p, int baseAlpha, float sidePad,
+                                       float pivotX, float pivotY, float prog, int mode) {
+        if (mode == LyricsConfig.LINE_ANIM_BREATHE) {
+            float env = (float) Math.sin(prog * Math.PI);
+            float pulse = (float) (0.5 - 0.5 * Math.cos(prog * Math.PI * 2.0));
+            float breatheScale = 1f + 0.028f * pulse * (0.4f + 0.6f * env);
+            c.save();
+            c.scale(breatheScale, breatheScale, pivotX, pivotY);
+
+            int qAlpha = (Math.round(92f * pulse) >> 4) << 4;
+            if (qAlpha > 0) {
+                int glowCol = (accentColor & 0x00FFFFFF) | (qAlpha << 24);
+                int glowKey = glowCol ^ Math.round(p.getTextSize());
+                if (glowKey != lastGlowKey) {
+                    lastGlowKey = glowKey;
+                    glowPaint.setTextSize(p.getTextSize());
+                    glowPaint.setShadowLayer(dp(12f), 0f, 0f, glowCol);
+                }
+                glowPaint.setColor(glowCol);
+                for (int li = 0; li < r.lines.size(); li++) {
+                    VisualLine vl = r.lines.get(li);
+                    c.drawText(vl.fullText, sidePad + vl.offsetX, vl.baselineY, glowPaint);
+                }
+            }
+            p.setShader(null);
+            p.setAlpha(baseAlpha);
+            for (int li = 0; li < r.lines.size(); li++) {
+                VisualLine vl = r.lines.get(li);
+                c.drawText(vl.fullText, sidePad + vl.offsetX, vl.baselineY, p);
+            }
+            c.restore();
+            return;
+        }
+
+        float totalW = 0f;
+        for (int li = 0; li < r.lines.size(); li++) totalW += r.lines.get(li).width;
+        totalW = Math.max(1f, totalW);
+        float passedW = 0f;
+
+        if (mode == LyricsConfig.LINE_ANIM_SHIMMER) {
+            ensureShimmerShader();
+            float bandW = Math.max(dp(56f), Math.min(dp(140f), totalW * 0.42f));
+            float head = -bandW + (totalW + bandW * 2f) * prog;
+            for (int li = 0; li < r.lines.size(); li++) {
+                VisualLine vl = r.lines.get(li);
+                float bx = sidePad + vl.offsetX;
+                sweepMatrix.setScale(bandW, 1f);
+                sweepMatrix.postTranslate(bx + (head - passedW) - bandW * 0.5f, 0f);
+                shimmerGradient.setLocalMatrix(sweepMatrix);
+                p.setAlpha(baseAlpha);
+                p.setShader(shimmerGradient);
+                c.drawText(vl.fullText, bx, vl.baselineY, p);
+                p.setShader(null);
+                passedW += vl.width;
+            }
+            return;
+        }
+
+        if (mode == LyricsConfig.LINE_ANIM_SWEEP) {
+            float cursorW = totalW * prog;
+            for (int li = 0; li < r.lines.size(); li++) {
+                VisualLine vl = r.lines.get(li);
+                float bx = sidePad + vl.offsetX;
+                float localProg = (cursorW - passedW) / Math.max(1f, vl.width);
+                if (localProg <= 0.001f) {
+                    p.setShader(null);
+                    p.setAlpha(Math.round(baseAlpha * 0.46f));
+                    c.drawText(vl.fullText, bx, vl.baselineY, p);
+                } else if (localProg >= 0.999f) {
+                    p.setShader(null);
+                    p.setAlpha(baseAlpha);
+                    c.drawText(vl.fullText, bx, vl.baselineY, p);
+                } else {
+                    float edgeW = Math.max(dp(14f), Math.min(dp(36f), vl.width * 0.25f));
+                    float edgeX = bx - edgeW + (vl.width + edgeW) * localProg;
+                    sweepMatrix.setScale(edgeW, 1f);
+                    sweepMatrix.postTranslate(edgeX, 0f);
+                    sweepGradient.setLocalMatrix(sweepMatrix);
+                    p.setAlpha(baseAlpha);
+                    p.setShader(sweepGradient);
+                    c.drawText(vl.fullText, bx, vl.baselineY, p);
+                    p.setShader(null);
+                }
+                passedW += vl.width;
+            }
+            return;
+        }
+
+        // LINE_ANIM_WAVE: subtle traveling sine ripple across words (or chars for CJK)
+        float env = (float) Math.sin(prog * Math.PI);
+        float amp = dp(1.9f) * env;
+        float phaseBase = prog * (float) (Math.PI * 2.0 * 1.35);
+        p.setShader(null);
+        p.setAlpha(baseAlpha);
+
+        int globalIdx = 0;
+        for (int li = 0; li < r.lines.size(); li++) {
+            VisualLine vl = r.lines.get(li);
+            float bx = sidePad + vl.offsetX;
+            if (vl.segs.size() == 1 && vl.fullText.length() > 3) {
+                String s = vl.fullText;
+                float cx = bx;
+                for (int pos = 0; pos < s.length(); ) {
+                    int next = pos + Character.charCount(s.codePointAt(pos));
+                    float cw = p.measureText(s, pos, next);
+                    float dy = -(float) Math.sin(phaseBase - globalIdx * 0.45f) * amp;
+                    c.drawText(s, pos, next, cx, vl.baselineY + dy, p);
+                    cx += cw;
+                    pos = next;
+                    globalIdx++;
+                }
+            } else {
+                for (int si = 0; si < vl.segs.size(); si++) {
+                    WordSeg seg = vl.segs.get(si);
+                    float dy = -(float) Math.sin(phaseBase - globalIdx * 0.65f) * amp;
+                    c.drawText(seg.text, bx + seg.x, vl.baselineY + dy, p);
+                    globalIdx++;
+                }
+            }
+        }
+    }
+
+    private static long estimateLineSingDurationMs(String text) {
+        if (text == null || text.isEmpty()) return 3000L;
+        float units = 0f;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isWhitespace(cp)) {
+                units += 0.35f;
+            } else {
+                Character.UnicodeScript sc = Character.UnicodeScript.of(cp);
+                if (sc == Character.UnicodeScript.HAN
+                        || sc == Character.UnicodeScript.HIRAGANA
+                        || sc == Character.UnicodeScript.KATAKANA
+                        || sc == Character.UnicodeScript.HANGUL) {
+                    units += 2.3f;
+                } else {
+                    units += 1.0f;
+                }
+            }
+        }
+        long est = Math.round(units * 145f + 1800f);
+        return Math.max(3000L, Math.min(12_000L, est));
     }
 
     private void alignRight(Row row, float maxW) {
@@ -727,7 +991,7 @@ final class LyricsStageView extends View {
         activeLineIdx = nextActiveLine;
 
         // 2. Dynamic iOS-like sizing, breathing vertical gaps, opacity, and blur radius
-        float baseGap = dp(cfg.animDynamicSpacing ? 16f : 13f);
+        float baseGap = dp(cfg.lineGapDp);
         float extraFocusGap = cfg.animDynamicSpacing ? dp(11f) : 0f;
         float optCenter = getOpticalCenterY();
         boolean animMoving = false;
@@ -777,8 +1041,10 @@ final class LyricsStageView extends View {
                     else if (absD == 2) tgtAlpha = passed ? 0.28f : 0.38f;
                     else tgtAlpha = 0.22f;
                     if (isBg) tgtAlpha *= 0.72f;
-                    if (hardwareBlurOk) {
-                        tgtBlur = Math.min(dp(4.2f), dp(0.95f) * Math.min(absD, 4));
+                    if (hardwareBlurOk && cfg.blurStrengthDp > 0.1f) {
+                        float maxBlur = dp(cfg.blurStrengthDp);
+                        float dirWeight = passed ? 1.25f : 0.48f; // прошлые сильнее, следующие чётче
+                        tgtBlur = Math.min(dp(6.5f), maxBlur * (Math.min(absD, 3) / 3f) * dirWeight);
                     }
                 }
             }
@@ -822,25 +1088,34 @@ final class LyricsStageView extends View {
 
         // 3. Smooth scroll positioning
         if (scroller.computeScrollOffset()) {
+            wasFlinging = true;
             scrollY = Math.max(0f, Math.min(maxScrollY, scroller.getCurrY()));
             targetScrollY = scrollY;
             animMoving = true;
             if (userScrolling) notifyScrollSeekCandidate();
-        } else if (!userScrolling && isSynced) {
-            targetScrollY = Math.max(0f, Math.min(maxScrollY, (padTop + activeRowCenterContentY) - optCenter));
-            float kScroll = 1f - (float) Math.exp(-dt * 8.5f);
-            scrollY += (targetScrollY - scrollY) * kScroll;
-            if (Math.abs(scrollY - targetScrollY) > 0.4f) {
-                animMoving = true;
-            } else {
-                scrollY = targetScrollY;
-            }
         } else {
-            scrollY = Math.max(0f, Math.min(maxScrollY, scrollY));
+            if (wasFlinging) {
+                wasFlinging = false;
+                if (userScrolling && !fingerDown) {
+                    listener.onManualScrollStateChanged(true, false);
+                }
+            }
+            if (!userScrolling && isSynced) {
+                targetScrollY = Math.max(0f, Math.min(maxScrollY, (padTop + activeRowCenterContentY) - optCenter));
+                float kScroll = 1f - (float) Math.exp(-dt * 8.5f);
+                scrollY += (targetScrollY - scrollY) * kScroll;
+                if (Math.abs(scrollY - targetScrollY) > 0.4f) {
+                    animMoving = true;
+                } else {
+                    scrollY = targetScrollY;
+                }
+            } else {
+                scrollY = Math.max(0f, Math.min(maxScrollY, scrollY));
+            }
         }
 
         // 4. Staggered ripple spring Y positioning + Draw
-        float sidePad = dp(20f);
+        float sidePad = dp(28f);
         float maxTextW = Math.max(dp(120f), w - sidePad * 2f);
         boolean cascade = isSynced && cfg.animCascadeScroll && !userScrolling;
 
@@ -882,7 +1157,7 @@ final class LyricsStageView extends View {
                     : (r.oppositeAligned ? (w - sidePad) : sidePad);
             float pivotY = r.curHeight * 0.5f;
 
-            boolean useBlur = hardwareBlurOk && r.curBlur >= 0.45f && !isActLead;
+            boolean useBlur = hardwareBlurOk && r.curBlur >= 0.35f && !isActLead;
             if (useBlur) {
                 int bPad = Math.round(dp(12f));
                 int nw = w + bPad * 2;
@@ -893,7 +1168,7 @@ final class LyricsStageView extends View {
                 try {
                     rc.save();
                     rc.translate(bPad, bPad);
-                    drawRowContent(rc, r, sidePad, pivotX, pivotY, isActLead, trackPosMs, cfg);
+                    drawRowContent(rc, i, r, sidePad, pivotX, pivotY, isActLead, trackPosMs, cfg);
                     rc.restore();
                 } finally {
                     bh.endAndDraw(canvas, -bPad, r.curTopY - bPad);
@@ -901,7 +1176,7 @@ final class LyricsStageView extends View {
             } else {
                 int cs = canvas.save();
                 canvas.translate(0f, r.curTopY);
-                drawRowContent(canvas, r, sidePad, pivotX, pivotY, isActLead, trackPosMs, cfg);
+                drawRowContent(canvas, i, r, sidePad, pivotX, pivotY, isActLead, trackPosMs, cfg);
                 canvas.restoreToCount(cs);
             }
         }
@@ -930,7 +1205,7 @@ final class LyricsStageView extends View {
         }
     }
 
-    private void drawRowContent(Canvas c, Row r, float sidePad, float pivotX, float pivotY,
+    private void drawRowContent(Canvas c, int rowIdx, Row r, float sidePad, float pivotX, float pivotY,
                                 boolean isActLead, long trackPosMs, LyricsConfig.Snapshot cfg) {
         c.save();
         c.scale(r.curScale, r.curScale, pivotX, pivotY);
@@ -940,6 +1215,20 @@ final class LyricsStageView extends View {
 
         boolean drawSyllables = (isActLead || (r.isBackground && r.lineIndex == activeLineIdx))
                 && cfg.animSyllable && !useRomanized && data != null && data.isSyllableSynced();
+
+        boolean drawLineAnim = isActLead && !drawSyllables && !r.isCredits
+                && cfg.activeLineAnim != LyricsConfig.LINE_ANIM_OFF
+                && data != null && data.isSynced();
+
+        if (drawLineAnim) {
+            long effStart = effectiveMs(r.startMs);
+            long effDur = Math.max(800L, Math.round(computeRowActiveDurationMs(rowIdx, r)
+                    / (Math.abs(playbackSpeed - 1.0f) < 0.005f ? 1.0f : playbackSpeed)));
+            float prog = Math.max(0f, Math.min(1f, (trackPosMs - effStart) / (float) effDur));
+            drawAnimatedActiveRow(c, r, p, baseAlpha, sidePad, pivotX, pivotY, prog, cfg.activeLineAnim);
+            c.restore();
+            return;
+        }
 
         for (int li = 0; li < r.lines.size(); li++) {
             VisualLine vl = r.lines.get(li);
@@ -1076,6 +1365,8 @@ final class LyricsStageView extends View {
             downRawX = ev.getRawX();
             downRawY = ev.getRawY();
             lastRawY = downRawY;
+            startedInSideMargin = ev.getX() < sideCloseMarginPx
+                    || ev.getX() > getWidth() - sideCloseMarginPx;
             fingerDown = true;
             draggingScroll = false;
             handingOffClose = false;
@@ -1110,13 +1401,17 @@ final class LyricsStageView extends View {
             lastRawY = ev.getRawY();
 
             if (!draggingScroll) {
-                if (dy > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.25f && scrollY <= 1.5f) {
+                boolean pullDown = dy > touchSlop && Math.abs(dy) > Math.abs(dx) * 1.15f;
+                if (pullDown && (startedInSideMargin || scrollY <= 1.5f)) {
                     handingOffClose = true;
                     if (savedDownEvent != null) {
                         listener.onTopPullCloseEvent(savedDownEvent);
                         recycleDownEvent();
                     }
                     return listener.onTopPullCloseEvent(ev);
+                }
+                if (startedInSideMargin) {
+                    return true; // боковые полосы только для закрытия, без скролла
                 }
                 if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx) * 0.85f) {
                     draggingScroll = true;
@@ -1151,6 +1446,7 @@ final class LyricsStageView extends View {
             if (draggingScroll) {
                 draggingScroll = false;
                 if (Math.abs(vy) > minFlingVel && maxScrollY > 0f) {
+                    wasFlinging = true;
                     scroller.fling(0, Math.round(scrollY), 0, -Math.round(vy),
                             0, 0, 0, Math.round(maxScrollY));
                 }
@@ -1161,8 +1457,11 @@ final class LyricsStageView extends View {
                 return true;
             }
 
+            boolean fromMargin = startedInSideMargin;
+            startedInSideMargin = false;
             if (action == MotionEvent.ACTION_UP) {
-                handleTap(ev.getY(), isSynced);
+                if (fromMargin) listener.onEmptyTap();
+                else handleTap(ev.getY(), isSynced);
             }
             return true;
         }

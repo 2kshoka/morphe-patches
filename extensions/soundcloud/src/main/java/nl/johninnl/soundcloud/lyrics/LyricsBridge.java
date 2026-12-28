@@ -29,6 +29,7 @@ public final class LyricsBridge {
     private static volatile long lastUpdateElapsedMs;
     private static volatile float playbackSpeed = 1.0f;
     private static volatile boolean isPlaying;
+    private static volatile long seekHoldUntilMs;
 
     private static volatile String metaTitle = "";
     private static volatile String metaArtist = "";
@@ -49,6 +50,11 @@ public final class LyricsBridge {
     public static void onLocalProgress(Object localPlayback, long positionMs, long durationMs) {
         if (localPlayback != null) {
             activeLocalPlayback = new WeakReference<>(localPlayback);
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now < seekHoldUntilMs && Math.abs(Math.max(0L, positionMs) - lastPositionMs) > 900L) {
+            if (durationMs > 0L) lastDurationMs = durationMs;
+            return;
         }
         lastPositionMs = Math.max(0L, positionMs);
         if (durationMs > 0L) lastDurationMs = durationMs;
@@ -95,8 +101,11 @@ public final class LyricsBridge {
             playbackSpeed = (sp > 0.1f && sp < 4.0f) ? sp : 1.0f;
             long pos = state.getPosition();
             if (pos >= 0L) {
-                lastPositionMs = pos;
-                lastUpdateElapsedMs = SystemClock.elapsedRealtime();
+                long now = SystemClock.elapsedRealtime();
+                if (now >= seekHoldUntilMs || Math.abs(pos - lastPositionMs) <= 900L) {
+                    lastPositionMs = pos;
+                    lastUpdateElapsedMs = now;
+                }
             }
         }
     }
@@ -124,6 +133,7 @@ public final class LyricsBridge {
         long clamped = Math.max(0L, positionMs);
         lastPositionMs = clamped;
         lastUpdateElapsedMs = SystemClock.elapsedRealtime();
+        seekHoldUntilMs = lastUpdateElapsedMs + 450L;
         try {
             Object local = activeLocalPlayback.get();
             if (local != null) {

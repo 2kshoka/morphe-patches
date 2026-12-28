@@ -20,17 +20,27 @@ public final class LyricsConfig {
     // Display & theme
     public static final String K_COVER_COLORS = "lyr_cover_colors";
     public static final String K_FONT_SIZE_SP = "lyr_font_size_sp";
+    public static final String K_LINE_GAP_DP = "lyr_line_gap_dp";
+    public static final String K_CONTAINER_HEIGHT_PCT = "lyr_container_height_pct";
     public static final String K_CENTER_ALIGN = "lyr_center_align";
     public static final String K_BG_BLUR_RADIUS = "lyr_bg_blur_radius";
     public static final String K_BG_DIM_ALPHA = "lyr_bg_dim_alpha";
 
-    // Animations (no provider branding in UI labels)
+    // Animations
     public static final String K_ANIM_SYLLABLE = "lyr_anim_syllable";
     public static final String K_ANIM_DYNAMIC_SPACING = "lyr_anim_dynamic_spacing";
     public static final String K_ANIM_WORD_LIFT_GLOW = "lyr_anim_word_lift_glow";
     public static final String K_ANIM_WAITING_DOTS = "lyr_anim_waiting_dots";
     public static final String K_ANIM_BLUR_INACTIVE = "lyr_anim_blur_inactive";
+    public static final String K_BLUR_STRENGTH_DP = "lyr_blur_strength_dp";
     public static final String K_ANIM_CASCADE_SCROLL = "lyr_anim_cascade_scroll";
+    public static final String K_ACTIVE_LINE_ANIM = "lyr_active_line_anim";
+
+    public static final int LINE_ANIM_OFF = 0;
+    public static final int LINE_ANIM_SWEEP = 1;
+    public static final int LINE_ANIM_SHIMMER = 2;
+    public static final int LINE_ANIM_WAVE = 3;
+    public static final int LINE_ANIM_BREATHE = 4;
     public static final String K_SHOW_DUETS_BG = "lyr_show_duets_bg";
     public static final String K_SHOW_CREDITS = "lyr_show_credits";
 
@@ -142,6 +152,8 @@ public final class LyricsConfig {
     public static final class Snapshot {
         public final boolean useCoverColors;
         public final float fontSizeSp;
+        public final float lineGapDp;
+        public final float containerHeightPct;
         public final boolean centerAlign;
         public final float bgBlurRadiusDp;
         public final float bgDimAlpha;
@@ -151,6 +163,7 @@ public final class LyricsConfig {
         public final boolean animWordLiftGlow;
         public final boolean animWaitingDots;
         public final boolean animBlurInactive;
+        public final float blurStrengthDp;
         public final boolean animCascadeScroll;
         public final boolean showDuetsBg;
         public final boolean showCredits;
@@ -168,11 +181,14 @@ public final class LyricsConfig {
         public final boolean roSkipOther;
 
         public final boolean preferBetterSync;
+        public final int activeLineAnim;
 
         Snapshot(SharedPreferences p) {
             if (p == null) {
                 useCoverColors = false;
                 fontSizeSp = 21f;
+                lineGapDp = 16f;
+                containerHeightPct = 100f;
                 centerAlign = false;
                 bgBlurRadiusDp = 44f;
                 bgDimAlpha = 0.60f;
@@ -182,6 +198,7 @@ public final class LyricsConfig {
                 animWordLiftGlow = true;
                 animWaitingDots = true;
                 animBlurInactive = true;
+                blurStrengthDp = 2.4f;
                 animCascadeScroll = true;
                 showDuetsBg = true;
                 showCredits = true;
@@ -195,14 +212,17 @@ public final class LyricsConfig {
                 roSkipJa = false;
                 roSkipKo = false;
                 roSkipZh = false;
-                roSkipCyr = true;
+                roSkipCyr = false;
                 roSkipOther = false;
 
                 preferBetterSync = true;
+                activeLineAnim = LINE_ANIM_SWEEP;
                 return;
             }
             useCoverColors = p.getBoolean(K_COVER_COLORS, false);
             fontSizeSp = clamp(p.getFloat(K_FONT_SIZE_SP, 21f), 15f, 30f);
+            lineGapDp = clamp(p.getFloat(K_LINE_GAP_DP, 16f), 6f, 34f);
+            containerHeightPct = clamp(p.getFloat(K_CONTAINER_HEIGHT_PCT, 100f), 45f, 100f);
             centerAlign = p.getBoolean(K_CENTER_ALIGN, false);
             bgBlurRadiusDp = clamp(p.getFloat(K_BG_BLUR_RADIUS, 44f), 0f, 70f);
             bgDimAlpha = clamp(p.getFloat(K_BG_DIM_ALPHA, 0.60f), 0.15f, 0.90f);
@@ -212,6 +232,7 @@ public final class LyricsConfig {
             animWordLiftGlow = p.getBoolean(K_ANIM_WORD_LIFT_GLOW, true);
             animWaitingDots = p.getBoolean(K_ANIM_WAITING_DOTS, true);
             animBlurInactive = p.getBoolean(K_ANIM_BLUR_INACTIVE, true);
+            blurStrengthDp = clamp(p.getFloat(K_BLUR_STRENGTH_DP, 2.4f), 0f, 6.0f);
             animCascadeScroll = p.getBoolean(K_ANIM_CASCADE_SCROLL, true);
             showDuetsBg = p.getBoolean(K_SHOW_DUETS_BG, true);
             showCredits = p.getBoolean(K_SHOW_CREDITS, true);
@@ -225,10 +246,11 @@ public final class LyricsConfig {
             roSkipJa = p.getBoolean(K_RO_SKIP_JA, false);
             roSkipKo = p.getBoolean(K_RO_SKIP_KO, false);
             roSkipZh = p.getBoolean(K_RO_SKIP_ZH, false);
-            roSkipCyr = p.getBoolean(K_RO_SKIP_CYR, true);
+            roSkipCyr = p.getBoolean(K_RO_SKIP_CYR, false);
             roSkipOther = p.getBoolean(K_RO_SKIP_OTHER, false);
 
             preferBetterSync = p.getBoolean(K_PREFER_BETTER_SYNC, true);
+            activeLineAnim = parseLineAnim(p.getString(K_ACTIVE_LINE_ANIM, ""));
         }
 
         public boolean shouldAutoRomanize(LyricsRomanizer.ScriptType script) {
@@ -331,6 +353,15 @@ public final class LyricsConfig {
 
     public static void resetSources() {
         saveSources(defaultSources());
+    }
+
+    private static int parseLineAnim(String raw) {
+        try {
+            int v = Integer.parseInt(raw);
+            return Math.max(LINE_ANIM_OFF, Math.min(LINE_ANIM_BREATHE, v));
+        } catch (NumberFormatException ignored) {
+            return LINE_ANIM_SWEEP;
+        }
     }
 
     private static float clamp(float v, float min, float max) {
