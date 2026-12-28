@@ -466,6 +466,28 @@
     <string name="morphe_lg_search_double_tap">Дабл-тап по поиску</string>
     <string name="morphe_lg_search_double_tap_sub">Сразу открывать клавиатуру при переходе в поиск</string>
 
+    <!-- strings-ru.xml -->
+<string name="morphe_lyrics_toast_copied">Скопировано</string>
+<string name="morphe_lyrics_toast_clip_empty">Буфер обмена пуст</string>
+<string name="morphe_footer_support">Поддержать</string>
+<string name="morphe_footer_feature">Предложить идею</string>
+<string name="morphe_footer_bug">Баг-репорт</string>
+<string name="morphe_support_title">Поддержать проект</string>
+<string name="morphe_support_body">Нравятся патчи? Любая поддержка помогает мне продолжать работу над обновлениями и новыми функциями.</string>
+<string name="morphe_support_star_gh">Звезда на GitHub</string>
+<string name="morphe_support_copy">Копировать</string>
+<string name="morphe_support_addr_copied">Адрес USDT скопирован</string>
+<string name="morphe_support_soon">Ссылка на донат скоро появится</string>
+<string name="morphe_lyrics_set_line_anim">Анимация текущей строки</string>
+<string name="morphe_lyrics_line_anim_off">Выкл</string>
+<string name="morphe_lyrics_line_anim_sweep">Мягкое заполнение</string>
+<string name="morphe_lyrics_line_anim_shimmer">Перелив</string>
+<string name="morphe_lyrics_line_anim_wave">Лёгкая волна</string>
+<string name="morphe_lyrics_line_anim_breathe">Дыхание</string>
+<string name="morphe_lyrics_set_line_gap">Межстрочный интервал</string>
+<string name="morphe_lyrics_set_container_h">Высота контейнера текста</string>
+<string name="morphe_lyrics_set_blur_strength">Сила размытия строк</string>
+
     <string name="abc_action_bar_home_description">На главную</string>
     <string name="abc_action_bar_up_description">Назад</string>
     <string name="abc_action_menu_overflow_description">Ещё</string>
