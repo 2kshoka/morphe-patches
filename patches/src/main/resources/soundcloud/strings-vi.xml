@@ -41,7 +41,6 @@
     <string name="morphe_lyrics_no_match">Không có kết quả cho \"%1$s\".</string>
     <string name="morphe_lyrics_btn_cancel">Huỷ</string>
     <string name="morphe_lyrics_dialog_edit_hint">Dán lời thường hoặc LRC ([00:12.34] câu hát)…</string>
-    <string name="morphe_lyrics_speed_sync">Đồng bộ Slowed / Speed Up</string>
     <string name="morphe_lyrics_dialog_edit_title">Chỉnh sửa lời bài hát</string>
     <string name="morphe_lyrics_dialog_enter_title">Nhập lời bài hát</string>
     <string name="morphe_lyrics_btn_save">Lưu</string>
