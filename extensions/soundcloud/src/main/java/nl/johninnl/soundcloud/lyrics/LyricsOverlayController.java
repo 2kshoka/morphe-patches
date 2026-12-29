@@ -2510,17 +2510,26 @@ public final class LyricsOverlayController {
         return tv;
     }
 
-    private void stampCurrentTimeIntoEditor(LyricsEditorEditText editor) {
+private void stampCurrentTimeIntoEditor(LyricsEditorEditText editor) {
         Editable ed = editor.getText();
         if (ed == null) return;
         String text = ed.toString();
         int len = text.length();
-        int sel = Math.max(0, Math.min(len, editor.getSelectionStart()));
+        if (len == 0) return;
 
-        int lineStart = text.lastIndexOf('\n', Math.max(0, sel - 1));
-        lineStart = lineStart < 0 ? 0 : lineStart + 1;
+        int sel = Math.max(0, Math.min(len, editor.getSelectionStart()));
+        int lineStart = (sel == 0) ? 0 : text.lastIndexOf('\n', sel - 1) + 1;
         int lineEnd = text.indexOf('\n', lineStart);
         if (lineEnd < 0) lineEnd = len;
+
+        // Skip empty / whitespace-only lines before stamping
+        while (lineStart < len && text.substring(lineStart, lineEnd).trim().isEmpty()) {
+            if (lineEnd >= len) return;
+            lineStart = lineEnd + 1;
+            lineEnd = text.indexOf('\n', lineStart);
+            if (lineEnd < 0) lineEnd = len;
+        }
+        if (text.substring(lineStart, lineEnd).trim().isEmpty()) return;
 
         long nowMs = Math.max(0L, LyricsBridge.getCurrentPositionMs());
         long mins = nowMs / 60_000L;
@@ -2532,20 +2541,30 @@ public final class LyricsOverlayController {
         Matcher existing = LINE_TS_PREFIX.matcher(para);
         int insertedEnd;
         if (existing.find()) {
-            ed.replace(lineStart, lineStart + existing.end(), tag.trim());
-            insertedEnd = lineStart + tag.trim().length();
+            String trimmedTag = tag.trim();
+            ed.replace(lineStart, lineStart + existing.end(), trimmedTag);
+            insertedEnd = lineStart + trimmedTag.length();
         } else {
             ed.insert(lineStart, tag);
             insertedEnd = lineEnd + tag.length();
         }
 
+        // Jump straight to the next non-empty line, skipping blank separators
         String updated = ed.toString();
-        int nextNl = updated.indexOf('\n', Math.min(insertedEnd, updated.length()));
-        if (nextNl >= 0 && nextNl + 1 <= updated.length()) {
-            editor.setSelection(nextNl + 1);
+        int uLen = updated.length();
+        int nextNl = updated.indexOf('\n', Math.min(insertedEnd, uLen));
+        while (nextNl >= 0 && nextNl + 1 <= uLen) {
+            int nStart = nextNl + 1;
+            int nEnd = updated.indexOf('\n', nStart);
+            if (nEnd < 0) nEnd = uLen;
+            if (!updated.substring(nStart, nEnd).trim().isEmpty()) {
+                editor.setSelection(nStart);
+                break;
+            }
+            nextNl = (nEnd < uLen) ? nEnd : -1;
         }
-    }
-
+}
+  
     private void retryFreshSearch() {
         if (boundTrack == null) return;
         LyricsCache.clearLyricsEntry(ctx, boundTrackKey);
