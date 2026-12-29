@@ -32,7 +32,6 @@ private const val PLAY_QUEUE_SHUFFLED = "Lcom/soundcloud/android/foundation/play
 private const val PLAY_QUEUE_ITEM = "Lcom/soundcloud/android/foundation/playqueue/PlayQueueItem;"
 private const val PLAY_QUEUE_TRACK = "Lcom/soundcloud/android/foundation/playqueue/PlayQueueItem\$Playable\$Track;"
 private const val REPEAT_MODE = "Lcom/soundcloud/android/foundation/domain/playqueue/RepeatMode;"
-private const val URN = "Lcom/soundcloud/android/foundation/domain/Urn;"
 private const val BEHAVIOR_RELAY = "Lcom/jakewharton/rxrelay3/BehaviorRelay;"
 
 private const val TRACK_PAGE_PRESENTER = "Lcom/soundcloud/android/playback/ui/TrackPagePresenter;"
@@ -107,7 +106,6 @@ private data class PlayQueueManagerMembers(
     val getCurrentItemName: String,
     val setRepeatModeName: String,
     val applyReorderedName: String,
-    val queueRelayField: FieldReference,
 )
 
 private fun BytecodePatchContext.resolveAndHookPlayQueueManager(): PlayQueueManagerMembers {
@@ -157,7 +155,6 @@ private fun BytecodePatchContext.resolveAndHookPlayQueueManager(): PlayQueueMana
         it.name == "<init>" && !AccessFlags.STATIC.isSet(it.accessFlags) && it.implementation != null
     } ?: throw PatchException("Could not find PlayQueueManager.<init>.")
 
-    // Locate the BehaviorRelay<PlayQueue> field initialized in <init>.
     val ctorInsns = ctor.instructions.toList()
     var queueRelayField: FieldReference? = null
     for ((idx, insn) in ctorInsns.withIndex()) {
@@ -185,7 +182,6 @@ private fun BytecodePatchContext.resolveAndHookPlayQueueManager(): PlayQueueMana
         throw PatchException("Could not locate PlayQueueManager queue BehaviorRelay field.")
     }
 
-    // Capture singleton PlayQueueManager instance after construction.
     val ctorRetIndices = ctor.instructions.withIndex()
         .filter { it.value.opcode == Opcode.RETURN_VOID }
         .map { it.index }
@@ -198,7 +194,6 @@ private fun BytecodePatchContext.resolveAndHookPlayQueueManager(): PlayQueueMana
         ctor.addInstructions(retIdx + 1, "return-void")
     }
 
-    // Notify UI whenever PlayQueueManager publishes a new PlayQueue to its queue relay.
     var acceptHooks = 0
     for (method in pqm.methods) {
         if (method.implementation == null || method.name == "<init>") continue
@@ -233,9 +228,7 @@ private fun BytecodePatchContext.resolveAndHookPlayQueueManager(): PlayQueueMana
                     }
                 }
             }
-            if (isQueueRelay) {
-                insertAfter.add(idx)
-            }
+            if (isQueueRelay) insertAfter.add(idx)
         }
         for (idx in insertAfter.sortedDescending()) {
             method.addInstructions(
@@ -255,7 +248,6 @@ private fun BytecodePatchContext.resolveAndHookPlayQueueManager(): PlayQueueMana
         getCurrentItemName = getCurrentItem.name,
         setRepeatModeName = setRepeatMode.name,
         applyReorderedName = applyReordered.name,
-        queueRelayField = queueRelayField,
     )
 }
 
@@ -336,7 +328,6 @@ private fun BytecodePatchContext.hookTrackPage(): Pair<String, String> {
             && m.parameters.any { it.type == CAST_DEP_FUNC }
     } ?: throw PatchException("Could not find TrackPageViewHolder.bind(...).")
 
-    // Locate the shareView field (the only View field receiving setTag(TrackUrn) in holder.bind).
     val hbInsns = holderBind.instructions.toList()
     var shareFieldName: String? = null
     for ((idx, insn) in hbInsns.withIndex()) {
@@ -403,7 +394,7 @@ private fun BytecodePatchContext.hookTrackPage(): Pair<String, String> {
 @Suppress("unused")
 val playerQueueControlsPatch = bytecodePatch(
     name = "Player queue controls",
-    description = "Replaces the Share button in the player action bar with a single animated button cycling through Repeat Queue, Repeat One, and Shuffle. Automatically enables Repeat One when a queue contains a single track.",
+    description = "Replaces the Share button in the player action bar with a single animated white button cycling through Repeat Queue, Repeat Track, and Shuffle.",
     default = false,
 ) {
     compatibleWith(soundcloud)
@@ -418,20 +409,6 @@ val playerQueueControlsPatch = bytecodePatch(
         description = "Automatically switch to Repeat One when the play queue contains only one track.",
     )
 
-    val useAccentColorOption = booleanOption(
-        key = "useAccentColor",
-        default = true,
-        title = "Use orange active highlight",
-        description = "Highlight active repeat and shuffle modes with SoundCloud's accent color instead of white.",
-    )
-
-    val showIndicatorDotOption = booleanOption(
-        key = "showIndicatorDot",
-        default = true,
-        title = "Show active indicator dot",
-        description = "Display a subtle dot beneath the button when repeat or shuffle is active.",
-    )
-
     val hapticFeedbackOption = booleanOption(
         key = "hapticFeedback",
         default = true,
@@ -441,8 +418,6 @@ val playerQueueControlsPatch = bytecodePatch(
 
     execute {
         val autoRepeatSingle = autoRepeatSingleTrackOption.value ?: true
-        val useAccent = useAccentColorOption.value ?: true
-        val showDot = showIndicatorDotOption.value ?: true
         val haptics = hapticFeedbackOption.value ?: true
 
         val managerCls = mutableClassDefBy(QUEUE_CONTROLS_MANAGER)
@@ -452,8 +427,6 @@ val playerQueueControlsPatch = bytecodePatch(
 
         managerCls.replaceQueueStub("isEnabled", emptyList(), "Z", 1, "const/4 v0, 0x1\nreturn v0")
         managerCls.replaceQueueStub("autoRepeatSingleTrack", emptyList(), "Z", 1, "const/4 v0, ${if (autoRepeatSingle) "0x1" else "0x0"}\nreturn v0")
-        managerCls.replaceQueueStub("useAccentColor", emptyList(), "Z", 1, "const/4 v0, ${if (useAccent) "0x1" else "0x0"}\nreturn v0")
-        managerCls.replaceQueueStub("showIndicatorDot", emptyList(), "Z", 1, "const/4 v0, ${if (showDot) "0x1" else "0x0"}\nreturn v0")
         managerCls.replaceQueueStub("hapticFeedback", emptyList(), "Z", 1, "const/4 v0, ${if (haptics) "0x1" else "0x0"}\nreturn v0")
 
         managerCls.replaceQueueStub(
@@ -566,29 +539,6 @@ val playerQueueControlsPatch = bytecodePatch(
                 :ret_false
                 const/4 v0, 0x0
                 return v0
-            """,
-        )
-
-        managerCls.replaceQueueStub(
-            name = "getCurrentTrackKey",
-            params = listOf("Ljava/lang/Object;"),
-            returnType = "Ljava/lang/String;",
-            registerCount = 3,
-            bodySmali = """
-                if-eqz p0, :ret_null
-                check-cast p0, $PLAY_QUEUE_MANAGER
-                invoke-virtual {p0}, $PLAY_QUEUE_MANAGER->${pqmMembers.getCurrentItemName}()$PLAY_QUEUE_ITEM
-                move-result-object v0
-                if-eqz v0, :ret_null
-                invoke-virtual {v0}, $PLAY_QUEUE_ITEM->getUrn()$URN
-                move-result-object v0
-                if-eqz v0, :ret_null
-                invoke-virtual {v0}, Ljava/lang/Object;->toString()Ljava/lang/String;
-                move-result-object v0
-                return-object v0
-                :ret_null
-                const/4 v0, 0x0
-                return-object v0
             """,
         )
 
