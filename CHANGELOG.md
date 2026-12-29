@@ -1,3 +1,9 @@
+## [1.12.1-dev.9](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.8...v1.12.1-dev.9) (2026-12-29)
+
+### 🐛 Bug Fixes
+
+* lyrics overlay, interface bugs, add logs ([c812553](https://github.com/2kshoka/morphe-patches/commit/c81255350da0b69246da3edfbbd66d33486b4df5))
+
 ## [1.12.1-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.7...v1.12.1-dev.8) (2026-12-29)
 
 ### 🐛 Bug Fixes
