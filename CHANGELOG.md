@@ -1,3 +1,9 @@
+## [1.12.1-dev.8](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.7...v1.12.1-dev.8) (2026-12-29)
+
+### 🐛 Bug Fixes
+
+* lyrics and footer ([4c1188b](https://github.com/2kshoka/morphe-patches/commit/4c1188b0c0578b08eb11336de5331f13f5ec69d7))
+
 ## [1.12.1-dev.7](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.6...v1.12.1-dev.7) (2026-12-29)
 
 ### 🐛 Bug Fixes
