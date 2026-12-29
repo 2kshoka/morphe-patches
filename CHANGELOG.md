@@ -1,3 +1,9 @@
+## [1.12.1-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.10...v1.12.1-dev.11) (2026-12-29)
+
+### 🐛 Bug Fixes
+
+* queue controls and empty stroke in lyrics edit ([b6d49c3](https://github.com/2kshoka/morphe-patches/commit/b6d49c31def14087d0a1bf92abed700aa58ba829))
+
 ## [1.12.1-dev.10](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.9...v1.12.1-dev.10) (2026-12-29)
 
 ### 🐛 Bug Fixes
