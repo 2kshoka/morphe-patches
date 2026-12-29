@@ -180,10 +180,10 @@
     <string name="morphe_audio_export_not_cached">Bài hát chưa được tải hết. Vui lòng đợi tải xong.</string>
     <string name="morphe_audio_export_incomplete_hls">Bài hát chưa tải xong (%1$d%%, %2$d/%3$d). Hãy nghe hết hoặc đợi tải hoàn tất.</string>
     <string name="morphe_audio_export_incomplete_prog">Bài hát chưa tải xong (%1$d%%). Vui lòng đợi tải hoàn tất.</string>
-      <string name="morphe_audio_manual_crossfade">Crossfade khi chuyển bài thủ công</string>
+    <string name="morphe_audio_manual_crossfade">Crossfade khi chuyển bài thủ công</string>
     <string name="morphe_audio_seamless_transition">Chuyển bài liền mạch</string>
     <string name="morphe_audio_seamless_transition_sub">Tải trước bài tiếp theo, bỏ khoảng lặng và cân bằng âm lượng</string>
-  <string name="morphe_settings_title">Cài đặt bản vá</string>
+    <string name="morphe_settings_title">Cài đặt bản vá</string>
     <string name="morphe_settings_empty">Không có bản vá nào có thể tùy chỉnh trong bản dựng này.</string>
     <string name="morphe_viz_title">Hiệu ứng âm thanh</string>
     <string name="morphe_viz_subtitle">Hình dạng, màu sắc, phát sáng, nhịp đập &amp; DSP</string>
@@ -374,7 +374,7 @@
     <string name="morphe_lg_zalgo_filter_sub">Xóa ký tự kết hợp gây lỗi trong tiêu đề</string>
     <string name="morphe_lg_haptics">Phản hồi rung</string>
 
-    <string name="morphe_lyrics_title">Lời bài hát</string>
+<string name="morphe_lyrics_title">Lời bài hát</string>
 <string name="morphe_lyrics_subtitle">Hiệu ứng, nguồn lời, phiên âm và bộ nhớ đệm</string>
 <string name="morphe_lyrics_set_cover_colors">Màu nhấn từ ảnh bìa</string>
 <string name="morphe_lyrics_set_cover_colors_sub">Lấy màu nổi bật từ ảnh bìa bài hát thay vì giao diện</string>
