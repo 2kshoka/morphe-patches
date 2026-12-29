@@ -1142,8 +1142,6 @@ public final class LiquidGlassTabBar {
         private boolean miniThresholdCrossed = false;
         private boolean miniHoldCompressed = false;
         private ValueAnimator miniBounceAnim;
-        private TextView toastPillView;
-        private final Runnable toastHideRunnable = this::hideMiniToast;
 
         private final Runnable miniHoldScaleRunnable = new Runnable() {
             @Override
@@ -1308,81 +1306,6 @@ public final class LiquidGlassTabBar {
             return root instanceof ViewGroup ? (ViewGroup) root : null;
         }
 
-        private void showMiniToast(View page) {
-            ViewGroup host = getOverlayHost();
-            if (host == null) return;
-            Context ctx = host.getContext();
-            String msg = "Play next";
-            try {
-                int id = ctx.getResources().getIdentifier("menu_play_first", "string", ctx.getPackageName());
-                if (id != 0) {
-                    String s = ctx.getResources().getString(id);
-                    if (s != null && !s.isEmpty()) msg = s;
-                }
-            } catch (Throwable ignored) {}
-
-            boolean dark = isDarkTheme();
-            if (toastPillView == null) {
-                toastPillView = new TextView(ctx);
-                toastPillView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-                toastPillView.setTypeface(Typeface.DEFAULT_BOLD);
-                toastPillView.setGravity(Gravity.CENTER);
-                toastPillView.setPadding(dp(14f), dp(7f), dp(14f), dp(7f));
-                toastPillView.setElevation(dpf(64f));
-                toastPillView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                toastPillView.setVisibility(View.GONE);
-            }
-            if (toastPillView.getParent() != host) {
-                if (toastPillView.getParent() instanceof ViewGroup) {
-                    ((ViewGroup) toastPillView.getParent()).removeView(toastPillView);
-                }
-                host.addView(toastPillView, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            }
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dpf(18f));
-            bg.setColor(dark ? 0xE61A1A20 : 0xF2F5F7FC);
-            LiquidGlassConfig.Snapshot lg = LiquidGlassConfig.get();
-            bg.setStroke(dp(1f), WidgetPaletteExtractor.withAlpha(
-                    lg.accentControls ? MorpheSettingsMenu.resolveAccentColor(ctx) : 0xFFFF5500, 0xB3));
-            toastPillView.setBackground(bg);
-            toastPillView.setTextColor(dark ? 0xFFFFFFFF : 0xFF14161C);
-            toastPillView.setText(msg);
-            toastPillView.measure(
-                    View.MeasureSpec.makeMeasureSpec(host.getWidth(), View.MeasureSpec.AT_MOST),
-                    View.MeasureSpec.makeMeasureSpec(host.getHeight(), View.MeasureSpec.AT_MOST));
-            int tw = toastPillView.getMeasuredWidth();
-            int th = toastPillView.getMeasuredHeight();
-
-            page.getLocationOnScreen(tmpLocMini);
-            host.getLocationOnScreen(tmpLoc2);
-            float cx = (tmpLocMini[0] - tmpLoc2[0]) + page.getWidth() * 0.5f;
-            float topY = (tmpLocMini[1] - tmpLoc2[1]) - page.getTranslationY();
-            toastPillView.setX(Math.max(dpf(12f), Math.min(host.getWidth() - tw - dpf(12f), cx - tw * 0.5f)));
-            toastPillView.setY(topY - th - dpf(10f));
-
-            bar.removeCallbacks(toastHideRunnable);
-            toastPillView.animate().cancel();
-            toastPillView.setVisibility(View.VISIBLE);
-            toastPillView.setAlpha(0f);
-            toastPillView.setScaleX(0.75f);
-            toastPillView.setScaleY(0.75f);
-            toastPillView.setTranslationY(dpf(10f));
-            toastPillView.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
-                    .setDuration(240L).setInterpolator(new OvershootInterpolator(2.0f)).start();
-            bar.postDelayed(toastHideRunnable, 1250L);
-        }
-
-        private void hideMiniToast() {
-            if (toastPillView == null || toastPillView.getVisibility() != View.VISIBLE) return;
-            toastPillView.animate().cancel();
-            toastPillView.animate().alpha(0f).scaleX(0.88f).scaleY(0.88f)
-                    .translationY(dpf(6f)).setDuration(200L)
-                    .withEndAction(() -> {
-                        if (toastPillView != null) toastPillView.setVisibility(View.GONE);
-                    }).start();
-        }
-
         private void animateMiniPopBounce(final View page) {
             if (miniBounceAnim != null) miniBounceAnim.cancel();
             page.animate().cancel();
@@ -1473,13 +1396,6 @@ public final class LiquidGlassTabBar {
                 }
                 p = vg.getParent();
                 hops++;
-            }
-        }
-
-        private void detachMiniGestureOverlays() {
-            bar.removeCallbacks(toastHideRunnable);
-            if (toastPillView != null && toastPillView.getParent() instanceof ViewGroup) {
-                ((ViewGroup) toastPillView.getParent()).removeView(toastPillView);
             }
         }
 
@@ -1631,7 +1547,6 @@ public final class LiquidGlassTabBar {
                                     ? HapticFeedbackConstants.CONFIRM
                                     : HapticFeedbackConstants.VIRTUAL_KEY);
                             animateMiniSwipeBounceBack(page, true);
-                            showMiniToast(page);
                         } else {
                             performHaptic(page, Build.VERSION.SDK_INT >= 30
                                     ? HapticFeedbackConstants.REJECT
@@ -1857,7 +1772,6 @@ public final class LiquidGlassTabBar {
                         cancelMiniGestureTimers();
                         clearLastDownEv();
                         resetMiniTransform(miniGesturePage);
-                        detachMiniGestureOverlays();
                         setLensOverflow(false);
                         directBarCapture = false;
                         try { bar.getOverlay().remove(fgDrawable); } catch (Throwable ignored) {}
@@ -1909,7 +1823,6 @@ public final class LiquidGlassTabBar {
             cancelMiniGestureTimers();
             clearLastDownEv();
             resetMiniTransform(miniGesturePage);
-            detachMiniGestureOverlays();
             setLensOverflow(false);
             try {
                 bar.removeOnAttachStateChangeListener(this);
@@ -1973,7 +1886,6 @@ public final class LiquidGlassTabBar {
             cancelMiniGestureTimers();
             clearLastDownEv();
             resetMiniTransform(miniGesturePage);
-            detachMiniGestureOverlays();
             try {
                 if (registeredObserver != null && registeredObserver.isAlive()) {
                     registeredObserver.removeOnPreDrawListener(this);
@@ -3416,7 +3328,6 @@ public final class LiquidGlassTabBar {
             for (int i = 0; i < vg.getChildCount(); i++) {
                 View child = vg.getChildAt(i);
                 if (child == bar || child == miniPlayerSheet || child == miniPlayerPill
-                        || child == toastPillView
                         || child.getVisibility() != View.VISIBLE || miniDrawables.containsKey(child) || vg == miniPager) continue;
                 float alpha = child.getAlpha();
                 if (alpha <= 0f || isScrim(child, rootW, rootH)) continue;

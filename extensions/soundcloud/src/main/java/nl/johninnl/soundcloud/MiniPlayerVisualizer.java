@@ -37,6 +37,14 @@ final class MiniPlayerVisualizer {
     private final float[] idleBuf = new float[RealtimeAudioAnalyzer.MAX_BARS];
 
     private final float[] gravXY = new float[]{0f, 0f}; // [x: -1..1, y: 0=bottom..1=top]
+    private final float[] gravCornerX = new float[4];
+    private final float[] gravCornerY = new float[4];
+    private final float[] gravCornerD = new float[4];
+    private float gravFill = 0.44f;
+    private float lastGravNx = 0f;
+    private float lastGravNy = 1f;
+    private Shader gravUnitShader;
+    private int gravUnitShaderHash;
     private boolean gravityWasActive;
 
     private final int[] pal2 = new int[2];
@@ -302,6 +310,18 @@ final class MiniPlayerVisualizer {
             GravityTiltHelper.sample(page != null ? page.getContext() : null,
                     cfg.gravityInvert, dtSec, gravXY);
             gravityWasActive = true;
+            float dx = gravXY[0];
+            float dy = 1f - 2f * gravXY[1];
+            float len = (float) Math.hypot(dx, dy);
+            if (len > 0.10f) {
+                lastGravNx = dx / len;
+                lastGravNy = dy / len;
+            }
+            float sum = 0f;
+            for (int i = 0; i < n; i++) sum += bars[i];
+            float mean = sum / Math.max(1, n);
+            float targetFill = clampRange(0.32f + mean * 0.28f, 0.30f, 0.62f);
+            gravFill += (targetFill - gravFill) * (float) (1.0 - Math.exp(-dtSec / 0.10));
         } else if (gravityWasActive) {
             GravityTiltHelper.unregister();
             gravityWasActive = false;
@@ -312,8 +332,17 @@ final class MiniPlayerVisualizer {
             wavePaint.setShader(null);
             wavePaint.clearShadowLayer();
         } else {
-            updateShader(cfg, rect, dir, maxHPx, activePal, palHash, nowNanos / 1e9);
-            wavePaint.setShader(cachedShader);
+            if (isGravity && isWaveShape && cfg.gradOrient == VisualizerConfig.GRAD_BY_LEVEL) {
+                if (gravUnitShader == null || gravUnitShaderHash != palHash) {
+                    gravUnitShader = new LinearGradient(
+                            0f, 0f, 0f, -1f, activePal, null, Shader.TileMode.CLAMP);
+                    gravUnitShaderHash = palHash;
+                }
+                wavePaint.setShader(gravUnitShader);
+            } else {
+                updateShader(cfg, rect, dir, maxHPx, activePal, palHash, nowNanos / 1e9);
+                wavePaint.setShader(cachedShader);
+            }
             wavePaint.setColor(Color.WHITE);
             wavePaint.setAlpha(Math.max(0, Math.min(255, Math.round(255f * renderEnv))));
             if (drawBloom && !cfg.bloomWhite) {
@@ -383,10 +412,8 @@ final class MiniPlayerVisualizer {
                 } else {
                     peakPaint.clearShadowLayer();
                 }
-                if (!isGravity || gravXY[1] < 0.85f) {
-                    canvas.drawPath(peakPath, peakPaint);
-                }
-                if (dir == VisualizerConfig.DIR_CENTER_IN || (isGravity && gravXY[1] > 0.15f)) {
+                canvas.drawPath(peakPath, peakPaint);
+                if (!isGravity && dir == VisualizerConfig.DIR_CENTER_IN) {
                     canvas.drawPath(peakPathMirror, peakPaint);
                 }
             }
@@ -423,6 +450,7 @@ final class MiniPlayerVisualizer {
         if (shape == VisualizerConfig.SHAPE_WAVE || shape == VisualizerConfig.SHAPE_FILLED_WAVE) {
             if (dir == VisualizerConfig.DIR_GRAVITY) {
                 drawGravityWave(canvas, paint, colorPass, shape == VisualizerConfig.SHAPE_FILLED_WAVE,
+                        cfg.gradOrient == VisualizerConfig.GRAD_BY_LEVEL,
                         n, rect, minHPx, spanHPx, density);
                 return;
             }
@@ -641,105 +669,178 @@ final class MiniPlayerVisualizer {
         }
     }
 
-    /** Liquid-like wave: flows vertically with gravity and sloshes sideways on tilt. */
+    /**
+     * 2D water inside the capsule: the rectangle is cut by a waterline perpendicular to gravity,
+     * with a constant liquid area at any angle. No per-frame allocations.
+     */
     private void drawGravityWave(Canvas canvas, Paint paint, boolean colorPass, boolean filled,
-                                 int n, RectF rect, float minHPx, float spanHPx, float density) {
+                                 boolean rotateGradByLevel, int n, RectF rect,
+                                 float minHPx, float spanHPx, float density) {
+        float left = rect.left;
         float top = rect.top;
+        float right = rect.right;
         float bottom = rect.bottom;
-        float gx = gravXY[0];
-        float gy = gravXY[1];
-        float startX = rect.left;
-        float endX = rect.right;
-        float stepX = n > 1 ? (endX - startX) / (n - 1) : (endX - startX);
-        float sloshAmp = rect.height() * 0.72f;
+        float w = right - left;
+        float h = bottom - top;
+        if (w <= 1f || h <= 1f) return;
 
-        wavePath.reset();
-        if (!filled) wavePathMirror.reset();
-        if (colorPass) {
-            peakPath.reset();
-            peakPathMirror.reset();
+        float nx = lastGravNx;
+        float ny = lastGravNy;
+        // Outward normal pointing from water into air
+        float outX = -nx;
+        float outY = -ny;
+
+        // Corners clockwise (Y-down): TL, TR, BR, BL
+        gravCornerX[0] = left;  gravCornerY[0] = top;
+        gravCornerX[1] = right; gravCornerY[1] = top;
+        gravCornerX[2] = right; gravCornerY[2] = bottom;
+        gravCornerX[3] = left;  gravCornerY[3] = bottom;
+
+        float minD = Float.MAX_VALUE;
+        for (int k = 0; k < 4; k++) {
+            float d = nx * gravCornerX[k] + ny * gravCornerY[k];
+            gravCornerD[k] = d;
+            if (d < minD) minD = d;
         }
 
-        float prevX = startX, prevTopY = bottom, prevBotY = bottom;
-        float prevPTopY = bottom, prevPBotY = bottom;
+        // Closed-form constant-volume waterline: underwater is (nx*x + ny*y >= c)
+        float a = Math.abs(nx) * w;
+        float b = Math.abs(ny) * h;
+        float s = Math.min(a, b);
+        float l = Math.max(a, b);
+        float air = clampRange(1f - gravFill, 0.05f, 0.95f);
+        float t;
+        if (s < 0.0001f) {
+            t = air * l;
+        } else {
+            float a1 = s / (2f * l);
+            if (air <= a1) {
+                t = (float) Math.sqrt(2f * air * s * l);
+            } else if (air <= 1f - a1) {
+                t = (air * 2f * l + s) * 0.5f;
+            } else {
+                t = (s + l) - (float) Math.sqrt(2f * (1f - air) * s * l);
+            }
+        }
+        float c = minD + t;
+
+        boolean foundExit = false;
+        boolean foundEnter = false;
+        float p0x = 0f, p0y = 0f; // liquid -> air: start of the free surface
+        float p1x = 0f, p1y = 0f; // air -> liquid: end of the free surface
+        int enterNextIdx = 0;
+
+        for (int k = 0; k < 4; k++) {
+            int kn = (k + 1) & 3;
+            float dA = gravCornerD[k] - c;
+            float dB = gravCornerD[kn] - c;
+            boolean inA = dA >= 0f;
+            boolean inB = dB >= 0f;
+            if (inA == inB) continue;
+            float denom = dB - dA;
+            float frac = Math.abs(denom) > 1e-6f ? (-dA / denom) : 0.5f;
+            float ix = gravCornerX[k] + frac * (gravCornerX[kn] - gravCornerX[k]);
+            float iy = gravCornerY[k] + frac * (gravCornerY[kn] - gravCornerY[k]);
+            if (inA) {
+                p0x = ix;
+                p0y = iy;
+                foundExit = true;
+            } else {
+                p1x = ix;
+                p1y = iy;
+                enterNextIdx = kn;
+                foundEnter = true;
+            }
+        }
+
+        if (!foundExit || !foundEnter) return;
+
+        // Ripples oscillate around the waterline without collapsing it
+        float meanBar = 0f;
+        for (int i = 0; i < n; i++) meanBar += bars[i];
+        meanBar /= Math.max(1, n);
+
+        float rippleAmp = Math.min(h, minHPx + spanHPx) * 0.72f;
+        boolean reverseBars = p0x > p1x + 1f;
+
+        // Turn the By-Volume gradient perpendicular to the surface (one cached unit shader)
+        if (colorPass && rotateGradByLevel && gravUnitShader != null) {
+            float midPx = (p0x + p1x) * 0.5f;
+            float midPy = (p0y + p1y) * 0.5f;
+            float maxD = 0f;
+            for (int k = 0; k < 4; k++) {
+                maxD = Math.max(maxD, gravCornerD[k] - c);
+            }
+            float deepOffset = Math.max(12f * density, maxD);
+            float gradLen = Math.max(16f * density, deepOffset + rippleAmp * 0.55f);
+            float deg = (float) Math.toDegrees(Math.atan2(-nx, ny));
+            gradMatrix.reset();
+            gradMatrix.postScale(1f, gradLen);
+            gradMatrix.postRotate(deg);
+            gradMatrix.postTranslate(midPx + nx * deepOffset, midPy + ny * deepOffset);
+            gravUnitShader.setLocalMatrix(gradMatrix);
+            paint.setShader(gravUnitShader); // re-attach so the new matrix is picked up
+        }
+
+        wavePath.reset();
+        if (colorPass) peakPath.reset();
+
+        float surfDx = p1x - p0x;
+        float surfDy = p1y - p0y;
+        float prevX = p0x, prevY = p0y;
+        float prevPX = p0x, prevPY = p0y;
 
         for (int i = 0; i < n; i++) {
             float u = n > 1 ? (float) i / (n - 1) : 0.5f;
-            float x = (i == n - 1) ? endX : (startX + i * stepX);
-            float pool = gravityPool(gx, u);
-            float slosh = gx * (u - 0.5f) * sloshAmp;
+            int bIdx = reverseBars ? (n - 1 - i) : i;
+            float bx = p0x + u * surfDx;
+            float by = p0y + u * surfDy;
 
-            float h = Math.min(rect.height(), (minHPx + bars[i] * spanHPx) * pool);
-            float topY = clampRange((bottom - h) * (1f - gy) + top * gy - (1f - gy) * slosh, top, bottom);
-            float botY = clampRange(bottom * (1f - gy) + (top + h) * gy + gy * slosh, top, bottom);
+            float bVal = bars[bIdx];
+            float pVal = peaks[bIdx];
+            float disp = (bVal - meanBar) * rippleAmp * 1.15f + (bVal * 0.25f) * rippleAmp;
+            float pDisp = Math.max(disp,
+                    (pVal - meanBar) * rippleAmp * 1.15f + (pVal * 0.25f) * rippleAmp);
 
-            float ph = Math.min(rect.height(), (minHPx + peaks[i] * spanHPx) * pool);
-            float pTopY = clampRange((bottom - ph) * (1f - gy) + top * gy - (1f - gy) * slosh, top, bottom);
-            float pBotY = clampRange(bottom * (1f - gy) + (top + ph) * gy + gy * slosh, top, bottom);
+            float rx = bx + outX * disp;
+            float ry = by + outY * disp;
+            float prx = bx + outX * pDisp;
+            float pry = by + outY * pDisp;
 
             if (i == 0) {
-                wavePath.moveTo(x, topY);
-                if (!filled) wavePathMirror.moveTo(x, botY);
-                if (colorPass) {
-                    peakPath.moveTo(x, pTopY);
-                    peakPathMirror.moveTo(x, pBotY);
-                }
+                wavePath.moveTo(rx, ry);
+                if (colorPass) peakPath.moveTo(prx, pry);
             } else if (i == n - 1) {
-                wavePath.quadTo(prevX, prevTopY, x, topY);
-                if (!filled) wavePathMirror.quadTo(prevX, prevBotY, x, botY);
-                if (colorPass) {
-                    peakPath.quadTo(prevX, prevPTopY, x, pTopY);
-                    peakPathMirror.quadTo(prevX, prevPBotY, x, pBotY);
-                }
+                wavePath.quadTo(prevX, prevY, rx, ry);
+                if (colorPass) peakPath.quadTo(prevPX, prevPY, prx, pry);
             } else {
-                float mx = (prevX + x) * 0.5f;
-                wavePath.quadTo(prevX, prevTopY, mx, (prevTopY + topY) * 0.5f);
-                if (!filled) wavePathMirror.quadTo(prevX, prevBotY, mx, (prevBotY + botY) * 0.5f);
+                wavePath.quadTo(prevX, prevY, (prevX + rx) * 0.5f, (prevY + ry) * 0.5f);
                 if (colorPass) {
-                    peakPath.quadTo(prevX, prevPTopY, mx, (prevPTopY + pTopY) * 0.5f);
-                    peakPathMirror.quadTo(prevX, prevPBotY, mx, (prevPBotY + pBotY) * 0.5f);
+                    peakPath.quadTo(prevPX, prevPY, (prevPX + prx) * 0.5f, (prevPY + pry) * 0.5f);
                 }
             }
-            prevX = x;
-            prevTopY = topY;
-            prevBotY = botY;
-            prevPTopY = pTopY;
-            prevPBotY = pBotY;
+            prevX = rx;
+            prevY = ry;
+            prevPX = prx;
+            prevPY = pry;
         }
 
         if (filled) {
-            float bPrevX = endX;
-            float bPrevY = prevBotY;
-            wavePath.lineTo(bPrevX, bPrevY);
-            for (int i = n - 2; i >= 0; i--) {
-                float u = (float) i / (n - 1);
-                float x = (i == 0) ? startX : (startX + i * stepX);
-                float h = Math.min(rect.height(), (minHPx + bars[i] * spanHPx) * gravityPool(gx, u));
-                float slosh = gx * (u - 0.5f) * sloshAmp;
-                float by = clampRange(bottom * (1f - gy) + (top + h) * gy + gy * slosh, top, bottom);
-                if (i == 0) {
-                    wavePath.quadTo(bPrevX, bPrevY, x, by);
-                } else {
-                    float mx = (bPrevX + x) * 0.5f;
-                    wavePath.quadTo(bPrevX, bPrevY, mx, (bPrevY + by) * 0.5f);
-                }
-                bPrevX = x;
-                bPrevY = by;
+            wavePath.lineTo(p1x, p1y);
+            for (int step = 0; step < 4; step++) {
+                int idx = (enterNextIdx + step) & 3;
+                if (gravCornerD[idx] - c < 0f) break;
+                wavePath.lineTo(gravCornerX[idx], gravCornerY[idx]);
             }
+            wavePath.lineTo(p0x, p0y);
             wavePath.close();
             paint.setStyle(Paint.Style.FILL);
             canvas.drawPath(wavePath, paint);
         } else {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1f, 2f * density));
-            if (gy < 0.85f) canvas.drawPath(wavePath, paint);
-            if (gy > 0.15f) canvas.drawPath(wavePathMirror, paint);
+            canvas.drawPath(wavePath, paint);
         }
-    }
-
-    /** More liquid gathers on the lower side of a tilted capsule. */
-    private static float gravityPool(float gx, float u) {
-        return Math.max(0.35f, Math.min(1.65f, 1f + gx * (u - 0.5f) * 0.65f));
     }
 
     private static float clampRange(float v, float min, float max) {

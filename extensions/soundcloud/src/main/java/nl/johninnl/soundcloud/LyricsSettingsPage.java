@@ -117,7 +117,12 @@ final class LyricsSettingsPage {
                 null,
                 20f, 85f, 5f, 15f, 90f,
                 cfg.bgDimAlpha * 100f, "%.0f%%",
-                v -> MorphePrefs.putFloat(LyricsConfig.K_BG_DIM_ALPHA, v / 100f), false);
+                v -> MorphePrefs.putFloat(LyricsConfig.K_BG_DIM_ALPHA, v / 100f), true);
+        host.addSwitchRow(dispCard, LyricsConfig.K_SHOW_TIME_UNDER_WAVE,
+                s("morphe_lyrics_set_time_under_wave", "Show time under waveform"),
+                s("morphe_lyrics_set_time_under_wave_sub", "Display playback timer below the waveform while lyrics are open"),
+                cfg.showTimeUnderWave,
+                on -> MorphePrefs.putBoolean(LyricsConfig.K_SHOW_TIME_UNDER_WAVE, on), false);
         list.addView(dispCard);
         if (animateCards) host.staggerAppear(dispCard, idx++);
 
@@ -299,11 +304,45 @@ final class LyricsSettingsPage {
         list.addView(cacheCard);
         if (animateCards) host.staggerAppear(cacheCard, idx);
 
+        // ── Reset Settings (keeps cache) ──
+        LinearLayout resetCard = host.makeCard();
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.topMargin = host.dp(10);
+        rLp.bottomMargin = host.dp(4);
+        resetCard.setLayoutParams(rLp);
+        host.addNavRow(resetCard,
+                s("morphe_lyrics_reset_defaults", "Reset settings to defaults"),
+                s("morphe_lyrics_reset_defaults_sub", "Removes custom API sources. Cached lyrics are kept."),
+                this::confirmResetSettings, false);
+        list.addView(resetCard);
+        if (animateCards) host.staggerAppear(resetCard, idx + 1);
+
         refreshCacheStatsAsync();
 
         if (preserveScroll) {
             scroll.post(() -> scroll.scrollTo(0, savedY));
         }
+    }
+
+    private void confirmResetSettings() {
+        TextView msg = new TextView(ctx);
+        msg.setText(s("morphe_lyrics_reset_confirm",
+                "Reset all lyrics settings and remove custom API sources? Your cached and edited lyrics will not be deleted."));
+        msg.setTextColor(host.subInk);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        msg.setGravity(Gravity.CENTER);
+        msg.setPadding(host.dp(20), host.dp(16), host.dp(20), host.dp(16));
+
+        host.createCenteredDialog(
+                s("morphe_lyrics_reset_defaults", "Reset settings to defaults"),
+                msg,
+                () -> {
+                    LyricsConfig.resetToDefaults();
+                    host.toast(s("morphe_lyrics_toast_reset", "Lyrics settings reset"));
+                    rebuildSections(false, true);
+                },
+                s("morphe_viz_preset_apply", "Apply")).show();
     }
 
     // ── Source Row & Editor ─────────────────────────────────────────────────
