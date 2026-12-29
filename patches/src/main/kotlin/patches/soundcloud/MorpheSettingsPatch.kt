@@ -268,6 +268,8 @@ private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_support_copy" to "Copy",
     "morphe_support_addr_copied" to "USDT address copied",
     "morphe_support_soon" to "Donation link will be added soon",
+    "morphe_support_donate" to "Donate",
+    "morphe_support_donate_sub" to "Visa · Mastercard · PayPal",
     "morphe_lyrics_set_anim_blur" to "Depth blur",
     "morphe_lyrics_set_anim_blur_sub" to "Softly blur distant lines (Android 12+)",
     "morphe_lyrics_set_anim_cascade" to "Cascade scroll",
