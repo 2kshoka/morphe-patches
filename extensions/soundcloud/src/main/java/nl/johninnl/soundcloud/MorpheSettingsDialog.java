@@ -333,7 +333,7 @@ final class MorpheSettingsDialog {
                 sheet.setLayoutParams(sheetLp);
             }
             if (mainFooter != null) {
-                mainFooter.setPadding(dp(16), dp(10), dp(16), dp(16) + bottomInsetPx);
+                mainFooter.setPadding(dp(8), dp(10), dp(8), dp(16) + bottomInsetPx);
             }
             if (vizList != null) {
                 vizList.setPadding(dp(14), 0, dp(14), dp(32) + bottomInsetPx);
@@ -722,7 +722,7 @@ final class MorpheSettingsDialog {
         LinearLayout footer = new LinearLayout(activity);
         footer.setOrientation(LinearLayout.VERTICAL);
         footer.setGravity(Gravity.CENTER_HORIZONTAL);
-        footer.setPadding(dp(12), dp(10), dp(12), dp(16) + bottomInsetPx);
+        footer.setPadding(dp(8), dp(10), dp(8), dp(16) + bottomInsetPx);
 
         LinearLayout linksRow = new LinearLayout(activity);
         linksRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -767,7 +767,7 @@ final class MorpheSettingsDialog {
         LinearLayout item = new LinearLayout(activity);
         item.setOrientation(LinearLayout.HORIZONTAL);
         item.setGravity(Gravity.CENTER_VERTICAL);
-        item.setPadding(dp(5), dp(5), dp(5), dp(5));
+        item.setPadding(dp(3), dp(5), dp(3), dp(5));
         item.setBackground(ripple());
         item.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -775,14 +775,14 @@ final class MorpheSettingsDialog {
         });
 
         FooterIconView icon = new FooterIconView(activity, iconKind, accent);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(14), dp(14));
-        iLp.rightMargin = dp(4.5f);
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(13), dp(13));
+        iLp.rightMargin = dp(3.5f);
         item.addView(icon, iLp);
 
         TextView tv = new TextView(activity);
         tv.setText(label);
         tv.setTextColor(accent);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.4f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
@@ -796,8 +796,8 @@ final class MorpheSettingsDialog {
         v.setBackgroundColor(dividerColor);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 Math.max(1, dp(1)), dp(12));
-        lp.leftMargin = dp(3);
-        lp.rightMargin = dp(3);
+        lp.leftMargin = dp(2);
+        lp.rightMargin = dp(2);
         v.setLayoutParams(lp);
         return v;
     }
@@ -1013,7 +1013,8 @@ final class MorpheSettingsDialog {
 
         panel.addView(ghBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
+        dimLayer.addView(panel, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
         sd.setContentView(dimLayer);
         applyEdgeToEdgeWindow(sd.getWindow());
