@@ -395,15 +395,19 @@ public final class LyricsOverlayController {
     }
 
     public void onPageDeselected() {
+        android.util.Log.d("MorpheLyrics", "onPageDeselected key=" + boundTrackKey
+                + " open=" + isOpen() + " mini=" + isMiniPlayerShowing() + " focus=" + rootView.hasWindowFocus());
         if (!rootView.hasWindowFocus() && !isMiniPlayerShowing()) return;
         hideVisualOverlayOnly();
     }
 
     public void onPlayerSlide(float slideOffset) {
-        if (slideOffset < 0.95f && !rootView.hasWindowFocus() && !isMiniPlayerShowing()) {
-            return;
-        }
         if (slideOffset < 0.95f) {
+            if (!isMiniPlayerShowing()) {
+                android.util.Log.d("MorpheLyrics", "ignored bogus slide=" + slideOffset + " key=" + boundTrackKey);
+                return;
+            }
+            if (!rootView.hasWindowFocus()) return;
             if (boundTrackKey.equals(persistedOpenTrackKey)) {
                 float fade = Math.max(0f, Math.min(1f, (slideOffset - 0.70f) / 0.25f));
                 applyTransitionProgress(fade);
@@ -825,7 +829,7 @@ public final class LyricsOverlayController {
         statusActionsRow.setOrientation(LinearLayout.VERTICAL);
         statusActionsRow.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowLp.topMargin = dp(14);
         statusBox.addView(statusActionsRow, rowLp);
 
@@ -838,7 +842,8 @@ public final class LyricsOverlayController {
         topBtns.addView(createStatusActionBtn(
                 str("morphe_lyrics_btn_enter", "Enter lyrics"),
                 v -> openEditLyricsDialog(), dp(8)));
-        statusActionsRow.addView(topBtns);
+        statusActionsRow.addView(topBtns, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView retryBtn = createStatusActionBtn(
                 str("morphe_lyrics_btn_retry", "Retry"),
@@ -1101,7 +1106,7 @@ public final class LyricsOverlayController {
         tv.setTextColor(0xFFFFFFFF);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(13), dp(8), dp(13), dp(8));
+        tv.setPadding(dp(14), dp(9), dp(14), dp(9));
         tv.setBackground(makeGlassPillDrawable(false));
         tv.setSingleLine(true);
         tv.setMaxLines(1);
@@ -1282,11 +1287,97 @@ public final class LyricsOverlayController {
         @Override public int getIntrinsicHeight() { return dp(18); }
     }
 
-    /** Smoothly morphs clipboard (0f) <-> clear cross (1f) in pure Canvas. */
+    /** Clean clock base with cutout copy badge in the bottom-right corner. */
+    private final class ClockStampDrawable extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        ClockStampDrawable() {
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            float cx = getBounds().exactCenterX();
+            float cy = getBounds().exactCenterY();
+            // Main clock shifted slightly top-left for visual balance
+            float ccx = cx - dp(1.6f);
+            float ccy = cy - dp(1.2f);
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(dialogInk(0xFFFFFFFF));
+            p.setStrokeWidth(dp(1.65f));
+            canvas.drawCircle(ccx, ccy, dp(6.0f), p);
+            canvas.drawLine(ccx, ccy, ccx, ccy - dp(3.1f), p);
+            canvas.drawLine(ccx, ccy, ccx + dp(2.3f), ccy + dp(1.2f), p);
+
+            // Clean cutout circle in accent color so strokes never collide
+            float bx = cx + dp(4.2f);
+            float by = cy + dp(4.0f);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(activeAccent);
+            canvas.drawCircle(bx, by, dp(4.8f), p);
+
+            // Crisp miniature copy glyph inside the badge
+            p.setColor(0xFFFFFFFF);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(1.15f));
+            canvas.drawRoundRect(bx - dp(0.9f), by - dp(1.1f), bx + dp(2.6f), by + dp(2.9f),
+                    dp(0.8f), dp(0.8f), p);
+            Path back = new Path();
+            back.moveTo(bx - dp(2.6f), by + dp(1.2f));
+            back.lineTo(bx - dp(2.6f), by - dp(2.9f));
+            back.lineTo(bx + dp(1.1f), by - dp(2.9f));
+            canvas.drawPath(back, p);
+        }
+
+        @Override public void setAlpha(int alpha) { p.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter cf) { p.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return dp(22); }
+        @Override public int getIntrinsicHeight() { return dp(22); }
+    }
+
+    /** Standard Material-style copy icon (zero crossing lines). */
+    private final class CopyIconDrawable extends Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path back = new Path();
+
+        CopyIconDrawable(int color) {
+            p.setColor(color);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setStrokeWidth(dp(1.6f));
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            float cx = getBounds().exactCenterX();
+            float cy = getBounds().exactCenterY();
+            // Front sheet
+            canvas.drawRoundRect(cx - dp(2.0f), cy - dp(2.2f), cx + dp(4.8f), cy + dp(6.0f),
+                    dp(1.4f), dp(1.4f), p);
+            // Back sheet L-shape only (rounded top-left corner)
+            back.reset();
+            back.moveTo(cx - dp(4.8f), cy + dp(3.0f));
+            back.lineTo(cx - dp(4.8f), cy - dp(4.4f));
+            back.quadTo(cx - dp(4.8f), cy - dp(5.8f), cx - dp(3.4f), cy - dp(5.8f));
+            back.lineTo(cx + dp(2.0f), cy - dp(5.8f));
+            canvas.drawPath(back, p);
+        }
+
+        @Override public void setAlpha(int alpha) { p.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter cf) { p.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        @Override public int getIntrinsicWidth() { return dp(20); }
+        @Override public int getIntrinsicHeight() { return dp(20); }
+    }
+
+    /** Smoothly morphs Clipboard / Paste (0f) <-> Trash Can / Delete (1f). */
     private final class PasteClearMorphDrawable extends Drawable {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int color;
-        private float morph; // 0 = Paste, 1 = Clear X
+        private float morph; // 0 = Paste clipboard, 1 = Trash can
         private ValueAnimator anim;
 
         PasteClearMorphDrawable(int color) {
@@ -1307,8 +1398,8 @@ public final class LyricsOverlayController {
             if (Math.abs(morph - target) < 0.01f) return;
             if (anim != null) anim.cancel();
             anim = ValueAnimator.ofFloat(morph, target);
-            anim.setDuration(260L);
-            anim.setInterpolator(new android.view.animation.OvershootInterpolator(0.95f));
+            anim.setDuration(280L);
+            anim.setInterpolator(new android.view.animation.OvershootInterpolator(0.8f));
             anim.addUpdateListener(a -> {
                 morph = (Float) a.getAnimatedValue();
                 invalidateSelf();
@@ -1323,44 +1414,55 @@ public final class LyricsOverlayController {
         @Override
         public void draw(Canvas canvas) {
             float m = Math.max(0f, Math.min(1f, morph));
-            float rawM = morph;
             float cx = getBounds().exactCenterX();
             float cy = getBounds().exactCenterY();
-
-            // 1. Clipboard outer frame + top clip shrink & fade out
-            float clipAlpha = Math.max(0f, 1f - m / 0.58f);
-            if (clipAlpha > 0.01f) {
-                float sc = 1f - 0.35f * m;
-                canvas.save();
-                canvas.scale(sc, sc, cx, cy);
-                p.setColor(color);
-                p.setAlpha(Math.round(255f * clipAlpha));
-                p.setStrokeWidth(dp(1.55f));
-                canvas.drawRoundRect(cx - dp(5.4f), cy - dp(5.2f), cx + dp(5.4f), cy + dp(6.6f),
-                        dp(1.8f), dp(1.8f), p);
-                // Top clip notch
-                canvas.drawRoundRect(cx - dp(2.4f), cy - dp(6.9f), cx + dp(2.4f), cy - dp(4.0f),
-                        dp(1.0f), dp(1.0f), p);
-                canvas.restore();
-            }
-
-            // 2. Two clipboard text lines morph straight into the diagonals of X
             p.setColor(color);
             p.setAlpha(255);
-            p.setStrokeWidth(dp(1.55f + 0.35f * m));
-            float xHalf = dp(4.6f) * (0.90f + 0.10f * rawM);
+            p.setStrokeWidth(dp(1.55f));
 
-            float l1x1 = lerp(cx - dp(2.7f), cx - xHalf, rawM);
-            float l1y1 = lerp(cy - dp(0.6f), cy - xHalf, rawM);
-            float l1x2 = lerp(cx + dp(2.7f), cx + xHalf, rawM);
-            float l1y2 = lerp(cy - dp(0.6f), cy + xHalf, rawM);
-            canvas.drawLine(l1x1, l1y1, l1x2, l1y2, p);
+            // Body: clipboard box drops slightly into trash bin body
+            float halfW = lerp(dp(5.0f), dp(4.4f), m);
+            float bodyTop = lerp(cy - dp(4.2f), cy - dp(2.2f), m);
+            float bodyBot = cy + dp(6.2f);
+            canvas.drawRoundRect(cx - halfW, bodyTop, cx + halfW, bodyBot,
+                    dp(1.5f), dp(1.5f), p);
 
-            float l2x1 = lerp(cx - dp(2.7f), cx - xHalf, rawM);
-            float l2y1 = lerp(cy + dp(2.7f), cy + xHalf, rawM);
-            float l2x2 = lerp(cx + dp(1.6f), cx + xHalf, rawM);
-            float l2y2 = lerp(cy + dp(2.7f), cy - xHalf, rawM);
-            canvas.drawLine(l2x1, l2y1, l2x2, l2y2, p);
+            // Lid bar (sweeps outward from clip tab, tilts gently mid-transition)
+            float lidLift = (float) Math.sin(m * Math.PI) * dp(1.2f);
+            float lidTilt = -(float) Math.sin(m * Math.PI) * 10f;
+            canvas.save();
+            canvas.rotate(lidTilt, cx, cy - dp(3.8f) - lidLift);
+
+            // Top handle / clipboard clip tab
+            canvas.drawRoundRect(
+                    cx - lerp(dp(2.2f), dp(2.0f), m),
+                    cy - dp(6.0f) - lidLift,
+                    cx + lerp(dp(2.2f), dp(2.0f), m),
+                    lerp(cy - dp(3.2f), cy - dp(3.8f), m) - lidLift,
+                    dp(0.9f), dp(0.9f), p);
+
+            // Trash lid line extending outward as morph -> 1
+            if (m > 0.08f) {
+                float lidHalf = lerp(dp(2.0f), dp(6.0f), m);
+                p.setAlpha(Math.round(255f * Math.min(1f, (m - 0.08f) / 0.5f)));
+                canvas.drawLine(cx - lidHalf, cy - dp(3.8f) - lidLift,
+                        cx + lidHalf, cy - dp(3.8f) - lidLift, p);
+                p.setAlpha(255);
+            }
+            canvas.restore();
+
+            // Two inner strokes morph smoothly: horizontal clipboard lines -> vertical bin ribs
+            p.setStrokeWidth(dp(1.45f));
+            canvas.drawLine(
+                    lerp(cx - dp(2.5f), cx - dp(1.7f), m),
+                    lerp(cy - dp(0.6f), cy - dp(0.1f), m),
+                    lerp(cx + dp(2.5f), cx - dp(1.7f), m),
+                    lerp(cy - dp(0.6f), cy + dp(4.0f), m), p);
+            canvas.drawLine(
+                    lerp(cx - dp(2.5f), cx + dp(1.7f), m),
+                    lerp(cy + dp(2.5f), cy - dp(0.1f), m),
+                    lerp(cx + dp(1.6f), cx + dp(1.7f), m),
+                    lerp(cy + dp(2.5f), cy + dp(4.0f), m), p);
         }
 
         private float lerp(float a, float b, float t) {
@@ -1369,77 +1471,6 @@ public final class LyricsOverlayController {
 
         @Override public void setAlpha(int alpha) {}
         @Override public void setColorFilter(ColorFilter cf) {}
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-        @Override public int getIntrinsicWidth() { return dp(20); }
-        @Override public int getIntrinsicHeight() { return dp(20); }
-    }
-
-    private final class CopyIconDrawable extends Drawable {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        CopyIconDrawable(int color) {
-            p.setColor(color);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeJoin(Paint.Join.ROUND);
-            p.setStrokeWidth(dp(1.5f));
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            float cx = getBounds().exactCenterX();
-            float cy = getBounds().exactCenterY();
-            canvas.drawRoundRect(cx - dp(5.5f), cy - dp(5.5f), cx + dp(1.8f), cy + dp(2.8f),
-                    dp(1.6f), dp(1.6f), p);
-            canvas.drawRoundRect(cx - dp(1.8f), cy - dp(2.8f), cx + dp(5.5f), cy + dp(5.5f),
-                    dp(1.6f), dp(1.6f), p);
-        }
-
-        @Override public void setAlpha(int alpha) { p.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter cf) { p.setColorFilter(cf); }
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
-        @Override public int getIntrinsicWidth() { return dp(18); }
-        @Override public int getIntrinsicHeight() { return dp(18); }
-    }
-
-    private final class ClockStampDrawable extends Drawable {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        ClockStampDrawable() {
-            p.setColor(dialogInk(0xFFFFFFFF));
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeWidth(dp(1.6f));
-        }
-
-        @Override
-        public void draw(Canvas canvas) {
-            float cx = getBounds().exactCenterX();
-            float cy = getBounds().exactCenterY();
-            // Back copy sheet
-            p.setColor(dialogInk(0xFFFFFFFF));
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(dp(1.4f));
-            canvas.drawRoundRect(cx - dp(6.5f), cy - dp(6.5f), cx + dp(1.5f), cy + dp(2.5f), dp(1.8f), dp(1.8f), p);
-            // Front copy sheet
-            canvas.drawRoundRect(cx - dp(3.5f), cy - dp(3.5f), cx + dp(4.5f), cy + dp(5.5f), dp(1.8f), dp(1.8f), p);
-            // Tiny clock badge in bottom-right corner
-            float kx = cx + dp(4.2f);
-            float ky = cy + dp(4.0f);
-            float kr = dp(3.8f);
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(activeAccent);
-            canvas.drawCircle(kx, ky, kr + dp(0.6f), p);
-            p.setColor(0xFFFFFFFF);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(dp(1.25f));
-            canvas.drawCircle(kx, ky, kr, p);
-            canvas.drawLine(kx, ky, kx, ky - dp(2.0f), p);
-            canvas.drawLine(kx, ky, kx + dp(1.5f), ky + dp(0.9f), p);
-        }
-
-        @Override public void setAlpha(int alpha) { p.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter cf) { p.setColorFilter(cf); }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         @Override public int getIntrinsicWidth() { return dp(20); }
         @Override public int getIntrinsicHeight() { return dp(20); }
@@ -1599,6 +1630,45 @@ public final class LyricsOverlayController {
         return MorpheSettingsMenu.isDarkTheme(ctx) ? whiteArgb : (whiteArgb & 0xFF000000) | 0x00141416;
     }
 
+    private static final class DialogPalette {
+        final boolean dark;
+        final int dialogBg;
+        final int innerBg;
+        final int btnBg;
+        final int stroke;
+        final int ink;
+        final int subInk;
+
+        DialogPalette(boolean dark, int dialogBg, int innerBg, int btnBg,
+                      int stroke, int ink, int subInk) {
+            this.dark = dark;
+            this.dialogBg = dialogBg;
+            this.innerBg = innerBg;
+            this.btnBg = btnBg;
+            this.stroke = stroke;
+            this.ink = ink;
+            this.subInk = subInk;
+        }
+    }
+
+    private DialogPalette resolveDialogPalette() {
+        boolean dark = MorpheSettingsMenu.isDarkTheme(ctx);
+        int surf = MorpheSettingsMenu.resolveSurfaceBg(ctx, dark) | 0xFF000000;
+        if (!dark) {
+            return new DialogPalette(false, Color.WHITE, 0xFFF2F2F7, 0xFFE5E5EA,
+                    0x1A000000, 0xFF141416, 0xFF63636B);
+        }
+        // True AMOLED (#000000) stays pure black instead of dark gray!
+        if (Color.luminance(surf) < 0.01f) {
+            return new DialogPalette(true, 0xFF000000, 0xFF0C0C0E, 0xFF1A1A1E,
+                    0x26FFFFFF, Color.WHITE, 0x8AFFFFFF);
+        }
+        return new DialogPalette(true, surf,
+                lerpColor(surf, Color.WHITE, 0.06f),
+                lerpColor(surf, Color.WHITE, 0.13f),
+                0x24FFFFFF, Color.WHITE, 0x99FFFFFF);
+    }
+
     private Dialog createModernCardDialog(String title, View body) {
         return createModernCardDialog(title, null, body);
     }
@@ -1607,20 +1677,16 @@ public final class LyricsOverlayController {
         final Dialog d = new Dialog(ctx);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        boolean dark = MorpheSettingsMenu.isDarkTheme(ctx);
-        int surf = MorpheSettingsMenu.resolveSurfaceBg(ctx, dark);
-        int dialogBg = MorpheSettingsMenu.resolveCardBg(surf, dark);
-        int inkCol = dark ? Color.WHITE : 0xFF141416;
-        int strokeCol = dark ? 0x22FFFFFF : 0x18000000;
+        DialogPalette pal = resolveDialogPalette();
 
         LinearLayout container = new LinearLayout(ctx);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setPadding(dp(18), dp(16), dp(18), dp(16));
 
         GradientDrawable card = new GradientDrawable();
-        card.setColor(dialogBg);
+        card.setColor(pal.dialogBg);
         card.setCornerRadius(dp(24));
-        card.setStroke(Math.max(1, dp(0.85f)), strokeCol);
+        card.setStroke(Math.max(1, dp(0.85f)), pal.stroke);
 
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -1631,7 +1697,7 @@ public final class LyricsOverlayController {
 
         TextView titleTv = new TextView(ctx);
         titleTv.setText(title);
-        titleTv.setTextColor(inkCol);
+        titleTv.setTextColor(pal.ink);
         titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
         titleTv.setTypeface(Typeface.DEFAULT_BOLD);
         titleTv.setSingleLine(true);
@@ -1664,12 +1730,13 @@ public final class LyricsOverlayController {
 
     private void openManualSearchDialog() {
         if (boundTrack == null) return;
-        boolean dark = MorpheSettingsMenu.isDarkTheme(ctx);
-        int inkCol = dark ? Color.WHITE : 0xFF141416;
-        int subInkCol = dark ? 0x77FFFFFF : 0x80141416;
-        int fieldFill = dark ? 0x16FFFFFF : 0x0E000000;
-        int fieldStroke = dark ? 0x26FFFFFF : 0x1E000000;
-        int cancelBg = dark ? 0x22FFFFFF : 0x16000000;
+        DialogPalette pal = resolveDialogPalette();
+        boolean dark = pal.dark;
+        int inkCol = pal.ink;
+        int subInkCol = pal.subInk;
+        int fieldFill = pal.innerBg;
+        int fieldStroke = pal.stroke;
+        int cancelBg = pal.btnBg;
 
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -1682,7 +1749,7 @@ public final class LyricsOverlayController {
         icBg.setCornerRadius(dp(14));
         icBg.setStroke(Math.max(1, dp(0.9f)), fieldStroke);
         inputRow.setBackground(icBg);
-        inputRow.setPadding(dp(8), 0, dp(6), 0);
+        inputRow.setPadding(dp(4), 0, dp(4), 0);
 
         final TextView clearBtn = new TextView(ctx);
         clearBtn.setText("\u2715");
@@ -1694,7 +1761,8 @@ public final class LyricsOverlayController {
         cbBg.setShape(GradientDrawable.OVAL);
         cbBg.setColor(dark ? 0x1AFFFFFF : 0x12000000);
         clearBtn.setBackground(cbBg);
-        inputRow.addView(clearBtn, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        final LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(0, dp(26));
+        inputRow.addView(clearBtn, clearLp);
 
         final EditText input = new EditText(ctx);
         input.setSingleLine(true);
@@ -1707,17 +1775,56 @@ public final class LyricsOverlayController {
         input.setPadding(dp(10), dp(12), dp(10), dp(12));
         inputRow.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        final ValueAnimator[] clearAnim = {null};
+        final boolean[] clearShown = {input.getText().length() > 0};
+        if (clearShown[0]) {
+            clearLp.width = dp(26);
+            clearLp.leftMargin = dp(4);
+            clearBtn.setVisibility(View.VISIBLE);
+            clearBtn.setAlpha(1f);
+            clearBtn.setScaleX(1f);
+            clearBtn.setScaleY(1f);
+            clearBtn.setEnabled(true);
+        } else {
+            clearLp.width = 0;
+            clearLp.leftMargin = 0;
+            clearBtn.setVisibility(View.GONE);
+            clearBtn.setAlpha(0f);
+            clearBtn.setEnabled(false);
+        }
+        clearBtn.setLayoutParams(clearLp);
+
         final Runnable syncClear = () -> {
             boolean has = input.getText().length() > 0;
+            if (has == clearShown[0]) return;
+            clearShown[0] = has;
+            if (clearAnim[0] != null) clearAnim[0].cancel();
+            clearBtn.setVisibility(View.VISIBLE);
             clearBtn.setEnabled(has);
-            clearBtn.animate().alpha(has ? 1f : 0f).scaleX(has ? 1f : 0.7f).scaleY(has ? 1f : 0.7f)
-                    .setDuration(150L).start();
+            float from = has ? 0f : 1f;
+            float to = has ? 1f : 0f;
+            ValueAnimator va = ValueAnimator.ofFloat(from, to);
+            va.setDuration(180L);
+            va.setInterpolator(new DecelerateInterpolator(2.0f));
+            va.addUpdateListener(a -> {
+                float f = (Float) a.getAnimatedValue();
+                clearLp.width = Math.round(dp(26) * f);
+                clearLp.leftMargin = Math.round(dp(4) * f);
+                clearBtn.setLayoutParams(clearLp);
+                clearBtn.setAlpha(f);
+                float sc = 0.65f + 0.35f * f;
+                clearBtn.setScaleX(sc);
+                clearBtn.setScaleY(sc);
+            });
+            va.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (!clearShown[0]) clearBtn.setVisibility(View.GONE);
+                }
+            });
+            clearAnim[0] = va;
+            va.start();
         };
-        boolean initHas = input.getText().length() > 0;
-        clearBtn.setEnabled(initHas);
-        clearBtn.setAlpha(initHas ? 1f : 0f);
-        clearBtn.setScaleX(initHas ? 1f : 0.7f);
-        clearBtn.setScaleY(initHas ? 1f : 0.7f);
 
         clearBtn.setOnClickListener(v -> {
             input.setText("");
@@ -1741,6 +1848,10 @@ public final class LyricsOverlayController {
 
         final Dialog dlg = createModernCardDialog(
                 str("morphe_lyrics_dialog_search_title", "Search lyrics manually"), body);
+
+        dlg.setOnDismissListener(di -> {
+            if (clearAnim[0] != null) clearAnim[0].cancel();
+        });
 
         TextView cancelBtn = createDialogInlineBtn(
                 str("morphe_lyrics_btn_cancel", "Cancel"), cancelBg, v -> dlg.dismiss(), 0);
@@ -1773,17 +1884,17 @@ public final class LyricsOverlayController {
     private void openEditLyricsDialog() {
         if (boundTrack == null) return;
         refreshAccentColor();
-        boolean dark = MorpheSettingsMenu.isDarkTheme(ctx);
-        int inkCol = dark ? Color.WHITE : 0xFF141416;
-        int headerBtnBg = dark ? 0x22FFFFFF : 0x14000000;
-        int headerBtnStroke = dark ? 0x26FFFFFF : 0x18000000;
+        DialogPalette pal = resolveDialogPalette();
+        int inkCol = pal.ink;
+        int headerBtnBg = pal.btnBg;
+        int headerBtnStroke = pal.stroke;
 
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
 
         final LyricsEditorEditText editor = new LyricsEditorEditText(ctx);
-        editor.setTextColor(dialogInk(0xFFFFFFFF));
-        editor.setHintTextColor(dialogInk(0x72FFFFFF));
+        editor.setTextColor(pal.ink);
+        editor.setHintTextColor(pal.subInk);
         editor.setHint(str("morphe_lyrics_dialog_edit_hint",
                 "Paste plain lyrics or LRC ([00:12.34] line)..."));
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -1798,9 +1909,9 @@ public final class LyricsOverlayController {
 
         FrameLayout editorFrame = new FrameLayout(ctx);
         GradientDrawable efBg = new GradientDrawable();
-        efBg.setColor(dialogInk(0x14FFFFFF));
+        efBg.setColor(pal.innerBg);
         efBg.setCornerRadius(dp(16));
-        efBg.setStroke(Math.max(1, dp(0.9f)), dialogInk(0x24FFFFFF));
+        efBg.setStroke(Math.max(1, dp(0.85f)), pal.stroke);
         editorFrame.setBackground(efBg);
         editorFrame.setClipToOutline(true);
         editorFrame.addView(editor, new FrameLayout.LayoutParams(
@@ -1817,9 +1928,9 @@ public final class LyricsOverlayController {
         speedCard.setOrientation(LinearLayout.VERTICAL);
         speedCard.setPadding(dp(12), dp(10), dp(12), dp(8));
         GradientDrawable scBg = new GradientDrawable();
-        scBg.setColor(dialogInk(0x12FFFFFF));
+        scBg.setColor(pal.innerBg);
         scBg.setCornerRadius(dp(14));
-        scBg.setStroke(Math.max(1, dp(0.75f)), dialogInk(0x1EFFFFFF));
+        scBg.setStroke(Math.max(1, dp(0.75f)), pal.stroke);
         speedCard.setBackground(scBg);
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1833,7 +1944,7 @@ public final class LyricsOverlayController {
 
         TextView speedTitle = new TextView(ctx);
         speedTitle.setText(str("morphe_lyrics_speed_sync", "Playback speed"));
-        speedTitle.setTextColor(dialogInk(0xEEFFFFFF));
+        speedTitle.setTextColor(pal.ink);
         speedTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         speedTitle.setTypeface(Typeface.DEFAULT_BOLD);
         speedTop.addView(speedTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1894,9 +2005,9 @@ public final class LyricsOverlayController {
             }
             GradientDrawable chBg = new GradientDrawable();
             chBg.setCornerRadius(dp(9));
-            chBg.setColor(dialogInk(0x22FFFFFF));
+            chBg.setColor(pal.btnBg);
             autoResetChip.setBackground(chBg);
-            autoResetChip.setTextColor(dialogInk(0xDDFFFFFF));
+            autoResetChip.setTextColor(pal.ink);
         };
         refreshSpeedUi.run();
 
@@ -2114,13 +2225,13 @@ public final class LyricsOverlayController {
         });
 
         btnBar.addView(createDialogInlineBtn(
-                str("morphe_lyrics_btn_search", "Search"), dialogInk(0x22FFFFFF), v -> {
+                str("morphe_lyrics_btn_search", "Search"), pal.btnBg, v -> {
                     dlg.dismiss();
                     openManualSearchDialog();
                 }, 0));
 
         btnBar.addView(createDialogInlineBtn(
-                str("morphe_lyrics_btn_cancel", "Cancel"), dialogInk(0x22FFFFFF), v -> dlg.dismiss(), dp(6)));
+                str("morphe_lyrics_btn_cancel", "Cancel"), pal.btnBg, v -> dlg.dismiss(), dp(6)));
 
         btnBar.addView(createDialogInlineBtn(
                 str("morphe_lyrics_btn_save", "Save"), withAlpha(activeAccent, 0xD8), v -> {
@@ -2161,6 +2272,7 @@ public final class LyricsOverlayController {
     }
 
     private void openSpeedNumberDialog(float current, SpeedConsumer cb) {
+        DialogPalette pal = resolveDialogPalette();
         LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
 
@@ -2168,16 +2280,16 @@ public final class LyricsOverlayController {
         ed.setSingleLine(true);
         ed.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         ed.setText(String.format(Locale.US, "%.2f", current));
-        ed.setTextColor(dialogInk(0xFFFFFFFF));
+        ed.setTextColor(pal.ink);
         ed.setBackground(null);
         ed.setPadding(dp(14), dp(12), dp(14), dp(12));
         ed.selectAll();
 
         FrameLayout box = new FrameLayout(ctx);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(dialogInk(0x16FFFFFF));
+        bg.setColor(pal.innerBg);
         bg.setCornerRadius(dp(12));
-        bg.setStroke(Math.max(1, dp(0.9f)), dialogInk(0x26FFFFFF));
+        bg.setStroke(Math.max(1, dp(0.9f)), pal.stroke);
         box.setBackground(bg);
         box.addView(ed);
         body.addView(box);
@@ -2191,7 +2303,7 @@ public final class LyricsOverlayController {
         body.addView(row, rlp);
 
         final Dialog d = createModernCardDialog(str("morphe_lyrics_speed_sync", "Playback speed"), body);
-        row.addView(createDialogInlineBtn(str("morphe_lyrics_btn_cancel", "Cancel"), dialogInk(0x22FFFFFF), v -> d.dismiss(), 0));
+        row.addView(createDialogInlineBtn(str("morphe_lyrics_btn_cancel", "Cancel"), pal.btnBg, v -> d.dismiss(), 0));
         row.addView(createDialogInlineBtn(str("morphe_lyrics_btn_save", "Save"), withAlpha(activeAccent, 0xD8), v -> {
             try {
                 float parsed = Float.parseFloat(ed.getText().toString().trim().replace(',', '.'));
@@ -2210,15 +2322,16 @@ public final class LyricsOverlayController {
     }
 
     private TextView createTinyStepBtn(String text) {
+        DialogPalette pal = resolveDialogPalette();
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextColor(dialogInk(0xFFFFFFFF));
+        tv.setTextColor(pal.ink);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(10));
-        bg.setColor(dialogInk(0x22FFFFFF));
+        bg.setColor(pal.btnBg);
         tv.setBackground(bg);
         return tv;
     }
@@ -2254,9 +2367,7 @@ public final class LyricsOverlayController {
         thumb.setShape(GradientDrawable.OVAL);
         thumb.setColor(activeAccent);
         thumb.setSize(dp(16), dp(16));
-        boolean dark = MorpheSettingsMenu.isDarkTheme(ctx);
-        int thumbRing = MorpheSettingsMenu.resolveCardBg(MorpheSettingsMenu.resolveSurfaceBg(ctx, dark), dark);
-        thumb.setStroke(dp(2), thumbRing);
+        thumb.setStroke(dp(2), resolveDialogPalette().dialogBg);
         bar.setThumb(thumb);
         bar.setPadding(dp(8), dp(4), dp(8), dp(4));
         return bar;
@@ -2265,8 +2376,9 @@ public final class LyricsOverlayController {
     private TextView createDialogInlineBtn(String text, int bgColor, View.OnClickListener onClick, int leftMarginPx) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        // accent buttons keep white text
-        tv.setTextColor((bgColor >>> 24) < 0x80 ? dialogInk(0xFFFFFFFF) : 0xFFFFFFFF);
+        // neutral buttons follow the palette, accent buttons keep white text
+        DialogPalette pal = resolveDialogPalette();
+        tv.setTextColor(bgColor == pal.btnBg ? pal.ink : 0xFFFFFFFF);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);

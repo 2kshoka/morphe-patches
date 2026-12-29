@@ -216,7 +216,7 @@ public final class LyricsConfig {
                 roSkipOther = false;
 
                 preferBetterSync = true;
-                activeLineAnim = LINE_ANIM_SWEEP;
+                activeLineAnim = LINE_ANIM_OFF;
                 return;
             }
             useCoverColors = p.getBoolean(K_COVER_COLORS, false);
@@ -360,7 +360,7 @@ public final class LyricsConfig {
             int v = Integer.parseInt(raw);
             return Math.max(LINE_ANIM_OFF, Math.min(LINE_ANIM_BREATHE, v));
         } catch (NumberFormatException ignored) {
-            return LINE_ANIM_SWEEP;
+            return LINE_ANIM_OFF;
         }
     }
 
