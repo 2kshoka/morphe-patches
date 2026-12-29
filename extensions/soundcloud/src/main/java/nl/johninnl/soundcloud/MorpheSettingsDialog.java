@@ -155,6 +155,7 @@ final class MorpheSettingsDialog {
         void onDelete(PresetEntry entry);
     }
 
+  
     private static final class SliderBinding {
         final SeekBar bar;
         final TextView valTv;
@@ -717,25 +718,28 @@ final class MorpheSettingsDialog {
 
     // ── Main Page Footer & Support Sheet ────────────────────────────────────
 
-    private LinearLayout buildMainFooter() {
+  private LinearLayout buildMainFooter() {
         LinearLayout footer = new LinearLayout(activity);
         footer.setOrientation(LinearLayout.VERTICAL);
         footer.setGravity(Gravity.CENTER_HORIZONTAL);
-        footer.setPadding(dp(16), dp(10), dp(16), dp(16) + bottomInsetPx);
+        footer.setPadding(dp(12), dp(10), dp(12), dp(16) + bottomInsetPx);
 
         LinearLayout linksRow = new LinearLayout(activity);
         linksRow.setOrientation(LinearLayout.HORIZONTAL);
         linksRow.setGravity(Gravity.CENTER);
 
         linksRow.addView(makeFooterLink(
+                FooterIconView.ICON_HEART,
                 s("morphe_footer_support", "Support project"),
                 this::showSupportSheet));
-        linksRow.addView(makeFooterDot());
+        linksRow.addView(makeFooterDivider());
         linksRow.addView(makeFooterLink(
+                FooterIconView.ICON_IDEA,
                 s("morphe_footer_feature", "Feature request"),
                 () -> openUrl(ISSUE_FEATURE_URL)));
-        linksRow.addView(makeFooterDot());
+        linksRow.addView(makeFooterDivider());
         linksRow.addView(makeFooterLink(
+                FooterIconView.ICON_BUG,
                 s("morphe_footer_bug", "Bug report"),
                 this::openBugReport));
 
@@ -753,37 +757,51 @@ final class MorpheSettingsDialog {
         verTv.setAlpha(0.75f);
         verTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         verTv.setGravity(Gravity.CENTER);
-        verTv.setPadding(0, dp(4), 0, 0);
+        verTv.setPadding(0, dp(5), 0, 0);
         footer.addView(verTv);
 
         return footer;
     }
 
-    private TextView makeFooterLink(String label, Runnable onClick) {
-        TextView tv = new TextView(activity);
-        tv.setText(label);
-        tv.setTextColor(accent);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setSingleLine(true);
-        tv.setPadding(dp(6), dp(4), dp(6), dp(4));
-        tv.setBackground(ripple());
-        tv.setOnClickListener(v -> {
+    private LinearLayout makeFooterLink(int iconKind, String label, Runnable onClick) {
+        LinearLayout item = new LinearLayout(activity);
+        item.setOrientation(LinearLayout.HORIZONTAL);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setPadding(dp(5), dp(5), dp(5), dp(5));
+        item.setBackground(ripple());
+        item.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             onClick.run();
         });
-        return tv;
+
+        FooterIconView icon = new FooterIconView(activity, iconKind, accent);
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        iLp.rightMargin = dp(4.5f);
+        item.addView(icon, iLp);
+
+        TextView tv = new TextView(activity);
+        tv.setText(label);
+        tv.setTextColor(accent);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        item.addView(tv);
+
+        return item;
     }
 
-    private TextView makeFooterDot() {
-        TextView dot = new TextView(activity);
-        dot.setText("\u00B7");
-        dot.setTextColor(subInk);
-        dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        dot.setPadding(dp(2), 0, dp(2), 0);
-        return dot;
+    private View makeFooterDivider() {
+        View v = new View(activity);
+        v.setBackgroundColor(dividerColor);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Math.max(1, dp(1)), dp(12));
+        lp.leftMargin = dp(3);
+        lp.rightMargin = dp(3);
+        v.setLayoutParams(lp);
+        return v;
     }
-
+    
     private void showSupportSheet() {
         final Dialog sd = new Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar);
         sd.setCanceledOnTouchOutside(true);
@@ -801,7 +819,6 @@ final class MorpheSettingsDialog {
         panelBg.setColor(cardColor);
         float r = dp(24);
         panelBg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
-        panelBg.setStroke(Math.max(1, dp(0.75f)), cardStroke);
         panel.setBackground(panelBg);
 
         final Runnable closeSheet = () -> {
@@ -858,39 +875,56 @@ final class MorpheSettingsDialog {
         dLp.bottomMargin = dp(18);
         panel.addView(desc, dLp);
 
-        // Star on GitHub button
-        LinearLayout ghBtn = new LinearLayout(activity);
-        ghBtn.setOrientation(LinearLayout.HORIZONTAL);
-        ghBtn.setGravity(Gravity.CENTER);
-        ghBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
-        GradientDrawable ghBg = new GradientDrawable();
-        ghBg.setColor(dark ? 0x16FFFFFF : 0x0D000000);
-        ghBg.setCornerRadius(dp(14));
-        ghBg.setStroke(Math.max(1, dp(0.85f)), cardStroke);
-        ghBtn.setBackground(ghBg);
-        ghBtn.setOnClickListener(v -> {
+// 1. Primary Donate button (opens lava.top without showing platform name)
+        int donateInk = Color.luminance(accent) > 0.55f ? 0xFF141416 : Color.WHITE;
+        LinearLayout donateBtn = new LinearLayout(activity);
+        donateBtn.setOrientation(LinearLayout.VERTICAL);
+        donateBtn.setGravity(Gravity.CENTER);
+        donateBtn.setPadding(dp(16), dp(11), dp(16), dp(11));
+        GradientDrawable dnBg = new GradientDrawable();
+        dnBg.setColor(accent);
+        dnBg.setCornerRadius(dp(14));
+        donateBtn.setBackground(dnBg);
+
+        LinearLayout donateTop = new LinearLayout(activity);
+        donateTop.setOrientation(LinearLayout.HORIZONTAL);
+        donateTop.setGravity(Gravity.CENTER);
+
+        CardIconView cardIcon = new CardIconView(activity, donateInk);
+        LinearLayout.LayoutParams ciLp = new LinearLayout.LayoutParams(dp(19), dp(19));
+        ciLp.rightMargin = dp(8);
+        donateTop.addView(cardIcon, ciLp);
+
+        TextView donateLabel = new TextView(activity);
+        donateLabel.setText(s("morphe_support_donate", "Donate"));
+        donateLabel.setTextColor(donateInk);
+        donateLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        donateLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        donateTop.addView(donateLabel);
+        donateBtn.addView(donateTop);
+
+        TextView donateSub = new TextView(activity);
+        donateSub.setText(s("morphe_support_donate_sub", "Visa \u00B7 Mastercard \u00B7 PayPal"));
+        donateSub.setTextColor(WidgetPaletteExtractor.withAlpha(donateInk, 0xCC));
+        donateSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        donateSub.setGravity(Gravity.CENTER);
+        donateSub.setPadding(0, dp(2), 0, 0);
+        donateBtn.addView(donateSub);
+
+        donateBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            openUrl(REPO_URL);
+            if (LAVA_TOP_URL.trim().isEmpty()) {
+                toast(s("morphe_support_soon", "Donation link will be added soon"));
+                return;
+            }
+            openUrl(LAVA_TOP_URL);
         });
-
-        StarIconView starIcon = new StarIconView(activity, accent);
-        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(dp(18), dp(18));
-        stLp.rightMargin = dp(8);
-        ghBtn.addView(starIcon, stLp);
-
-        TextView ghLabel = new TextView(activity);
-        ghLabel.setText(s("morphe_support_star_gh", "Star on GitHub"));
-        ghLabel.setTextColor(ink);
-        ghLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        ghLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        ghBtn.addView(ghLabel);
-
-        LinearLayout.LayoutParams ghLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams dnLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ghLp.bottomMargin = dp(10);
-        panel.addView(ghBtn, ghLp);
+        dnLp.bottomMargin = dp(10);
+        panel.addView(donateBtn, dnLp);
 
-        // USDT TRC-20 copy row
+        // 2. USDT TRC-20 copy row
         LinearLayout usdtCard = new LinearLayout(activity);
         usdtCard.setOrientation(LinearLayout.HORIZONTAL);
         usdtCard.setGravity(Gravity.CENTER_VERTICAL);
@@ -945,37 +979,41 @@ final class MorpheSettingsDialog {
             copyChip.animate().scaleX(0.92f).scaleY(0.92f).setDuration(70L).withEndAction(() ->
                     copyChip.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()).start();
         });
-
         LinearLayout.LayoutParams usLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        usLp.bottomMargin = dp(12);
+        usLp.bottomMargin = dp(10);
         panel.addView(usdtCard, usLp);
 
-        // Primary Support Project (lava.top) button
-        TextView donateBtn = new TextView(activity);
-        donateBtn.setText(s("morphe_support_title", "Support project"));
-        donateBtn.setTextColor(Color.luminance(accent) > 0.55f ? 0xFF141416 : Color.WHITE);
-        donateBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        donateBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        donateBtn.setGravity(Gravity.CENTER);
-        donateBtn.setPadding(dp(16), dp(13), dp(16), dp(13));
-        GradientDrawable dnBg = new GradientDrawable();
-        dnBg.setColor(accent);
-        dnBg.setCornerRadius(dp(14));
-        donateBtn.setBackground(dnBg);
-        donateBtn.setOnClickListener(v -> {
+        // 3. Star on GitHub button (below donations)
+        LinearLayout ghBtn = new LinearLayout(activity);
+        ghBtn.setOrientation(LinearLayout.HORIZONTAL);
+        ghBtn.setGravity(Gravity.CENTER);
+        ghBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        GradientDrawable ghBg = new GradientDrawable();
+        ghBg.setColor(dark ? 0x16FFFFFF : 0x0D000000);
+        ghBg.setCornerRadius(dp(14));
+        ghBg.setStroke(Math.max(1, dp(0.85f)), cardStroke);
+        ghBtn.setBackground(ghBg);
+        ghBtn.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-            if (LAVA_TOP_URL.trim().isEmpty()) {
-                toast(s("morphe_support_soon", "Donation link will be added soon"));
-                return;
-            }
-            openUrl(LAVA_TOP_URL);
+            openUrl(REPO_URL);
         });
-        panel.addView(donateBtn, new LinearLayout.LayoutParams(
+
+        StarIconView starIcon = new StarIconView(activity, accent);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        stLp.rightMargin = dp(8);
+        ghBtn.addView(starIcon, stLp);
+
+        TextView ghLabel = new TextView(activity);
+        ghLabel.setText(s("morphe_support_star_gh", "Star on GitHub"));
+        ghLabel.setTextColor(ink);
+        ghLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        ghLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        ghBtn.addView(ghLabel);
+
+        panel.addView(ghBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        dimLayer.addView(panel, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
         sd.setContentView(dimLayer);
         applyEdgeToEdgeWindow(sd.getWindow());
@@ -1050,6 +1088,112 @@ final class MorpheSettingsDialog {
             return URLEncoder.encode(s == null ? "" : s, "UTF-8");
         } catch (Throwable ignored) {
             return "";
+        }
+    }
+
+  private static final class FooterIconView extends View {
+        static final int ICON_HEART = 0;
+        static final int ICON_IDEA = 1;
+        static final int ICON_BUG = 2;
+
+        private final int kind;
+        private final int color;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF oval = new RectF();
+
+        FooterIconView(Context ctx, int kind, int color) {
+            super(ctx);
+            this.kind = kind;
+            this.color = color;
+            paint.setColor(color);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            float s = Math.min(w, h) / 100f;
+            float ox = (w - 100f * s) * 0.5f;
+            float oy = (h - 100f * s) * 0.5f;
+            paint.setColor(color);
+
+            if (kind == ICON_HEART) {
+                paint.setStyle(Paint.Style.FILL);
+                path.reset();
+                path.moveTo(ox + 50f * s, oy + 84f * s);
+                path.cubicTo(ox + 14f * s, oy + 60f * s, ox + 10f * s, oy + 35f * s, ox + 23f * s, oy + 22f * s);
+                path.cubicTo(ox + 34f * s, oy + 11f * s, ox + 46f * s, oy + 18f * s, ox + 50f * s, oy + 29f * s);
+                path.cubicTo(ox + 54f * s, oy + 18f * s, ox + 66f * s, oy + 11f * s, ox + 77f * s, oy + 22f * s);
+                path.cubicTo(ox + 90f * s, oy + 35f * s, ox + 86f * s, oy + 60f * s, ox + 50f * s, oy + 84f * s);
+                path.close();
+                canvas.drawPath(path, paint);
+            } else if (kind == ICON_IDEA) {
+                // Clean solid bulb + thick rounded base bar
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(ox + 50f * s, oy + 36f * s, 26f * s, paint);
+                oval.set(ox + 37f * s, oy + 50f * s, ox + 63f * s, oy + 68f * s);
+                canvas.drawRoundRect(oval, 6f * s, 6f * s, paint);
+
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(9f * s);
+                canvas.drawLine(ox + 39f * s, oy + 78f * s, ox + 61f * s, oy + 78f * s, paint);
+                paint.setStrokeWidth(7.5f * s);
+                canvas.drawLine(ox + 45f * s, oy + 90f * s, ox + 55f * s, oy + 90f * s, paint);
+            } else {
+                // Clean bug silhouette with 3 spaced leg pairs and antennae
+                paint.setStyle(Paint.Style.FILL);
+                oval.set(ox + 30f * s, oy + 33f * s, ox + 70f * s, oy + 87f * s);
+                canvas.drawOval(oval, paint);
+                canvas.drawCircle(ox + 50f * s, oy + 28f * s, 13f * s, paint);
+
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(6.5f * s);
+                // Antennae
+                canvas.drawLine(ox + 42f * s, oy + 20f * s, ox + 32f * s, oy + 9f * s, paint);
+                canvas.drawLine(ox + 58f * s, oy + 20f * s, ox + 68f * s, oy + 9f * s, paint);
+                // Legs (spaced generously so they never blur together at 14dp)
+                canvas.drawLine(ox + 30f * s, oy + 46f * s, ox + 13f * s, oy + 39f * s, paint);
+                canvas.drawLine(ox + 70f * s, oy + 46f * s, ox + 87f * s, oy + 39f * s, paint);
+                canvas.drawLine(ox + 28f * s, oy + 61f * s, ox + 11f * s, oy + 61f * s, paint);
+                canvas.drawLine(ox + 72f * s, oy + 61f * s, ox + 89f * s, oy + 61f * s, paint);
+                canvas.drawLine(ox + 30f * s, oy + 76f * s, ox + 14f * s, oy + 84f * s, paint);
+                canvas.drawLine(ox + 70f * s, oy + 76f * s, ox + 86f * s, oy + 84f * s, paint);
+            }
+        }
+    }
+
+  private static final class CardIconView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        CardIconView(Context ctx, int color) {
+            super(ctx);
+            paint.setColor(color);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+            float stroke = w * 0.095f;
+            float padX = w * 0.08f;
+            float padY = h * 0.20f;
+            rect.set(padX, padY, w - padX, h - padY);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            canvas.drawRoundRect(rect, w * 0.14f, w * 0.14f, paint);
+
+            // Magnetic stripe bar
+            float sy = rect.top + rect.height() * 0.34f;
+            paint.setStrokeWidth(stroke * 1.15f);
+            canvas.drawLine(rect.left + stroke * 0.4f, sy, rect.right - stroke * 0.4f, sy, paint);
         }
     }
 
