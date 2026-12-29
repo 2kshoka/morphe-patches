@@ -775,14 +775,14 @@ final class MorpheSettingsDialog {
         });
 
         FooterIconView icon = new FooterIconView(activity, iconKind, accent);
-        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(13), dp(13));
-        iLp.rightMargin = dp(3.5f);
+        LinearLayout.LayoutParams iLp = new LinearLayout.LayoutParams(dp(15), dp(15));
+        iLp.rightMargin = dp(4f);
         item.addView(icon, iLp);
 
         TextView tv = new TextView(activity);
         tv.setText(label);
         tv.setTextColor(accent);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.4f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
