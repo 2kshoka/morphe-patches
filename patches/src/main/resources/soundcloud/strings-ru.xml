@@ -476,6 +476,7 @@
 <string name="morphe_support_body">Нравятся патчи? Любая поддержка помогает мне продолжать работу над обновлениями и новыми функциями.</string>
 <string name="morphe_support_star_gh">Звезда на GitHub</string>
 <string name="morphe_support_copy">Копировать</string>
+<string name="morphe_support_donate">Донат</string>
 <string name="morphe_support_addr_copied">Адрес USDT скопирован</string>
 <string name="morphe_support_soon">Ссылка на донат скоро появится</string>
 <string name="morphe_lyrics_set_line_anim">Анимация текущей строки</string>
