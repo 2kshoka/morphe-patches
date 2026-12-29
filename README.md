@@ -160,9 +160,9 @@ Official SoundCloud APKM builds matching this version, build number, and signing
 ## Patch Index
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.12.1-dev.9](https://github.com/2kshoka/morphe-patches/releases/tag/v1.12.1-dev.9)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;21 patches total
+> **[v1.12.1-dev.10](https://github.com/2kshoka/morphe-patches/releases/tag/v1.12.1-dev.10)**&nbsp;&nbsp;•&nbsp;&nbsp;`dev`&nbsp;&nbsp;•&nbsp;&nbsp;22 patches total
 <details open>
-<summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;21 patches</summary>
+<summary>📦 SoundCloud&nbsp;&nbsp;•&nbsp;&nbsp;22 patches</summary>
 <br>
 
 **🎯 Supported versions:**
@@ -186,6 +186,7 @@ Official SoundCloud APKM builds matching this version, build number, and signing
 | [Home in Android Auto](#home-in-android-auto) | Fills the car Home tab with regular cover tiles from the phone's Home, using the app's existing account. Tracks, mixes and artists play; playlists and albums open. Publishes the real playback queue for Up next, with queue item selection. Falls back to SoundCloud's original car Home if the phone Home cannot load. | ON |  |
 | [Japanese language](#japanese-language) | Adds support for Japanese UI resources and known server-provided interface labels, preserves content titles, and enables Japanese in app locale selection. | OFF |  |
 | [Liquid glass tab bar](#liquid-glass-tab-bar) | Replaces SoundCloud's bottom navigation bar and mini-player with a full-width Liquid Glass bar featuring real-time backdrop blur, refraction, RGB dispersion, swipe-down Play Next and long-press track menu. | OFF |  |
+| [Player queue controls](#player-queue-controls) | Replaces the Share button in the player action bar with a single animated button cycling through Repeat Queue, Repeat One, and Shuffle. Automatically enables Repeat One when a queue contains a single track. | OFF | • Auto-repeat single track<br>• Use orange active highlight<br>• Show active indicator dot<br>• Haptic feedback |
 | [Realtime miniplayer audio visualizer](#realtime-miniplayer-audio-visualizer) | Real-time audio visualizer using Fast Fourier Transform frequency analysis to react to music, bass, and rhythm. Works standalone on the stock mini-player and integrated with Liquid glass tab bar. | OFF |  |
 | [Remove ads and upsells](#remove-ads-and-upsells) | Stops SoundCloud from requesting audio/display ads and hides Go upsell prompts. Does not change the account's plan, features or entitlements. | ON |  |
 | [Russian language](#russian-language) | Adds support for Russian UI resources and known server-provided interface labels, preserves content titles, and enables russian in app locale selection. | OFF |  |

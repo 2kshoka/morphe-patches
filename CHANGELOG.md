@@ -1,3 +1,9 @@
+## [1.12.1-dev.10](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.9...v1.12.1-dev.10) (2026-12-29)
+
+### 🐛 Bug Fixes
+
+* Add 'Player queue controls' to settings options ([b02f2d0](https://github.com/2kshoka/morphe-patches/commit/b02f2d0af12aeef01ed787810f611fe395c8b70d))
+
 ## [1.12.1-dev.9](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.8...v1.12.1-dev.9) (2026-12-29)
 
 ### 🐛 Bug Fixes

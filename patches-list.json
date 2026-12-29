@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.12.1-dev.9",
+  "version": "1.12.1-dev.10",
   "patches": [
     {
       "name": "AMOLED theme & colors",
@@ -566,6 +566,77 @@
         }
       ],
       "options": []
+    },
+    {
+      "name": "Player queue controls",
+      "description": "Replaces the Share button in the player action bar with a single animated button cycling through Repeat Queue, Repeat One, and Shuffle. Automatically enables Repeat One when a queue contains a single track.",
+      "default": false,
+      "category": "Interface",
+      "compatiblePackages": [
+        {
+          "packageName": "com.soundcloud.android",
+          "name": "SoundCloud",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": null,
+          "signatures": [
+            "aff930d671fa0a57b8c41d1678cc2a8ea717075a74e346942a140afa441339d2"
+          ],
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "2026.12.04-release",
+              "versionCodes": {
+                "ARM64_V8A": 384070,
+                "ARMEABI_V7A": 384070,
+                "X86_64": 384070,
+                "X86": 384070
+              },
+              "isExperimental": false,
+              "minSdk": 29,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": [
+        {
+          "key": "autoRepeatSingleTrack",
+          "title": "Auto-repeat single track",
+          "description": "Automatically switch to Repeat One when the play queue contains only one track.",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": true,
+          "values": null
+        },
+        {
+          "key": "useAccentColor",
+          "title": "Use orange active highlight",
+          "description": "Highlight active repeat and shuffle modes with SoundCloud's accent color instead of white.",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": true,
+          "values": null
+        },
+        {
+          "key": "showIndicatorDot",
+          "title": "Show active indicator dot",
+          "description": "Display a subtle dot beneath the button when repeat or shuffle is active.",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": true,
+          "values": null
+        },
+        {
+          "key": "hapticFeedback",
+          "title": "Haptic feedback",
+          "description": "Play a subtle vibration tick when cycling the queue mode.",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": true,
+          "values": null
+        }
+      ]
     },
     {
       "name": "Realtime miniplayer audio visualizer",
