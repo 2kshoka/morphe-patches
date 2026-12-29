@@ -4,6 +4,8 @@ import android.animation.Animator;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.os.SystemClock;
+import android.util.FloatProperty;
+import android.util.Property;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
@@ -81,6 +83,64 @@ public final class ArtworkSmoothHelper {
         va.start();
     }
 
+    private static final class SmoothPanState {
+        float oldX;
+        float delta;
+        long startMs;
+        boolean initialized;
+        boolean done;
+
+        SmoothPanState(float oldX) {
+            this.oldX = oldX;
+        }
+    }
+
+    private static final WeakHashMap<View, SmoothPanState> ACTIVE_PANS = new WeakHashMap<>();
+
+    private static final Property<View, Float> SMOOTH_TX =
+            new FloatProperty<View>("smoothTranslationX") {
+                @Override
+                public Float get(View v) {
+                    return v.getTranslationX();
+                }
+
+                @Override
+                public void setValue(View v, float logicalX) {
+                    SmoothPanState st = ACTIVE_PANS.get(v);
+                    if (st == null || st.done) {
+                        v.setTranslationX(logicalX);
+                        return;
+                    }
+                    long now = SystemClock.uptimeMillis();
+                    if (!st.initialized) {
+                        st.initialized = true;
+                        float d = st.oldX - logicalX;
+                        // Skip tiny drift and huge cross-track resets
+                        if (Math.abs(d) < MIN_GLIDE_PX || Math.abs(d) > v.getWidth() * 1.25f) {
+                            st.done = true;
+                            ACTIVE_PANS.remove(v);
+                            v.setTranslationX(logicalX);
+                            return;
+                        }
+                        st.delta = d;
+                        st.startMs = now;
+                        v.setTranslationX(logicalX + d);
+                        return;
+                    }
+                    long elapsed = now - st.startMs;
+                    if (elapsed >= PLAYING_GLIDE_MS) {
+                        st.done = true;
+                        ACTIVE_PANS.remove(v);
+                        v.setTranslationX(logicalX);
+                        return;
+                    }
+                    float t = Math.max(0f, elapsed / (float) PLAYING_GLIDE_MS);
+                    float inv = 1f - t;
+                    float ease = inv * inv * inv; // cubic ease-out: 1 -> 0
+                    v.setTranslationX(logicalX + st.delta * ease);
+                }
+            };
+
     /** Called right before returning ObjectAnimator from TranslateXAnimator.a(float, float). */
     public static void attachSmoothPan(ObjectAnimator anim) {
         if (anim == null) return;
@@ -88,45 +148,20 @@ public final class ArtworkSmoothHelper {
         if (!(target instanceof View)) return;
         final View view = (View) target;
         cancelPausedGlide(view);
-
-        final float oldX = view.getTranslationX();
         if (view.getWidth() <= 0) return;
 
-        final boolean[] initialized = {false};
-        final boolean[] done = {false};
-        final float[] offsetDelta = {0f};
-        final long[] startMs = {0L};
-
-        anim.addUpdateListener(a -> {
-            if (done[0]) return;
-            Object raw = a.getAnimatedValue();
-            if (!(raw instanceof Float)) {
-                done[0] = true;
-                return;
+        final SmoothPanState state = new SmoothPanState(view.getTranslationX());
+        ACTIVE_PANS.put(view, state);
+        anim.setProperty(SMOOTH_TX);
+        anim.addListener(new Animator.AnimatorListener() {
+            @Override public void onAnimationStart(Animator animation) {}
+            @Override public void onAnimationRepeat(Animator animation) {}
+            @Override public void onAnimationCancel(Animator animation) {
+                if (ACTIVE_PANS.get(view) == state) ACTIVE_PANS.remove(view);
             }
-            float logicalX = (Float) raw;
-            long now = SystemClock.uptimeMillis();
-            if (!initialized[0]) {
-                initialized[0] = true;
-                float d = oldX - logicalX;
-                if (Math.abs(d) < MIN_GLIDE_PX) {
-                    done[0] = true;
-                    return;
-                }
-                offsetDelta[0] = d;
-                startMs[0] = now;
-                view.setTranslationX(logicalX + d);
-                return;
+            @Override public void onAnimationEnd(Animator animation) {
+                if (ACTIVE_PANS.get(view) == state) ACTIVE_PANS.remove(view);
             }
-            long elapsed = now - startMs[0];
-            if (elapsed >= PLAYING_GLIDE_MS) {
-                done[0] = true;
-                return;
-            }
-            float t = elapsed / (float) PLAYING_GLIDE_MS;
-            float inv = 1f - t;
-            float ease = inv * inv * inv; // cubic ease-out: 1 -> 0
-            view.setTranslationX(logicalX + offsetDelta[0] * ease);
         });
     }
 

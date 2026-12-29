@@ -137,6 +137,12 @@ public final class LyricsOverlayController {
 
     private LinearLayout statusBox;
     private TextView statusTextView;
+    private SearchingDotsView searchingDots;
+    private LinearLayout waveTimeRow;
+    private TextView waveTimeCurTv;
+    private TextView waveTimeTotalTv;
+    private long lastWaveCurSec = -1L;
+    private long lastWaveDurSec = -1L;
     private LinearLayout statusActionsRow;
     private TextView statusBackBtn;
 
@@ -249,6 +255,9 @@ public final class LyricsOverlayController {
                     if (stageView.isUserScrolling()) updateFabDirectionArrow();
                 }
             }
+            if (waveTimeRow != null && waveTimeRow.getVisibility() == View.VISIBLE) {
+                updateWaveTimeTexts(pos);
+            }
             if (playing) {
                 if (Build.VERSION.SDK_INT >= 16) {
                     rootView.postOnAnimation(this);
@@ -271,6 +280,13 @@ public final class LyricsOverlayController {
                 LyricsBlurHelper.applyArtworkBlur(artworkView, blurFallbackView, computeBlurProgress(openProgress));
             }
             applyToolbarButtonsVisibility();
+            if (LyricsConfig.K_SHOW_TIME_UNDER_WAVE.equals(key) && isOpen() && waveTimeRow != null) {
+                boolean show = LyricsConfig.get().showTimeUnderWave;
+                waveTimeRow.setVisibility(show ? View.VISIBLE : View.GONE);
+                waveTimeRow.setAlpha(show ? openProgress : 0f);
+                if (show) updateWaveTimeTexts(LyricsBridge.getCurrentPositionMs());
+                updateOverlayMargins();
+            }
             if (LyricsConfig.K_CONTAINER_HEIGHT_PCT.equals(key) && isOpen()) {
                 updateOverlayMargins();
             }
@@ -408,6 +424,11 @@ public final class LyricsOverlayController {
     }
 
     public void onPlayerSlide(float slideOffset) {
+        if (slideOffset <= 0.05f || slideOffset >= 0.90f || (isOpen() && slideOffset < 0.95f)) {
+            android.util.Log.d("MorpheLyrics", "SLIDE=" + slideOffset
+                    + " key=" + boundTrackKey + " open=" + openProgress
+                    + " mini=" + isMiniPlayerShowing() + " focus=" + rootView.hasWindowFocus());
+        }
         if (slideOffset < 0.95f) {
             if (!isMiniPlayerShowing()) {
                 android.util.Log.d("MorpheLyrics", "ignored bogus slide=" + slideOffset + " key=" + boundTrackKey);
@@ -428,6 +449,9 @@ public final class LyricsOverlayController {
     }
 
     private void restoreOpenSync() {
+        android.util.Log.d("MorpheLyrics", "RESTORE key=" + boundTrackKey
+                + " persisted=" + persistedOpenTrackKey + " open=" + openProgress
+                + " mini=" + isMiniPlayerShowing() + " attached=" + rootView.isAttachedToWindow());
         if (boundTrackKey.isEmpty() || !boundTrackKey.equals(persistedOpenTrackKey)) return;
         if (isMiniPlayerShowing()) return;
         LyricsBridge.markActiveController(this);
@@ -445,10 +469,15 @@ public final class LyricsOverlayController {
 
     public void closeImmediate() {
         persistedOpenTrackKey = "";
+        android.util.Log.d("MorpheLyrics", "PERSISTED->EMPTY close");
         hideVisualOverlayOnly();
     }
 
     private void hideVisualOverlayOnly() {
+        android.util.Log.d("MorpheLyrics", "HIDE key=" + boundTrackKey
+                + " open=" + openProgress + " mini=" + isMiniPlayerShowing()
+                + " persisted=" + persistedOpenTrackKey, new Exception("who-hid"));
+        if (searchingDots != null) searchingDots.setVisibility(View.GONE);
         if (transitionAnimator != null) {
             transitionAnimator.cancel();
             transitionAnimator = null;
@@ -657,6 +686,41 @@ public final class LyricsOverlayController {
         overlayRoot.setOnTouchListener(closeDetector);
         host.addView(overlayRoot, insertIdx + 2, matchParentParams(host));
 
+        waveTimeRow = new LinearLayout(ctx);
+        waveTimeRow.setOrientation(LinearLayout.HORIZONTAL);
+        waveTimeRow.setGravity(Gravity.CENTER_VERTICAL);
+        waveTimeRow.setPadding(dp(20), 0, dp(20), 0);
+        waveTimeRow.setVisibility(View.GONE);
+        waveTimeRow.setAlpha(0f);
+
+        waveTimeCurTv = new TextView(ctx);
+        waveTimeCurTv.setTextColor(0xE6FFFFFF);
+        waveTimeCurTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        waveTimeCurTv.setTypeface(Typeface.DEFAULT_BOLD);
+        waveTimeCurTv.setFontFeatureSettings("tnum");
+        waveTimeCurTv.setText("0:00");
+        waveTimeRow.addView(waveTimeCurTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        waveTimeTotalTv = new TextView(ctx);
+        waveTimeTotalTv.setTextColor(0xA6FFFFFF);
+        waveTimeTotalTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        waveTimeTotalTv.setFontFeatureSettings("tnum");
+        waveTimeTotalTv.setGravity(Gravity.END);
+        waveTimeTotalTv.setText("0:00");
+        waveTimeRow.addView(waveTimeTotalTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ViewGroup.LayoutParams wtLp;
+        if (host instanceof RelativeLayout) {
+            RelativeLayout.LayoutParams rlp = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+            wtLp = rlp;
+        } else {
+            wtLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        }
+        host.addView(waveTimeRow, insertIdx + 3, wtLp);
+
         LinearLayout column = new LinearLayout(ctx);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setClipChildren(false);
@@ -681,15 +745,22 @@ public final class LyricsOverlayController {
 
         headerTitleView = new TextView(ctx);
         headerTitleView.setTextColor(0xFFFFFFFF);
-        headerTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        headerTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
         headerTitleView.setTypeface(Typeface.DEFAULT_BOLD);
         headerTitleView.setSingleLine(true);
+        headerTitleView.setMaxLines(1);
         headerTitleView.setEllipsize(TextUtils.TruncateAt.END);
-        titleCol.addView(headerTitleView);
+        if (Build.VERSION.SDK_INT >= 26) {
+            headerTitleView.setAutoSizeTextTypeUniformWithConfiguration(
+                    15, 21, 1, TypedValue.COMPLEX_UNIT_SP);
+        }
+        titleCol.addView(headerTitleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
 
         headerSubView = new TextView(ctx);
         headerSubView.setTextColor(0xB3FFFFFF);
-        headerSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        headerSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+
         headerSubView.setSingleLine(true);
         headerSubView.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(headerSubView);
@@ -829,6 +900,11 @@ public final class LyricsOverlayController {
         statusTextView.setTextColor(0xE6FFFFFF);
         statusTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         statusTextView.setGravity(Gravity.CENTER);
+        searchingDots = new SearchingDotsView(ctx);
+        searchingDots.setVisibility(View.GONE);
+        LinearLayout.LayoutParams sdLp = new LinearLayout.LayoutParams(dp(64), dp(28));
+        sdLp.bottomMargin = dp(8);
+        statusBox.addView(searchingDots, sdLp);
         statusBox.addView(statusTextView);
 
         statusActionsRow = new LinearLayout(ctx);
@@ -1291,6 +1367,41 @@ public final class LyricsOverlayController {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
         @Override public int getIntrinsicWidth() { return dp(18); }
         @Override public int getIntrinsicHeight() { return dp(18); }
+    }
+
+    private final class SearchingDotsView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        SearchingDotsView(Context context) {
+            super(context);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        @Override
+        protected void onMeasure(int ws, int hs) {
+            setMeasuredDimension(dp(64), dp(28));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (getVisibility() != VISIBLE || !isAttachedToWindow()) return;
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.58f;
+            float gap = dp(16);
+            float r = dp(4.5f);
+            double t = android.os.SystemClock.uptimeMillis() / 170.0;
+
+            for (int i = 0; i < 3; i++) {
+                float wave = (float) Math.sin(t - i * 0.85);
+                float lift = Math.max(0f, wave);
+                float y = cy - dp(6.5f) * lift;
+                float rad = r * (0.85f + 0.22f * lift);
+                int alpha = Math.round(110f + 145f * lift);
+                paint.setColor(withAlpha(activeAccent, alpha));
+                canvas.drawCircle(cx + (i - 1) * gap, y, rad, paint);
+            }
+            postInvalidateOnAnimation();
+        }
     }
 
     /** Clean clock base with cutout copy badge in the bottom-right corner. */
@@ -2598,7 +2709,10 @@ public final class LyricsOverlayController {
                     draggingClose = false;
                     isDraggingOpenClose = false;
                     boolean shouldClose = openProgress < 0.82f || vy > 450f;
-                    if (shouldClose) persistedOpenTrackKey = "";
+                    if (shouldClose) {
+                        persistedOpenTrackKey = "";
+                        android.util.Log.d("MorpheLyrics", "PERSISTED->EMPTY touch");
+                    }
                     animateTo(shouldClose ? 0f : 1f);
                     return true;
 
@@ -2657,6 +2771,19 @@ public final class LyricsOverlayController {
 
         int[] rootLoc = new int[2];
         rootView.getLocationInWindow(rootLoc);
+
+        if (waveTimeRow != null) {
+            int barTopLimit = resolveBottomLimit(rootLoc, rootView.getHeight());
+            int wtBottomMargin = Math.max(dp(12), rootView.getHeight() - barTopLimit + dp(10));
+            ViewGroup.LayoutParams wlp = waveTimeRow.getLayoutParams();
+            if (wlp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams wmlp = (ViewGroup.MarginLayoutParams) wlp;
+                if (wmlp.bottomMargin != wtBottomMargin) {
+                    wmlp.bottomMargin = wtBottomMargin;
+                    waveTimeRow.setLayoutParams(wmlp);
+                }
+            }
+        }
 
         int topPadding = getStatusBarHeightFallback();
         int rightSafe = (topBar != null && topBar.getWidth() > 0)
@@ -2729,6 +2856,19 @@ public final class LyricsOverlayController {
         int rootH = rootView.getHeight();
         int[] rootLoc = new int[2];
         rootView.getLocationInWindow(rootLoc);
+
+        if (waveTimeRow != null) {
+            int barTopLimit = resolveBottomLimit(rootLoc, rootH);
+            int wtBottomMargin = Math.max(dp(12), rootH - barTopLimit + dp(10));
+            ViewGroup.LayoutParams wlp = waveTimeRow.getLayoutParams();
+            if (wlp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams wmlp = (ViewGroup.MarginLayoutParams) wlp;
+                if (wmlp.bottomMargin != wtBottomMargin) {
+                    wmlp.bottomMargin = wtBottomMargin;
+                    waveTimeRow.setLayoutParams(wmlp);
+                }
+            }
+        }
 
         int topPadding = getStatusBarHeightFallback();
         int rightSafe = (topBar != null && topBar.getWidth() > 0)
@@ -3009,6 +3149,11 @@ public final class LyricsOverlayController {
     }
 
     private void applyTransitionProgress(float p) {
+        if (this.openProgress > 0.05f && p <= 0.01f) {
+            android.util.Log.d("MorpheLyrics", "OPEN->0 key=" + boundTrackKey
+                    + " mini=" + isMiniPlayerShowing() + " focus=" + rootView.hasWindowFocus()
+                    + " persisted=" + persistedOpenTrackKey, new Exception("who-zero"));
+        }
         this.openProgress = Math.max(0f, Math.min(1f, p));
         boolean visible = openProgress > 0.01f;
 
@@ -3023,6 +3168,13 @@ public final class LyricsOverlayController {
             overlayRoot.setVisibility(visible ? View.VISIBLE : View.GONE);
             overlayRoot.setAlpha(openProgress);
             overlayRoot.setTranslationY((1f - openProgress) * dp(28));
+        }
+
+        if (waveTimeRow != null) {
+            boolean showTime = visible && LyricsConfig.get().showTimeUnderWave;
+            waveTimeRow.setVisibility(showTime ? View.VISIBLE : View.GONE);
+            waveTimeRow.setAlpha(openProgress);
+            if (showTime) updateWaveTimeTexts(LyricsBridge.getCurrentPositionMs());
         }
 
         if (waveformContainer != null) {
@@ -3120,6 +3272,7 @@ public final class LyricsOverlayController {
     }
 
     private void applyLoadedLyrics(LyricsModels.LyricsData data) {
+        if (searchingDots != null) searchingDots.setVisibility(View.GONE);
         this.currentLyrics = data;
         this.romanizedSyncedLines = null;
         this.romanizedPlainBlock = null;
@@ -3180,6 +3333,11 @@ public final class LyricsOverlayController {
         if (returnFab != null) returnFab.setVisibility(View.GONE);
 
         statusTextView.setText(msg);
+        if (searchingDots != null) {
+            boolean isSearching = !showActionButtons;
+            searchingDots.setVisibility(isSearching ? View.VISIBLE : View.GONE);
+            if (isSearching) searchingDots.invalidate();
+        }
         statusActionsRow.setVisibility(showActionButtons ? View.VISIBLE : View.GONE);
         boolean canGoBack = showActionButtons && currentLyrics != null && currentLyrics.hasContent();
         statusBackBtn.setVisibility(canGoBack ? View.VISIBLE : View.GONE);
@@ -3274,6 +3432,20 @@ public final class LyricsOverlayController {
 
     private boolean isShownOnScreen() {
         return rootView.isAttachedToWindow() && rootView.getWindowVisibility() == View.VISIBLE;
+    }
+
+    private void updateWaveTimeTexts(long posMs) {
+        long durMs = getActualTrackDurationMs();
+        long curSec = Math.max(0L, posMs / 1000L);
+        long durSec = Math.max(0L, durMs / 1000L);
+        if (curSec != lastWaveCurSec && waveTimeCurTv != null) {
+            lastWaveCurSec = curSec;
+            waveTimeCurTv.setText(formatTime(posMs));
+        }
+        if (durSec != lastWaveDurSec && waveTimeTotalTv != null) {
+            lastWaveDurSec = durSec;
+            waveTimeTotalTv.setText(durMs > 0L ? formatTime(durMs) : "--:--");
+        }
     }
 
     private static String formatTime(long ms) {

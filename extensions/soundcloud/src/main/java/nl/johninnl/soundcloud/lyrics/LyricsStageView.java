@@ -24,6 +24,8 @@ import android.widget.OverScroller;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Hardware-accelerated lyrics stage with:
@@ -357,6 +359,37 @@ final class LyricsStageView extends View {
         return Math.round(rawMs / playbackSpeed);
     }
 
+    private static final Pattern PAREN_BG = Pattern.compile("\\(([^()]+)\\)|\\uFF08([^\\uFF08\\uFF09]+)\\uFF09");
+    private static final class ParenSplit {
+        final String lead;
+        final List<String> subs;
+        ParenSplit(String lead, List<String> subs) {
+            this.lead = lead;
+            this.subs = subs;
+        }
+    }
+
+    private static ParenSplit splitParenBackground(String text) {
+        if (text == null || (text.indexOf('(') < 0 && text.indexOf('\uFF08') < 0)) {
+            return null;
+        }
+        Matcher m = PAREN_BG.matcher(text);
+        List<String> subs = new ArrayList<>();
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String inner = m.group(1) != null ? m.group(1) : m.group(2);
+            if (inner != null) {
+                String cleaned = inner.trim();
+                if (!cleaned.isEmpty()) subs.add(cleaned);
+            }
+            m.appendReplacement(sb, " ");
+        }
+        if (subs.isEmpty()) return null;
+        m.appendTail(sb);
+        String lead = sb.toString().replaceAll("\\s{2,}", " ").trim();
+        return new ParenSplit(lead, subs);
+    }
+
     private void rebuildLayoutsIfNeeded(boolean force) {
         int w = getWidth();
         if (w <= 0) return;
@@ -453,6 +486,24 @@ final class LyricsStageView extends View {
 
             boolean opp = cfg.showDuetsBg && ln.oppositeAligned;
             Row r = new Row(false, false, false, i, opp, ln.timeMs, ln.endTimeMs, "");
+            ParenSplit paren = (cfg.showDuetsBg && ln.backgroundVocals.isEmpty()
+                    && !(useRomanized && !ln.transliteratedText.isEmpty())
+                    && (!ln.hasSyllables() || useRomanized || !cfg.animSyllable))
+                    ? splitParenBackground(resolveLineDisplay(i, ln))
+                    : null;
+
+            if (paren != null && paren.lead.isEmpty()) {
+                // Entire line was in parentheses -> render directly as secondary background row
+                for (int si = 0; si < paren.subs.size(); si++) {
+                    Row br = new Row(false, true, false, i, opp, ln.timeMs, ln.endTimeMs, "");
+                    wrapPlainParagraph(br, paren.subs.get(si), bgVocalPaint, maxTextW * 0.90f, bgLineH, cfg.centerAlign);
+                    if (opp && !cfg.centerAlign) alignRight(br, maxTextW);
+                    br.curHeight = br.contentHeight;
+                    rows.add(br);
+                }
+                continue;
+            }
+
             boolean lineHasNativeTr = !ln.transliteratedText.isEmpty();
 
             if (useRomanized && lineHasNativeTr) {
@@ -461,12 +512,21 @@ final class LyricsStageView extends View {
             } else if (!useRomanized && ln.hasSyllables() && cfg.animSyllable) {
                 wrapSyllables(r, ln.syllables, leadPaint, maxTextW, leadLineH, cfg.centerAlign, opp);
             } else {
-                String display = resolveLineDisplay(i, ln);
+                String display = paren != null ? paren.lead : resolveLineDisplay(i, ln);
                 wrapPlainParagraph(r, display, leadPaint, maxTextW, leadLineH, cfg.centerAlign);
                 if (opp && !cfg.centerAlign) alignRight(r, maxTextW);
             }
             r.curHeight = r.contentHeight;
             rows.add(r);
+            if (paren != null) {
+                for (int si = 0; si < paren.subs.size(); si++) {
+                    Row br = new Row(false, true, false, i, opp, ln.timeMs, ln.endTimeMs, "");
+                    wrapPlainParagraph(br, paren.subs.get(si), bgVocalPaint, maxTextW * 0.90f, bgLineH, cfg.centerAlign);
+                    if (opp && !cfg.centerAlign) alignRight(br, maxTextW);
+                    br.curHeight = br.contentHeight;
+                    rows.add(br);
+                }
+            }
 
             if (cfg.showDuetsBg && !ln.backgroundVocals.isEmpty()) {
                 for (int bi = 0; bi < ln.backgroundVocals.size(); bi++) {

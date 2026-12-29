@@ -43,6 +43,7 @@ public final class LyricsConfig {
     public static final int LINE_ANIM_BREATHE = 4;
     public static final String K_SHOW_DUETS_BG = "lyr_show_duets_bg";
     public static final String K_SHOW_CREDITS = "lyr_show_credits";
+    public static final String K_SHOW_TIME_UNDER_WAVE = "lyr_show_time_under_wave";
 
     // Toolbar buttons visibility
     public static final String K_BTN_OFFSET = "lyr_btn_offset";
@@ -167,6 +168,7 @@ public final class LyricsConfig {
         public final boolean animCascadeScroll;
         public final boolean showDuetsBg;
         public final boolean showCredits;
+        public final boolean showTimeUnderWave;
 
         public final boolean btnOffset;
         public final boolean btnRomanize;
@@ -202,6 +204,7 @@ public final class LyricsConfig {
                 animCascadeScroll = true;
                 showDuetsBg = true;
                 showCredits = true;
+                showTimeUnderWave = false;
 
                 btnOffset = true;
                 btnRomanize = true;
@@ -236,6 +239,7 @@ public final class LyricsConfig {
             animCascadeScroll = p.getBoolean(K_ANIM_CASCADE_SCROLL, true);
             showDuetsBg = p.getBoolean(K_SHOW_DUETS_BG, true);
             showCredits = p.getBoolean(K_SHOW_CREDITS, true);
+            showTimeUnderWave = p.getBoolean(K_SHOW_TIME_UNDER_WAVE, false);
 
             btnOffset = p.getBoolean(K_BTN_OFFSET, true);
             btnRomanize = p.getBoolean(K_BTN_ROMANIZE, true);
@@ -353,6 +357,22 @@ public final class LyricsConfig {
 
     public static void resetSources() {
         saveSources(defaultSources());
+    }
+
+    /** Resets every lyr_* preference including custom sources. Never touches lyrics cache. */
+    public static void resetToDefaults() {
+        SharedPreferences p = MorphePrefs.raw();
+        if (p == null) return;
+        SharedPreferences.Editor ed = p.edit();
+        for (String key : new ArrayList<>(p.getAll().keySet())) {
+            if (key != null && key.startsWith(KEY_PREFIX)) {
+                ed.remove(key);
+            }
+        }
+        ed.apply();
+        reload();
+        // An empty value means "default sources"; the put also notifies open listeners.
+        MorphePrefs.putString(K_SOURCES_JSON, "");
     }
 
     private static int parseLineAnim(String raw) {
