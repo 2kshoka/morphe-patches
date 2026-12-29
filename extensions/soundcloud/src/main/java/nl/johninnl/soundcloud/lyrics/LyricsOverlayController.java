@@ -156,6 +156,7 @@ public final class LyricsOverlayController {
     // State
     private LyricsModels.TrackInfo boundTrack;
     private String boundTrackKey = "";
+    private boolean isCurrentTrackPage;
     private LyricsModels.LyricsData currentLyrics;
     private boolean romanized;
     private boolean hasNonLatin;
@@ -377,6 +378,18 @@ public final class LyricsOverlayController {
         return isOpen() && isShownOnScreen() && !isMiniPlayerShowing();
     }
 
+    void setIsCurrentTrack(boolean current) {
+        this.isCurrentTrackPage = current;
+    }
+
+    boolean isCurrentTrack() {
+        return isCurrentTrackPage;
+    }
+
+    String getBoundTrackKey() {
+        return boundTrackKey;
+    }
+
     public void bindTrack(LyricsModels.TrackInfo track) {
         if (track == null || !track.isValid()) return;
         String newKey = LyricsNormalizer.buildCacheKey(track.artist, track.title);
@@ -415,8 +428,6 @@ public final class LyricsOverlayController {
     }
 
     public void onPageDeselected() {
-        android.util.Log.d("MorpheLyrics", "onPageDeselected key=" + boundTrackKey
-                + " open=" + isOpen() + " mini=" + isMiniPlayerShowing() + " focus=" + rootView.hasWindowFocus());
         if (!isMiniPlayerShowing() && isShownOnScreen() && boundTrackKey.equals(persistedOpenTrackKey)) {
             return;
         }
@@ -424,14 +435,8 @@ public final class LyricsOverlayController {
     }
 
     public void onPlayerSlide(float slideOffset) {
-        if (slideOffset <= 0.05f || slideOffset >= 0.90f || (isOpen() && slideOffset < 0.95f)) {
-            android.util.Log.d("MorpheLyrics", "SLIDE=" + slideOffset
-                    + " key=" + boundTrackKey + " open=" + openProgress
-                    + " mini=" + isMiniPlayerShowing() + " focus=" + rootView.hasWindowFocus());
-        }
         if (slideOffset < 0.95f) {
             if (!isMiniPlayerShowing()) {
-                android.util.Log.d("MorpheLyrics", "ignored bogus slide=" + slideOffset + " key=" + boundTrackKey);
                 return;
             }
             if (!rootView.hasWindowFocus()) return;
@@ -449,9 +454,6 @@ public final class LyricsOverlayController {
     }
 
     private void restoreOpenSync() {
-        android.util.Log.d("MorpheLyrics", "RESTORE key=" + boundTrackKey
-                + " persisted=" + persistedOpenTrackKey + " open=" + openProgress
-                + " mini=" + isMiniPlayerShowing() + " attached=" + rootView.isAttachedToWindow());
         if (boundTrackKey.isEmpty() || !boundTrackKey.equals(persistedOpenTrackKey)) return;
         if (isMiniPlayerShowing()) return;
         LyricsBridge.markActiveController(this);
@@ -469,14 +471,10 @@ public final class LyricsOverlayController {
 
     public void closeImmediate() {
         persistedOpenTrackKey = "";
-        android.util.Log.d("MorpheLyrics", "PERSISTED->EMPTY close");
         hideVisualOverlayOnly();
     }
 
     private void hideVisualOverlayOnly() {
-        android.util.Log.d("MorpheLyrics", "HIDE key=" + boundTrackKey
-                + " open=" + openProgress + " mini=" + isMiniPlayerShowing()
-                + " persisted=" + persistedOpenTrackKey, new Exception("who-hid"));
         if (searchingDots != null) searchingDots.setVisibility(View.GONE);
         if (transitionAnimator != null) {
             transitionAnimator.cancel();
@@ -2709,10 +2707,7 @@ public final class LyricsOverlayController {
                     draggingClose = false;
                     isDraggingOpenClose = false;
                     boolean shouldClose = openProgress < 0.82f || vy > 450f;
-                    if (shouldClose) {
-                        persistedOpenTrackKey = "";
-                        android.util.Log.d("MorpheLyrics", "PERSISTED->EMPTY touch");
-                    }
+                    if (shouldClose) persistedOpenTrackKey = "";
                     animateTo(shouldClose ? 0f : 1f);
                     return true;
 
@@ -3149,11 +3144,6 @@ public final class LyricsOverlayController {
     }
 
     private void applyTransitionProgress(float p) {
-        if (this.openProgress > 0.05f && p <= 0.01f) {
-            android.util.Log.d("MorpheLyrics", "OPEN->0 key=" + boundTrackKey
-                    + " mini=" + isMiniPlayerShowing() + " focus=" + rootView.hasWindowFocus()
-                    + " persisted=" + persistedOpenTrackKey, new Exception("who-zero"));
-        }
         this.openProgress = Math.max(0f, Math.min(1f, p));
         boolean visible = openProgress > 0.01f;
 

@@ -96,6 +96,11 @@ final class LyricsStageView extends View {
     private int activeRowIdx = -1;
     private int activeLineIdx = -1;
     private long currentPosMs;
+    private long targetPosMs;
+    private double smoothPosMs;
+    private boolean smoothClockInit;
+    private long lastClockNs;
+    private float trackMedianMsPerUnit = 165f;
     private boolean isPlaying;
 
     // Scroll & gesture state
@@ -165,6 +170,7 @@ final class LyricsStageView extends View {
 
         // Isolated API 31+ RenderNode blur wrapper
         Object blurHolder;
+        boolean soloBackground;
         long activeDurMs; // cache for the plain-line animation
 
         Row(boolean isInterlude, boolean isBackground, boolean isCredits,
@@ -260,6 +266,8 @@ final class LyricsStageView extends View {
 
     void setData(LyricsModels.LyricsData data, List<String> romanized, boolean useRomanized,
                  LyricsRomanizer.ScriptType scriptType, float playbackSpeed, int syncOffsetMs) {
+        smoothClockInit = false;
+        lastClockNs = 0L;
         this.data = data;
         this.romanizedLines = romanized;
         this.useRomanized = useRomanized;
@@ -278,6 +286,8 @@ final class LyricsStageView extends View {
     }
 
     void clearData() {
+        smoothClockInit = false;
+        lastClockNs = 0L;
         this.data = null;
         this.romanizedLines = null;
         this.rows.clear();
@@ -307,8 +317,14 @@ final class LyricsStageView extends View {
     }
 
     void setPlaybackState(long posMs, boolean playing) {
+        this.targetPosMs = posMs;
         this.currentPosMs = posMs;
         this.isPlaying = playing;
+        if (!smoothClockInit || !playing || Math.abs(posMs - smoothPosMs) > 650.0) {
+            smoothPosMs = posMs;
+            smoothClockInit = true;
+            lastClockNs = SystemClock.elapsedRealtimeNanos();
+        }
     }
 
     void resumeAutoScroll() {
@@ -360,34 +376,47 @@ final class LyricsStageView extends View {
     }
 
     private static final Pattern PAREN_BG = Pattern.compile("\\(([^()]+)\\)|\\uFF08([^\\uFF08\\uFF09]+)\\uFF09");
-    private static final class ParenSplit {
-        final String lead;
-        final List<String> subs;
-        ParenSplit(String lead, List<String> subs) {
-            this.lead = lead;
-            this.subs = subs;
+    private static final class LinePart {
+        final String text;
+        final boolean isBg;
+
+        LinePart(String text, boolean isBg) {
+            this.text = text;
+            this.isBg = isBg;
         }
     }
 
-    private static ParenSplit splitParenBackground(String text) {
+    private static List<LinePart> splitParenParts(String text) {
         if (text == null || (text.indexOf('(') < 0 && text.indexOf('\uFF08') < 0)) {
             return null;
         }
         Matcher m = PAREN_BG.matcher(text);
-        List<String> subs = new ArrayList<>();
-        StringBuffer sb = new StringBuffer();
+        List<LinePart> parts = new ArrayList<>();
+        int cursor = 0;
+        boolean foundBg = false;
         while (m.find()) {
+            if (m.start() > cursor) {
+                String before = text.substring(cursor, m.start())
+                        .replaceFirst("^[,;]+\\s*", "").trim();
+                if (!before.isEmpty()) parts.add(new LinePart(before, false));
+            }
             String inner = m.group(1) != null ? m.group(1) : m.group(2);
             if (inner != null) {
                 String cleaned = inner.trim();
-                if (!cleaned.isEmpty()) subs.add(cleaned);
+                if (!cleaned.isEmpty()) {
+                    parts.add(new LinePart(cleaned, true));
+                    foundBg = true;
+                }
             }
-            m.appendReplacement(sb, " ");
+            cursor = m.end();
         }
-        if (subs.isEmpty()) return null;
-        m.appendTail(sb);
-        String lead = sb.toString().replaceAll("\\s{2,}", " ").trim();
-        return new ParenSplit(lead, subs);
+        if (!foundBg) return null;
+        if (cursor < text.length()) {
+            String after = text.substring(cursor)
+                    .replaceFirst("^[,;]+\\s*", "").trim();
+            if (!after.isEmpty()) parts.add(new LinePart(after, false));
+        }
+        return parts.isEmpty() ? null : parts;
     }
 
     private void rebuildLayoutsIfNeeded(boolean force) {
@@ -445,6 +474,8 @@ final class LyricsStageView extends View {
         }
 
         List<LyricsModels.Line> srcLines = data.syncedLines;
+        trackMedianMsPerUnit = computeMedianMsPerUnit(srcLines);
+        float bgMaxW = cfg.centerAlign ? maxTextW : (maxTextW * 0.90f);
         boolean isSyllable = data.isSyllableSynced();
         long interludeThreshold = isSyllable ? 2800L : 4800L;
 
@@ -485,47 +516,43 @@ final class LyricsStageView extends View {
             }
 
             boolean opp = cfg.showDuetsBg && ln.oppositeAligned;
-            Row r = new Row(false, false, false, i, opp, ln.timeMs, ln.endTimeMs, "");
-            ParenSplit paren = (cfg.showDuetsBg && ln.backgroundVocals.isEmpty()
-                    && !(useRomanized && !ln.transliteratedText.isEmpty())
-                    && (!ln.hasSyllables() || useRomanized || !cfg.animSyllable))
-                    ? splitParenBackground(resolveLineDisplay(i, ln))
+            boolean useSyllableRow = !useRomanized && ln.hasSyllables() && cfg.animSyllable;
+            boolean lineHasNativeTr = useRomanized && !ln.transliteratedText.isEmpty();
+
+            List<LinePart> parenParts = (cfg.showDuetsBg && ln.backgroundVocals.isEmpty() && !useSyllableRow)
+                    ? splitParenParts(lineHasNativeTr ? ln.transliteratedText : resolveLineDisplay(i, ln))
                     : null;
 
-            if (paren != null && paren.lead.isEmpty()) {
-                // Entire line was in parentheses -> render directly as secondary background row
-                for (int si = 0; si < paren.subs.size(); si++) {
-                    Row br = new Row(false, true, false, i, opp, ln.timeMs, ln.endTimeMs, "");
-                    wrapPlainParagraph(br, paren.subs.get(si), bgVocalPaint, maxTextW * 0.90f, bgLineH, cfg.centerAlign);
-                    if (opp && !cfg.centerAlign) alignRight(br, maxTextW);
-                    br.curHeight = br.contentHeight;
-                    rows.add(br);
+            if (parenParts != null) {
+                boolean hasAnyLead = false;
+                for (int pi = 0; pi < parenParts.size(); pi++) {
+                    if (!parenParts.get(pi).isBg) { hasAnyLead = true; break; }
                 }
-                continue;
-            }
-
-            boolean lineHasNativeTr = !ln.transliteratedText.isEmpty();
-
-            if (useRomanized && lineHasNativeTr) {
-                wrapPlainParagraph(r, ln.transliteratedText, leadPaint, maxTextW, leadLineH, cfg.centerAlign);
-                if (opp && !cfg.centerAlign) alignRight(r, maxTextW);
-            } else if (!useRomanized && ln.hasSyllables() && cfg.animSyllable) {
-                wrapSyllables(r, ln.syllables, leadPaint, maxTextW, leadLineH, cfg.centerAlign, opp);
+                for (int pi = 0; pi < parenParts.size(); pi++) {
+                    LinePart part = parenParts.get(pi);
+                    Row pr = new Row(false, part.isBg, false, i, opp, ln.timeMs, ln.endTimeMs, "");
+                    if (part.isBg && !hasAnyLead && pi == 0) pr.soloBackground = true;
+                    Paint targetP = part.isBg ? bgVocalPaint : leadPaint;
+                    float targetW = part.isBg ? bgMaxW : maxTextW;
+                    float targetH = part.isBg ? bgLineH : leadLineH;
+                    wrapPlainParagraph(pr, part.text, targetP, targetW, targetH, cfg.centerAlign);
+                    if (opp && !cfg.centerAlign) alignRight(pr, maxTextW);
+                    pr.curHeight = pr.contentHeight;
+                    rows.add(pr);
+                }
             } else {
-                String display = paren != null ? paren.lead : resolveLineDisplay(i, ln);
-                wrapPlainParagraph(r, display, leadPaint, maxTextW, leadLineH, cfg.centerAlign);
-                if (opp && !cfg.centerAlign) alignRight(r, maxTextW);
-            }
-            r.curHeight = r.contentHeight;
-            rows.add(r);
-            if (paren != null) {
-                for (int si = 0; si < paren.subs.size(); si++) {
-                    Row br = new Row(false, true, false, i, opp, ln.timeMs, ln.endTimeMs, "");
-                    wrapPlainParagraph(br, paren.subs.get(si), bgVocalPaint, maxTextW * 0.90f, bgLineH, cfg.centerAlign);
-                    if (opp && !cfg.centerAlign) alignRight(br, maxTextW);
-                    br.curHeight = br.contentHeight;
-                    rows.add(br);
+                Row r = new Row(false, false, false, i, opp, ln.timeMs, ln.endTimeMs, "");
+                if (lineHasNativeTr) {
+                    wrapPlainParagraph(r, ln.transliteratedText, leadPaint, maxTextW, leadLineH, cfg.centerAlign);
+                    if (opp && !cfg.centerAlign) alignRight(r, maxTextW);
+                } else if (useSyllableRow) {
+                    wrapSyllables(r, ln.syllables, leadPaint, maxTextW, leadLineH, cfg.centerAlign, opp);
+                } else {
+                    wrapPlainParagraph(r, resolveLineDisplay(i, ln), leadPaint, maxTextW, leadLineH, cfg.centerAlign);
+                    if (opp && !cfg.centerAlign) alignRight(r, maxTextW);
                 }
+                r.curHeight = r.contentHeight;
+                rows.add(r);
             }
 
             if (cfg.showDuetsBg && !ln.backgroundVocals.isEmpty()) {
@@ -533,10 +560,10 @@ final class LyricsStageView extends View {
                     LyricsModels.BackgroundVocal bv = ln.backgroundVocals.get(bi);
                     Row br = new Row(false, true, false, i, opp, bv.startMs, bv.endMs, "");
                     if (!useRomanized && !bv.syllables.isEmpty() && cfg.animSyllable) {
-                        wrapSyllables(br, bv.syllables, bgVocalPaint, maxTextW * 0.90f, bgLineH, cfg.centerAlign, opp);
+                        wrapSyllables(br, bv.syllables, bgVocalPaint, bgMaxW, bgLineH, cfg.centerAlign, opp);
                     } else {
                         String bTxt = useRomanized ? LyricsRomanizer.romanizeLineLocal(bv.text, scriptType) : bv.text;
-                        wrapPlainParagraph(br, bTxt, bgVocalPaint, maxTextW * 0.90f, bgLineH, cfg.centerAlign);
+                        wrapPlainParagraph(br, bTxt, bgVocalPaint, bgMaxW, bgLineH, cfg.centerAlign);
                         if (opp && !cfg.centerAlign) alignRight(br, maxTextW);
                     }
                     br.curHeight = br.contentHeight;
@@ -795,26 +822,37 @@ final class LyricsStageView extends View {
         vl.baselineY = rowIdx * lineH + ascent + (lineH - ascent) * 0.25f;
     }
 
-    private long computeRowActiveDurationMs(int rowIdx, Row r) {
-        if (r.activeDurMs > 0L) return r.activeDurMs;
-        if (r.endMs > r.startMs + 400L) {
-            r.activeDurMs = r.endMs - r.startMs;
-            return r.activeDurMs;
+    private float rowTotalWidth(Row r) {
+        float sum = 0f;
+        for (int i = 0; i < r.lines.size(); i++) sum += r.lines.get(i).width;
+        return sum;
+    }
+
+    private long computeGroupDurationMs(int gStart, int gEnd) {
+        Row first = rows.get(gStart);
+        if (first.activeDurMs > 0L) return first.activeDurMs;
+        if (first.endMs > first.startMs + 400L) {
+            first.activeDurMs = first.endMs - first.startMs;
+            return first.activeDurMs;
         }
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < r.lines.size(); i++) {
-            if (i > 0) sb.append(' ');
-            sb.append(r.lines.get(i).fullText);
+        for (int gi = gStart; gi <= gEnd; gi++) {
+            Row rr = rows.get(gi);
+            for (int li = 0; li < rr.lines.size(); li++) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(rr.lines.get(li).fullText);
+            }
         }
         long est = estimateLineSingDurationMs(sb.toString());
-        for (int i = rowIdx + 1; i < rows.size(); i++) {
+        for (int i = gEnd + 1; i < rows.size(); i++) {
             Row next = rows.get(i);
-            if (!next.isInterlude && !next.isBackground && !next.isCredits && next.startMs > r.startMs) {
-                est = Math.min(Math.max(800L, next.startMs - r.startMs), est);
+            if (!next.isInterlude && !next.isCredits && next.startMs > first.startMs) {
+                long gap = Math.max(700L, next.startMs - first.startMs);
+                est = Math.min(gap, est);
                 break;
             }
         }
-        r.activeDurMs = est;
+        first.activeDurMs = est;
         return est;
     }
 
@@ -960,8 +998,8 @@ final class LyricsStageView extends View {
         }
     }
 
-    private static long estimateLineSingDurationMs(String text) {
-        if (text == null || text.isEmpty()) return 3000L;
+    private static float countTextUnits(String text) {
+        if (text == null || text.isEmpty()) return 0f;
         float units = 0f;
         for (int i = 0; i < text.length(); ) {
             int cp = text.codePointAt(i);
@@ -980,8 +1018,31 @@ final class LyricsStageView extends View {
                 }
             }
         }
-        long est = Math.round(units * 145f + 1800f);
-        return Math.max(3000L, Math.min(12_000L, est));
+        return units;
+    }
+
+    private float computeMedianMsPerUnit(List<LyricsModels.Line> lines) {
+        List<Float> rates = new ArrayList<>();
+        for (int i = 0; i + 1 < lines.size(); i++) {
+            LyricsModels.Line cur = lines.get(i);
+            LyricsModels.Line nxt = lines.get(i + 1);
+            long dt = nxt.timeMs - cur.timeMs;
+            if (dt < 600L || dt > 9000L) continue;
+            float u = countTextUnits(cur.text);
+            if (u < 4f) continue;
+            float r = dt / u;
+            if (r >= 40f && r <= 520f) rates.add(r);
+        }
+        if (rates.size() < 4) return 165f;
+        java.util.Collections.sort(rates);
+        return Math.max(60f, Math.min(360f, rates.get(rates.size() / 2)));
+    }
+
+    private long estimateLineSingDurationMs(String text) {
+        float units = countTextUnits(text);
+        if (units <= 0.1f) return 1200L;
+        long est = Math.round(units * trackMedianMsPerUnit);
+        return Math.max(900L, Math.min(10_500L, est));
     }
 
     private void alignRight(Row row, float maxW) {
@@ -1016,7 +1077,26 @@ final class LyricsStageView extends View {
 
         LyricsConfig.Snapshot cfg = LyricsConfig.get();
         boolean isSynced = data != null && data.isSynced();
-        long trackPosMs = currentPosMs + syncOffsetMs;
+        // Smooth monotonic visual clock (prevents resume/tick backward jitter)
+        if (!smoothClockInit) {
+            smoothPosMs = targetPosMs;
+            smoothClockInit = true;
+        } else if (isPlaying) {
+            double err = targetPosMs - smoothPosMs;
+            double rate = 1.0; // position is real playback time
+            if (Math.abs(err) > 650.0) {
+                smoothPosMs = targetPosMs;
+            } else if (err < 0.0) {
+                rate *= Math.max(0.65, 1.0 + err / 600.0);
+                smoothPosMs += dt * 1000.0 * rate;
+            } else {
+                rate *= Math.min(1.35, 1.0 + err / 450.0);
+                smoothPosMs += dt * 1000.0 * rate;
+            }
+        } else {
+            smoothPosMs = targetPosMs;
+        }
+        long trackPosMs = Math.round(smoothPosMs) + syncOffsetMs;
 
         // 1. Resolve active row & line index
         int nextActiveRow = -1;
@@ -1033,9 +1113,9 @@ final class LyricsStageView extends View {
                     }
                     continue;
                 }
-                if (r.isBackground) continue;
+                if (r.isBackground && !r.soloBackground) continue;
                 if (effStart <= trackPosMs + 160L) {
-                    nextActiveRow = i;
+                    if (r.lineIndex < 0 || r.lineIndex != nextActiveLine) nextActiveRow = i;
                     nextActiveLine = r.lineIndex;
                 } else {
                     break;
@@ -1049,6 +1129,8 @@ final class LyricsStageView extends View {
         }
         activeRowIdx = nextActiveRow;
         activeLineIdx = nextActiveLine;
+        // While the waiting dots are active the previous line must not stay highlighted
+        boolean groupActive = isSynced && activeRowIdx >= 0 && !rows.get(activeRowIdx).isInterlude;
 
         // 2. Dynamic iOS-like sizing, breathing vertical gaps, opacity, and blur radius
         float baseGap = dp(cfg.lineGapDp);
@@ -1078,7 +1160,8 @@ final class LyricsStageView extends View {
             } else if (isSynced) {
                 int absD = activeRowIdx >= 0 ? Math.abs(i - activeRowIdx) : 0;
                 boolean isBg = r.isBackground;
-                boolean isAct = (i == activeRowIdx) || (isBg && r.lineIndex == activeLineIdx);
+                boolean isAct = (i == activeRowIdx)
+                        || (groupActive && r.lineIndex >= 0 && r.lineIndex == activeLineIdx);
 
                 if (cfg.animDynamicSpacing) {
                     if (isAct) tgtScale = 1.0f;
@@ -1123,8 +1206,17 @@ final class LyricsStageView extends View {
                 animMoving = true;
             }
 
-            float topGap = r.isBackground ? dp(4f) : baseGap;
-            if (isSynced && cfg.animDynamicSpacing && i == activeRowIdx && i > 0) {
+            boolean sameGroupPrev = i > 0 && r.lineIndex >= 0
+                    && r.lineIndex == rows.get(i - 1).lineIndex;
+            boolean sameGroupNext = i + 1 < rows.size() && r.lineIndex >= 0
+                    && r.lineIndex == rows.get(i + 1).lineIndex;
+            boolean activeDots = i == activeRowIdx && r.isInterlude;
+            boolean inGroup = groupActive && r.lineIndex >= 0 && r.lineIndex == activeLineIdx;
+            boolean isGroupStart = isSynced && (activeDots || (inGroup && !sameGroupPrev));
+            boolean isGroupEnd = isSynced && (activeDots || (inGroup && !sameGroupNext));
+
+            float topGap = sameGroupPrev ? dp(1f) : baseGap;
+            if (cfg.animDynamicSpacing && isGroupStart && i > 0) {
                 topGap += extraFocusGap;
             }
             if (i > 0 && r.curHeight > 0.5f) {
@@ -1136,7 +1228,7 @@ final class LyricsStageView extends View {
             }
             r.targetTopY = yPos;
             cursorY += r.curHeight;
-            if (isSynced && cfg.animDynamicSpacing && i == activeRowIdx && r.curHeight > 0.5f) {
+            if (cfg.animDynamicSpacing && isGroupEnd && r.curHeight > 0.5f) {
                 cursorY += extraFocusGap;
             }
         }
@@ -1211,7 +1303,8 @@ final class LyricsStageView extends View {
                 continue;
             }
 
-            boolean isActLead = isSynced && i == activeRowIdx && !r.isBackground && !r.isCredits;
+            boolean isActLead = groupActive && r.lineIndex >= 0 && r.lineIndex == activeLineIdx
+                    && !r.isBackground && !r.isCredits;
             float pivotX = cfg.centerAlign
                     ? (w * 0.5f)
                     : (r.oppositeAligned ? (w - sidePad) : sidePad);
@@ -1276,16 +1369,46 @@ final class LyricsStageView extends View {
         boolean drawSyllables = (isActLead || (r.isBackground && r.lineIndex == activeLineIdx))
                 && cfg.animSyllable && !useRomanized && data != null && data.isSyllableSynced();
 
-        boolean drawLineAnim = isActLead && !drawSyllables && !r.isCredits
-                && cfg.activeLineAnim != LyricsConfig.LINE_ANIM_OFF
-                && data != null && data.isSynced();
+        boolean isInActiveGroup = data != null && data.isSynced() && r.lineIndex >= 0
+                && r.lineIndex == activeLineIdx && activeRowIdx >= 0
+                && !rows.get(activeRowIdx).isInterlude;
+        boolean drawLineAnim = isInActiveGroup && !drawSyllables && !r.isCredits
+                && cfg.activeLineAnim != LyricsConfig.LINE_ANIM_OFF;
 
         if (drawLineAnim) {
+            int gStart = rowIdx;
+            int gEnd = rowIdx;
+            while (gStart > 0 && rows.get(gStart - 1).lineIndex == r.lineIndex && !rows.get(gStart - 1).isInterlude) {
+                gStart--;
+            }
+            while (gEnd + 1 < rows.size() && rows.get(gEnd + 1).lineIndex == r.lineIndex && !rows.get(gEnd + 1).isInterlude) {
+                gEnd++;
+            }
             long effStart = effectiveMs(r.startMs);
-            long effDur = Math.max(800L, Math.round(computeRowActiveDurationMs(rowIdx, r)
+            long effDur = Math.max(700L, Math.round(computeGroupDurationMs(gStart, gEnd)
                     / (Math.abs(playbackSpeed - 1.0f) < 0.005f ? 1.0f : playbackSpeed)));
-            float prog = Math.max(0f, Math.min(1f, (trackPosMs - effStart) / (float) effDur));
-            drawAnimatedActiveRow(c, r, p, baseAlpha, sidePad, pivotX, pivotY, prog, cfg.activeLineAnim);
+            float groupProg = Math.max(0f, Math.min(1f, (trackPosMs - effStart) / (float) effDur));
+
+            if (cfg.activeLineAnim == LyricsConfig.LINE_ANIM_SWEEP
+                    || cfg.activeLineAnim == LyricsConfig.LINE_ANIM_SHIMMER) {
+                float totalUnits = 0f;
+                float beforeUnits = 0f;
+                float myUnits = 0f;
+                for (int gi = gStart; gi <= gEnd; gi++) {
+                    float u = Math.max(1f, rowTotalWidth(rows.get(gi)));
+                    if (gi < rowIdx) beforeUnits += u;
+                    else if (gi == rowIdx) myUnits = u;
+                    totalUnits += u;
+                }
+                float segStart = beforeUnits / Math.max(1f, totalUnits);
+                float segEnd = (beforeUnits + myUnits) / Math.max(1f, totalUnits);
+                float localProg = Math.max(0f, Math.min(1f,
+                        (groupProg - segStart) / Math.max(0.01f, segEnd - segStart)));
+                drawAnimatedActiveRow(c, r, p, baseAlpha, sidePad, pivotX, pivotY, localProg, cfg.activeLineAnim);
+            } else {
+                // Wave & Breathe animate the whole group in unison
+                drawAnimatedActiveRow(c, r, p, baseAlpha, sidePad, pivotX, pivotY, groupProg, cfg.activeLineAnim);
+            }
             c.restore();
             return;
         }

@@ -176,7 +176,15 @@ public final class LyricsBridge {
                 ctrl.bindTrack(new LyricsModels.TrackInfo("", metaTitle, metaArtist, metaDurationMs));
             }
 
-            if (isCurrent || ctrl.isOpenAndVisible()) {
+            ctrl.setIsCurrentTrack(isCurrent);
+            if (isCurrent) {
+                LyricsOverlayController prev = activePageController.get();
+                if (prev != null && prev != ctrl
+                        && !prev.getBoundTrackKey().equals(ctrl.getBoundTrackKey())) {
+                    prev.forceHideVisualOnly();
+                }
+                activePageController = new WeakReference<>(ctrl);
+            } else if (ctrl.isOpenAndVisible()) {
                 activePageController = new WeakReference<>(ctrl);
             }
         } catch (Throwable t) {
@@ -187,15 +195,16 @@ public final class LyricsBridge {
     public static void onPageSelected(View pageView) {
         if (pageView == null) return;
         try {
-            LyricsOverlayController prev = activePageController.get();
             LyricsOverlayController next = CONTROLLERS.get(pageView);
+            // TrackPlayerPagerPresenter calls this for all cached pages (prev, current, next),
+            // so only the current one may take over the overlay.
+            if (next == null || !next.isCurrentTrack()) return;
+            LyricsOverlayController prev = activePageController.get();
             if (prev != null && prev != next) {
                 prev.forceHideVisualOnly();
             }
-            if (next != null) {
-                activePageController = new WeakReference<>(next);
-                next.onPageSelected();
-            }
+            activePageController = new WeakReference<>(next);
+            next.onPageSelected();
         } catch (Throwable t) {
             Log.e(TAG, "onPageSelected error", t);
         }
