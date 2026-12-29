@@ -394,10 +394,16 @@ public final class LyricsOverlayController {
         }
     }
 
+    void forceHideVisualOnly() {
+        hideVisualOverlayOnly();
+    }
+
     public void onPageDeselected() {
         android.util.Log.d("MorpheLyrics", "onPageDeselected key=" + boundTrackKey
                 + " open=" + isOpen() + " mini=" + isMiniPlayerShowing() + " focus=" + rootView.hasWindowFocus());
-        if (!rootView.hasWindowFocus() && !isMiniPlayerShowing()) return;
+        if (!isMiniPlayerShowing() && isShownOnScreen() && boundTrackKey.equals(persistedOpenTrackKey)) {
+            return;
+        }
         hideVisualOverlayOnly();
     }
 

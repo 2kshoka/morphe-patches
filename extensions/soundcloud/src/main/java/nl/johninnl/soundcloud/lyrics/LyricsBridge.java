@@ -190,7 +190,7 @@ public final class LyricsBridge {
             LyricsOverlayController prev = activePageController.get();
             LyricsOverlayController next = CONTROLLERS.get(pageView);
             if (prev != null && prev != next) {
-                prev.onPageDeselected();
+                prev.forceHideVisualOnly();
             }
             if (next != null) {
                 activePageController = new WeakReference<>(next);
