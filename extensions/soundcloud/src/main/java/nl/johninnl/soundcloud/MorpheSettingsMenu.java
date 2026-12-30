@@ -162,6 +162,10 @@ public final class MorpheSettingsMenu {
     }
 
     public static int resolveSurfaceBg(Context c, boolean dark) {
+        if (MorpheSettingsRegistry.isDynamicThemeEnabled()) {
+            int live = DynamicCoverThemeManager.getLiveSurfaceColor(0);
+            if (live != 0) return live | 0xFF000000;
+        }
         if (!dark) return 0xFFF2F2F7;
         if (c != null) {
             int id = resId(c, "color", "dark_mode_surface");
@@ -184,6 +188,7 @@ public final class MorpheSettingsMenu {
     }
 
     public static int resolveAccentColor(Context c) {
+        int stock = 0xFFFF5500;
         if (c != null) {
             for (String name : new String[]{"shared_colors_special_action", "soundcloud_orange"}) {
                 int id = resId(c, "color", name);
@@ -191,14 +196,18 @@ public final class MorpheSettingsMenu {
                     try {
                         int col = c.getResources().getColor(id, c.getTheme()) | 0xFF000000;
                         if (Color.red(col) != 0 || Color.green(col) != 0 || Color.blue(col) != 0) {
-                            return col;
+                            stock = col;
+                            break;
                         }
                     } catch (Throwable ignored) {
                     }
                 }
             }
         }
-        return 0xFFFF5500;
+        if (MorpheSettingsRegistry.isDynamicThemeEnabled()) {
+            return ThemeConfig.resolveLiveAccent(c, stock);
+        }
+        return stock;
     }
 
     static Activity findActivity(Context c) {

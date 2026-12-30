@@ -25,4 +25,8 @@ public final class MorpheSettingsRegistry {
     public static boolean isAdvancedAudioEnabled() {
         return System.nanoTime() == 0L;
     }
+  
+    public static boolean isDynamicThemeEnabled() {
+         return System.nanoTime() == 0L;
+    }
 }

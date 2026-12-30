@@ -77,6 +77,7 @@ final class MorpheSettingsDialog {
     private static final int PAGE_VISUALIZER = 1;
     private static final int PAGE_LIQUID_GLASS = 2;
     private static final int PAGE_LYRICS = 3;
+    private static final int PAGE_THEME = 4;
     private static final int SLIDER_RESOLUTION = 1000;
     private static final int BACKDROP_MAX_ALPHA = 0x99;
     private static final String REPO_URL = "https://github.com/2kshoka/morphe-patches";
@@ -124,6 +125,7 @@ final class MorpheSettingsDialog {
     private TextView previewTestChip;
 
     private LiquidGlassSettingsPage.PreviewHandle lgPreview;
+    private ThemeSettingsPage.PreviewHandle themePreview;
 
     private final MorphePrefs.Listener prefListener = key -> {
         if (key == null) return;
@@ -132,6 +134,9 @@ final class MorpheSettingsDialog {
         }
         if (lgPreview != null && key.startsWith(LiquidGlassConfig.KEY_PREFIX)) {
             lgPreview.onConfigChanged();
+        }
+        if (themePreview != null && key.startsWith(ThemeConfig.KEY_PREFIX)) {
+            themePreview.onConfigChanged();
         }
     };
 
@@ -447,7 +452,7 @@ final class MorpheSettingsDialog {
         if (b != null) b.setSilent(checked);
     }
 
-    private void setSelectorSilent(String key, int idx) {
+    void setSelectorSilent(String key, int idx) {
         SelectorBinding b = selectorBindings.get(key);
         if (b != null) b.setSilent(idx);
     }
@@ -462,6 +467,10 @@ final class MorpheSettingsDialog {
         if (lgPreview != null) {
             lgPreview.stop();
             lgPreview = null;
+        }
+        if (themePreview != null) {
+            themePreview.stop();
+            themePreview = null;
         }
     }
 
@@ -513,6 +522,12 @@ final class MorpheSettingsDialog {
             titleView.setText(s("morphe_lyrics_title", "Synced Lyrics"));
             navBtn.setText("\u2190");
             newContent = LyricsSettingsPage.build(this);
+        } else if (page == PAGE_THEME) {
+            titleView.setText(s("morphe_theme_title", "Theme"));
+            navBtn.setText("\u2190");
+            ThemeSettingsPage.PreviewHandle[] holder = new ThemeSettingsPage.PreviewHandle[1];
+            newContent = ThemeSettingsPage.build(this, holder);
+            themePreview = holder[0];
         } else {
             titleView.setText(s("morphe_viz_title", "Audio Visualizer"));
             navBtn.setText("\u2190");
@@ -666,6 +681,7 @@ final class MorpheSettingsDialog {
         boolean showViz = MorpheSettingsRegistry.isVisualizerEnabled();
         boolean showLg = MorpheSettingsRegistry.isLiquidGlassEnabled();
         boolean showLyrics = MorpheSettingsRegistry.isLyricsEnabled();
+        boolean showTheme = MorpheSettingsRegistry.isDynamicThemeEnabled();
 
         if (showViz) {
             addPatchEntryRow(
@@ -674,7 +690,7 @@ final class MorpheSettingsDialog {
                     s("morphe_viz_title", "Audio Visualizer"),
                     s("morphe_viz_subtitle", "Shapes, colors, bloom, beat pulse & DSP"),
                     () -> showPage(PAGE_VISUALIZER, true),
-                    showLg || showLyrics);
+                    showLg || showLyrics || showTheme);
         }
 
         if (showLg) {
@@ -684,7 +700,7 @@ final class MorpheSettingsDialog {
                     s("morphe_lg_title", "Liquid Glass"),
                     s("morphe_lg_subtitle", "Blur, refraction, dispersion & mini-player"),
                     () -> showPage(PAGE_LIQUID_GLASS, true),
-                    showLyrics);
+                    showLyrics || showTheme);
         }
 
         if (showLyrics) {
@@ -694,10 +710,20 @@ final class MorpheSettingsDialog {
                     s("morphe_lyrics_title", "Synced Lyrics"),
                     s("morphe_lyrics_subtitle", "Animations, sources, transliteration & cache"),
                     () -> showPage(PAGE_LYRICS, true),
+                    showTheme);
+        }
+
+        if (showTheme) {
+            addPatchEntryRow(
+                    patchesCard,
+                    new ThemeBadgeView(activity, accent),
+                    s("morphe_theme_title", "Theme"),
+                    s("morphe_theme_subtitle", "Backgrounds, gradients, cover & accent colors"),
+                    () -> showPage(PAGE_THEME, true),
                     false);
         }
 
-        if (!showViz && !showLg && !showLyrics) {
+        if (!showViz && !showLg && !showLyrics && !showTheme) {
             addInfoRow(patchesCard,
                     s("morphe_settings_empty", "No configurable patches enabled in this build."));
         }
@@ -1349,6 +1375,47 @@ final class MorpheSettingsDialog {
             canvas.drawLine(lx, h * 0.32f, w * 0.62f, h * 0.32f, paint);
             canvas.drawLine(lx, h * 0.50f, w * 0.76f, h * 0.50f, paint);
             canvas.drawLine(lx, h * 0.68f, w * 0.52f, h * 0.68f, paint);
+        }
+    }
+
+    private static final class ThemeBadgeView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bgRect = new RectF();
+        private final Path palette = new Path();
+        private final Path cut = new Path();
+        private final int accentColor;
+
+        ThemeBadgeView(Context ctx, int accentColor) {
+            super(ctx);
+            this.accentColor = accentColor;
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+
+            bgRect.set(0f, 0f, w, h);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(WidgetPaletteExtractor.withAlpha(accentColor, 0x26));
+            canvas.drawRoundRect(bgRect, w * 0.28f, h * 0.28f, paint);
+
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = Math.min(w, h) * 0.28f;
+
+            palette.reset();
+            palette.addCircle(cx, cy, r, Path.Direction.CW);
+            cut.reset();
+            cut.addCircle(cx + r * 0.56f, cy + r * 0.50f, r * 0.42f, Path.Direction.CW);
+            cut.addCircle(cx - r * 0.42f, cy - r * 0.14f, r * 0.16f, Path.Direction.CW);
+            cut.addCircle(cx - r * 0.04f, cy - r * 0.48f, r * 0.16f, Path.Direction.CW);
+            cut.addCircle(cx + r * 0.40f, cy - r * 0.24f, r * 0.16f, Path.Direction.CW);
+            palette.op(cut, Path.Op.DIFFERENCE);
+
+            paint.setColor(accentColor);
+            canvas.drawPath(palette, paint);
         }
     }
 
