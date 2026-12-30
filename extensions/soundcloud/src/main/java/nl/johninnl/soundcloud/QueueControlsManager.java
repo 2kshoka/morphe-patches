@@ -47,6 +47,7 @@ public final class QueueControlsManager {
     private static final int MODE_SHUFFLE = 2;
 
     private static final int ICON_WHITE = 0xFFFFFFFF;
+    private static final float BASE_ICON_SCALE = 1.20f;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final PathInterpolator EASE_OUT = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
@@ -459,10 +460,13 @@ public final class QueueControlsManager {
     private static int withAlpha(int color, int alpha) {
         return (Math.max(0, Math.min(255, alpha)) << 24) | (color & 0x00FFFFFF);
     }
-
-    // ---- Crisp white morphing vector button (zero allocation in onDraw) ----
+// ---- Crisp white iOS-style morphing vector button (zero allocation in onDraw) ----
 
     private static final class QueueCycleButton extends View {
+        private static final float BASE_ICON_SCALE = 1.20f;
+        private static final PathInterpolator IOS_EASE = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+        private static final PathInterpolator IOS_BADGE_EASE = new PathInterpolator(0.25f, 0.1f, 0.25f, 1.0f);
+
         final ViewGroup barRoot;
         final ViewGroup shareParent;
         final View shareView;
@@ -474,29 +478,21 @@ public final class QueueControlsManager {
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        // Repeat stadium loop + bottom-left arrow.
         private final Path repeatLoop = new Path();
         private final Path repeatArrow = new Path();
-
-        // Shuffle smooth S-curves (bottom-left -> top-right split cleanly at center crossing).
         private final Path shuffleMain = new Path();
         private final Path shuffleCrossLeft = new Path();
         private final Path shuffleCrossRight = new Path();
 
         private int mode = MODE_REPEAT_ALL;
+        private int outgoingMode = MODE_REPEAT_ALL;
+        private boolean crossFading;
+        private float transitionT = 1f;   // 0..1 for cross-fade transitions
+        private float oneBadgeProgress;   // 0..1 for ALL <-> ONE center badge
+        private float pressScale = 1f;    // subtle tactile pulse (no overshoot)
 
-        // Animated state properties.
-        private float shuffleMix;       // 0 = repeat glyph, 1 = shuffle glyph
-        private float oneBadgeProgress; // 0 = hidden, 1 = visible upright "1"
-        private float repeatSpinDeg;    // 0..360 full spin (repeat arrow is NOT 180-deg symmetric!)
-        private float shuffleSlide;     // 0 -> 1 -> 0 smooth S-curve crossing glide
-        private float iconScale = 1f;   // tactile bounce scale
-        private float wiggleX;          // horizontal micro-shake when locked on single track
-
-        private ValueAnimator morphAnim;
-        private ValueAnimator bounceAnim;
-        private ValueAnimator glyphAnim;
-        private ValueAnimator wiggleAnim;
+        private ValueAnimator transitionAnim;
+        private ValueAnimator pulseAnim;
 
         QueueCycleButton(
                 Context context,
@@ -517,7 +513,7 @@ public final class QueueControlsManager {
             setClipToOutline(false);
 
             strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setStrokeWidth(1.9f * d);
+            strokePaint.setStrokeWidth(1.9f * d / BASE_ICON_SCALE);
             strokePaint.setStrokeCap(Paint.Cap.ROUND);
             strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
@@ -533,7 +529,7 @@ public final class QueueControlsManager {
         private void buildPaths() {
             float s = d;
 
-            // --- Repeat stadium loop (optically centered at 0,0) ---
+            // Repeat stadium loop (optically centered at 0,0).
             float r = 5.4f * s;
             float cxOffset = 3.2f * s;
             float yShift = -0.9f * s;
@@ -543,7 +539,6 @@ public final class QueueControlsManager {
             RectF leftArc = new RectF(-cxOffset - r, top, -cxOffset + r, bottom);
             RectF rightArc = new RectF(cxOffset - r, top, cxOffset + r, bottom);
 
-            // Start at lower-left (~165 deg), curl over top, around right semicircle, back to arrow tip.
             repeatLoop.arcTo(leftArc, 162f, 108f, true);
             repeatLoop.lineTo(cxOffset, top);
             repeatLoop.arcTo(rightArc, 270f, 180f, false);
@@ -553,10 +548,7 @@ public final class QueueControlsManager {
             repeatArrow.lineTo(-4.3f * s, bottom);
             repeatArrow.lineTo(-1.7f * s, bottom + 2.6f * s);
 
-            // --- Shuffle smooth Bezier S-curves (centered at 0,0) ---
-            float xOff = 0.45f * s;
-
-            // Continuous foreground curve (top-left -> bottom-right).
+            // Shuffle smooth Bezier S-curves (centered at 0,0).
             shuffleMain.moveTo((-8.4f + 0.45f) * s, -4.5f * s);
             shuffleMain.lineTo((-4.4f + 0.45f) * s, -4.5f * s);
             shuffleMain.cubicTo(
@@ -569,7 +561,6 @@ public final class QueueControlsManager {
             shuffleMain.lineTo((7.5f + 0.45f) * s, 4.5f * s);
             shuffleMain.lineTo((4.8f + 0.45f) * s, 7.1f * s);
 
-            // Split background curve (bottom-left -> top-right) with exact gap via PathMeasure.
             Path curve = new Path();
             curve.moveTo((-4.4f + 0.45f) * s, 4.5f * s);
             curve.cubicTo(
@@ -641,121 +632,101 @@ public final class QueueControlsManager {
         void setMode(int nextMode, boolean animate) {
             int prev = this.mode;
             if (prev == nextMode) {
-                // Critical: never cancel an in-flight animation when bind/sync repeats the same mode.
                 return;
             }
             this.mode = nextMode;
             updateAccessibility();
 
-            float targetShuffle = (nextMode == MODE_SHUFFLE) ? 1f : 0f;
             float targetOne = (nextMode == MODE_REPEAT_ONE) ? 1f : 0f;
 
             if (!animate || !isAttachedToWindow()) {
                 cancelAnimators();
-                shuffleMix = targetShuffle;
+                crossFading = false;
+                transitionT = 1f;
                 oneBadgeProgress = targetOne;
-                repeatSpinDeg = 0f;
-                shuffleSlide = 0f;
-                iconScale = 1f;
-                wiggleX = 0f;
+                pressScale = 1f;
                 invalidate();
                 return;
             }
 
-            final float startShuffle = shuffleMix;
-            final float startOne = oneBadgeProgress;
-            final boolean enteringOne = (nextMode == MODE_REPEAT_ONE);
-            final boolean enteringShuffle = (nextMode == MODE_SHUFFLE);
-            final boolean leavingShuffle = (prev == MODE_SHUFFLE);
+            boolean repeatToRepeat = (prev != MODE_SHUFFLE && nextMode != MODE_SHUFFLE);
 
-            if (morphAnim != null) morphAnim.cancel();
-            morphAnim = ValueAnimator.ofFloat(0f, 1f);
-            morphAnim.setDuration(enteringShuffle || leavingShuffle ? 380L : 320L);
-            morphAnim.setInterpolator(EASE_OUT);
-            morphAnim.addUpdateListener(anim -> {
-                float f = (Float) anim.getAnimatedValue();
-                shuffleMix = startShuffle + (targetShuffle - startShuffle) * f;
-                float oneT = enteringOne ? OVERSHOOT.getInterpolation(f) : f;
-                oneBadgeProgress = startOne + (targetOne - startOne) * oneT;
-                invalidate();
-            });
-            morphAnim.start();
+            if (transitionAnim != null) transitionAnim.cancel();
+            if (pulseAnim != null) pulseAnim.cancel();
 
-            // Tactile bounce pulse.
-            if (bounceAnim != null) bounceAnim.cancel();
-            bounceAnim = ValueAnimator.ofFloat(0f, 1f);
-            bounceAnim.setDuration(360L);
-            bounceAnim.setInterpolator(EASE_OUT);
-            bounceAnim.addUpdateListener(anim -> {
-                float t = (Float) anim.getAnimatedValue();
-                if (t < 0.28f) {
-                    iconScale = 1f - 0.20f * (t / 0.28f);
-                } else if (t < 0.66f) {
-                    iconScale = 0.80f + 0.34f * ((t - 0.28f) / 0.38f);
-                } else {
-                    iconScale = 1.14f - 0.14f * ((t - 0.66f) / 0.34f);
-                }
-                invalidate();
-            });
-            bounceAnim.start();
+            if (repeatToRepeat) {
+                // Outer loop stays completely steady; only "1" smoothly fades/scales in or out.
+                crossFading = false;
+                transitionT = 1f;
+                final float startOne = oneBadgeProgress;
 
-            // Secondary glyph motion: full 360-deg repeat spin or smooth shuffle glide.
-            if (glyphAnim != null) glyphAnim.cancel();
-            if (enteringShuffle) {
-                glyphAnim = ValueAnimator.ofFloat(1f, 0f);
-                glyphAnim.setDuration(420L);
-                glyphAnim.setInterpolator(EASE_OUT);
-                glyphAnim.addUpdateListener(anim -> {
-                    shuffleSlide = (Float) anim.getAnimatedValue();
+                transitionAnim = ValueAnimator.ofFloat(0f, 1f);
+                transitionAnim.setDuration(220L);
+                transitionAnim.setInterpolator(IOS_BADGE_EASE);
+                transitionAnim.addUpdateListener(anim -> {
+                    float f = (Float) anim.getAnimatedValue();
+                    oneBadgeProgress = startOne + (targetOne - startOne) * f;
                     invalidate();
                 });
-                glyphAnim.start();
-            } else if (leavingShuffle) {
-                glyphAnim = ValueAnimator.ofFloat(-160f, 0f);
-                glyphAnim.setDuration(440L);
-                glyphAnim.setInterpolator(EASE_IN_OUT);
-                glyphAnim.addUpdateListener(anim -> {
-                    repeatSpinDeg = (Float) anim.getAnimatedValue();
-                    invalidate();
-                });
-                glyphAnim.start();
+                transitionAnim.start();
+
+                triggerSoftPulse(0.92f, 240L);
             } else {
-                // ALL <-> ONE: seamless full 360-degree clockwise loop spin.
-                glyphAnim = ValueAnimator.ofFloat(0f, 360f);
-                glyphAnim.setDuration(460L);
-                glyphAnim.setInterpolator(EASE_IN_OUT);
-                glyphAnim.addUpdateListener(anim -> {
-                    repeatSpinDeg = (Float) anim.getAnimatedValue();
+                // Calm SF Symbols Replace transition: subtle shrink+fade out -> expand+fade in.
+                outgoingMode = prev;
+                crossFading = true;
+                transitionT = 0f;
+                oneBadgeProgress = targetOne;
+
+                transitionAnim = ValueAnimator.ofFloat(0f, 1f);
+                transitionAnim.setDuration(260L);
+                transitionAnim.setInterpolator(IOS_EASE);
+                transitionAnim.addUpdateListener(anim -> {
+                    transitionT = (Float) anim.getAnimatedValue();
                     invalidate();
                 });
-                glyphAnim.addListener(new AnimatorListenerAdapter() {
+                transitionAnim.addListener(new AnimatorListenerAdapter() {
                     @Override
                     public void onAnimationEnd(Animator animation) {
-                        repeatSpinDeg = 0f;
+                        crossFading = false;
+                        transitionT = 1f;
                         invalidate();
                     }
                 });
-                glyphAnim.start();
+                transitionAnim.start();
+                pressScale = 1f;
             }
         }
 
         void triggerLockedWiggle() {
-            if (wiggleAnim != null) wiggleAnim.cancel();
-            wiggleAnim = ValueAnimator.ofFloat(0f, 1f);
-            wiggleAnim.setDuration(300L);
-            wiggleAnim.addUpdateListener(anim -> {
+            // Restrained single-track tap feedback: gentle tactile detent, no shaking.
+            if (pulseAnim != null) pulseAnim.cancel();
+            triggerSoftPulse(0.88f, 220L);
+        }
+
+        private void triggerSoftPulse(float minScale, long durationMs) {
+            pulseAnim = ValueAnimator.ofFloat(0f, 1f);
+            pulseAnim.setDuration(durationMs);
+            pulseAnim.setInterpolator(IOS_EASE);
+            pulseAnim.addUpdateListener(anim -> {
                 float t = (Float) anim.getAnimatedValue();
-                wiggleX = (float) Math.sin(t * Math.PI * 4.0) * (1f - t) * 3.0f * d;
+                if (t < 0.38f) {
+                    float u = t / 0.38f;
+                    pressScale = 1f - (1f - minScale) * u;
+                } else {
+                    float u = (t - 0.38f) / 0.62f;
+                    pressScale = minScale + (1f - minScale) * u;
+                }
                 invalidate();
             });
-            wiggleAnim.addListener(new AnimatorListenerAdapter() {
+            pulseAnim.addListener(new AnimatorListenerAdapter() {
                 @Override
                 public void onAnimationEnd(Animator animation) {
-                    wiggleX = 0f;
+                    pressScale = 1f;
                     invalidate();
                 }
             });
-            wiggleAnim.start();
+            pulseAnim.start();
         }
 
         private void updateAccessibility() {
@@ -777,10 +748,8 @@ public final class QueueControlsManager {
         }
 
         void cancelAnimators() {
-            if (morphAnim != null) { morphAnim.cancel(); morphAnim = null; }
-            if (bounceAnim != null) { bounceAnim.cancel(); bounceAnim = null; }
-            if (glyphAnim != null) { glyphAnim.cancel(); glyphAnim = null; }
-            if (wiggleAnim != null) { wiggleAnim.cancel(); wiggleAnim = null; }
+            if (transitionAnim != null) { transitionAnim.cancel(); transitionAnim = null; }
+            if (pulseAnim != null) { pulseAnim.cancel(); pulseAnim = null; }
         }
 
         @Override
@@ -796,73 +765,69 @@ public final class QueueControlsManager {
             super.onDetachedFromWindow();
         }
 
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float cx = getWidth() * 0.5f + wiggleX;
-            float cy = getHeight() * 0.5f;
+        private static float clamp01(float v) {
+            return v < 0f ? 0f : (v > 1f ? 1f : v);
+        }
+
+        private void drawGlyph(Canvas canvas, int glyphMode, float alpha, float scale, float oneFactor) {
+            if (alpha <= 0.01f) return;
+            int a = Math.round(clamp01(alpha) * 255f);
+            strokePaint.setColor(withAlpha(ICON_WHITE, a));
 
             canvas.save();
-            canvas.translate(cx, cy);
-            canvas.scale(iconScale, iconScale);
+            canvas.scale(scale, scale);
 
-            // Repeat stadium glyph layer (smoothly twists & scales out into Shuffle).
-            float repeatWeight = 1f - shuffleMix;
-            if (repeatWeight > 0.01f) {
-                int rAlpha = Math.round(255f * Math.min(1f, repeatWeight));
-                float rScale = 0.30f + 0.70f * repeatWeight;
-                float morphRot = shuffleMix * 70f;
-
-                strokePaint.setColor(withAlpha(ICON_WHITE, rAlpha));
-                canvas.save();
-                canvas.scale(rScale, rScale);
-
-                canvas.save();
-                canvas.rotate(repeatSpinDeg + morphRot);
+            if (glyphMode == MODE_SHUFFLE) {
+                canvas.drawPath(shuffleMain, strokePaint);
+                canvas.drawPath(shuffleCrossLeft, strokePaint);
+                canvas.drawPath(shuffleCrossRight, strokePaint);
+            } else {
                 canvas.drawPath(repeatLoop, strokePaint);
                 canvas.drawPath(repeatArrow, strokePaint);
-                canvas.restore();
 
-                // Upright "1" centered inside the stadium loop.
-                if (oneBadgeProgress > 0.01f) {
-                    float bs = Math.max(0f, oneBadgeProgress);
+                if (oneFactor > 0.01f) {
+                    float bs = 0.62f + 0.38f * oneFactor;
+                    int ba = Math.round(a * clamp01(oneFactor));
+                    badgePaint.setColor(withAlpha(ICON_WHITE, ba));
                     canvas.save();
                     canvas.translate(0f, -0.9f * d);
                     canvas.scale(bs, bs);
-                    int bAlpha = Math.min(255, Math.round(Math.min(1f, bs) * rAlpha));
-                    badgePaint.setColor(withAlpha(ICON_WHITE, bAlpha));
                     float baseline = -(badgePaint.descent() + badgePaint.ascent()) * 0.5f;
                     canvas.drawText("1", 0f, baseline, badgePaint);
                     canvas.restore();
                 }
-
-                canvas.restore();
             }
 
-            // Shuffle S-curve glyph layer (smoothly glides, untwists & springs in).
-            if (shuffleMix > 0.01f) {
-                int sAlpha = Math.round(255f * Math.min(1f, shuffleMix));
-                float sScale = 0.30f + 0.70f * shuffleMix;
-                float morphRot = -(1f - shuffleMix) * 70f;
-                float slide = shuffleSlide * 2.2f * d;
+            canvas.restore();
+        }
 
-                strokePaint.setColor(withAlpha(ICON_WHITE, sAlpha));
-                canvas.save();
-                canvas.scale(sScale, sScale);
-                canvas.rotate(morphRot);
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.5f;
 
-                canvas.save();
-                canvas.translate(-slide, 0f);
-                canvas.drawPath(shuffleMain, strokePaint);
-                canvas.restore();
+            canvas.save();
+            canvas.translate(cx, cy);
+            float base = BASE_ICON_SCALE * pressScale;
+            canvas.scale(base, base);
 
-                canvas.save();
-                canvas.translate(slide, 0f);
-                canvas.drawPath(shuffleCrossLeft, strokePaint);
-                canvas.drawPath(shuffleCrossRight, strokePaint);
-                canvas.restore();
+            if (crossFading && transitionT < 1f) {
+                // Outgoing glyph shrinks gently and clears out before midpoint.
+                float outU = clamp01(transitionT / 0.55f);
+                float outAlpha = 1f - outU;
+                float outScale = 1f - 0.20f * clamp01(transitionT / 0.60f);
+                float outOne = (outgoingMode == MODE_REPEAT_ONE) ? 1f : 0f;
+                drawGlyph(canvas, outgoingMode, outAlpha, outScale, outOne);
 
-                canvas.restore();
+                // Incoming glyph gently expands and fades into full sharpness.
+                float inU = clamp01((transitionT - 0.18f) / 0.82f);
+                float inAlpha = inU;
+                float inScale = 0.80f + 0.20f * inU;
+                float inOne = (mode == MODE_REPEAT_ONE) ? 1f : 0f;
+                drawGlyph(canvas, mode, inAlpha, inScale, inOne);
+            } else {
+                drawGlyph(canvas, mode, 1f, 1f, oneBadgeProgress);
             }
 
             canvas.restore();
