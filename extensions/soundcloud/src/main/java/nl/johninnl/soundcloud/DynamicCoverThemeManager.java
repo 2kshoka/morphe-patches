@@ -1922,24 +1922,26 @@ public final class DynamicCoverThemeManager {
             }
         };
 
-        final ViewTreeObserver.OnGlobalLayoutListener layoutListener = () -> {
-            if (scanning || activeColors == null) return;
-            // Bypass debounce immediately if the Patch settings row just mounted (prevents 1-frame black flash!).
-            Activity activity = activityRef.get();
-            if (activity != null && activity.getWindow() != null) {
-                View decor = activity.getWindow().getDecorView();
-                View sr = decor != null ? decor.findViewWithTag(SETTINGS_ROW_TAG) : null;
-                if (sr != null && !SEEN_SETTINGS_ROOTS.containsKey(sr)) {
-                    MAIN.removeCallbacks(scanRunnable);
-                    scanScheduled = false;
-                    scanRunnable.run();
-                    return;
+        final ViewTreeObserver.OnGlobalLayoutListener layoutListener = new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                if (scanning || activeColors == null) return;
+                // Bypass debounce immediately if the Patch settings row just mounted (prevents 1-frame black flash!).
+                Activity activity = activityRef.get();
+                if (activity != null && activity.getWindow() != null) {
+                    View decor = activity.getWindow().getDecorView();
+                    View sr = decor != null ? decor.findViewWithTag(SETTINGS_ROW_TAG) : null;
+                    if (sr != null && !SEEN_SETTINGS_ROOTS.containsKey(sr)) {
+                        MAIN.removeCallbacks(scanRunnable);
+                        scanScheduled = false;
+                        scanRunnable.run();
+                        return;
+                    }
                 }
+                if (scanScheduled) return;
+                long elapsed = SystemClock.uptimeMillis() - lastScanMs;
+                if (elapsed >= LAYOUT_SCAN_DEBOUNCE_MS) scanRunnable.run();
+                else { scanScheduled = true; MAIN.postDelayed(scanRunnable, LAYOUT_SCAN_DEBOUNCE_MS - elapsed); }
             }
-            if (scanScheduled) return;
-            long elapsed = SystemClock.uptimeMillis() - lastScanMs;
-            if (elapsed >= LAYOUT_SCAN_DEBOUNCE_MS) scanRunnable.run();
-            else { scanScheduled = true; MAIN.postDelayed(scanRunnable, LAYOUT_SCAN_DEBOUNCE_MS - elapsed); }
         };
 
         ActivityThemeHolder(Activity activity) {
