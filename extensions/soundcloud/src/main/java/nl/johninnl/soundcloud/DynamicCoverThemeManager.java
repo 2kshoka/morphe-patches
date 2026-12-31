@@ -1098,8 +1098,9 @@ public final class DynamicCoverThemeManager {
                 accent = ThemeConfig.resolveMonetAccent(ctx, ThemeConfig.parseHex(cfg.customAccentHex, primaryAccentArgb));
                 link = cfg.accentLinks ? ThemeConfig.resolveMonetLink(ctx, isDark, shiftLightnessForLink(accent, isDark)) : link;
             } else if (cfg.accentMode == ThemeConfig.ACCENT_COVER) {
-                if (palette != null && (previewFallback || !cfg.waitForPlayback || CoverPaletteTracker.hasExtractedPalette())) {
-                    accent = ThemeConfig.shapeCoverAccent(palette.primaryAccent, isDark, cfg.accentSaturation, cfg.accentAutoContrast);
+                int rawAcc = palette != null ? palette.primaryAccent : (previewFallback ? 0xFF7B2FF7 : 0);
+                if (rawAcc != 0 && (previewFallback || !cfg.waitForPlayback || CoverPaletteTracker.hasExtractedPalette())) {
+                    accent = ThemeConfig.shapeCoverAccent(rawAcc, isDark, cfg.accentSaturation, cfg.accentAutoContrast);
                     link = cfg.accentLinks ? shiftLightnessForLink(accent, isDark) : link;
                 } else {
                     accEnabled = false;
@@ -1145,37 +1146,41 @@ public final class DynamicCoverThemeManager {
                 tintHue = ThemeConfig.resolveMonetAccent(ctx, accent);
                 tintStr = isDark ? 0.22f : 0.10f;
             } else if (cfg.bgMode == ThemeConfig.BG_COVER) {
-                if (palette == null || (!previewFallback && cfg.waitForPlayback && !CoverPaletteTracker.hasExtractedPalette())) {
+                if ((palette == null && !previewFallback)
+                        || (!previewFallback && cfg.waitForPlayback && !CoverPaletteTracker.hasExtractedPalette())) {
                     bEnabled = false;
                 } else {
+                    int pAcc = palette != null ? palette.primaryAccent : 0xFF7B2FF7;
+                    int sAcc = palette != null ? palette.secondaryAccent : 0xFF00D2FF;
+                    int gTint = palette != null ? palette.glassTint : 0xFF1A1432;
                     float st = cfg.bgTintStrength, br = cfg.bgBrightness, maxS = cfg.bgMaxSat;
-                    tintHue = palette.primaryAccent;
+                    tintHue = pAcc;
                     if (!isDark) {
-                        top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFF4F5FA, palette.primaryAccent, clamp01(0.20f * st)), maxS * 0.72f, 0.86f + br * 0.1f, 0.95f);
-                        mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFFAFAFC, palette.secondaryAccent, clamp01(0.12f * st)), maxS * 0.55f, 0.91f + br * 0.08f, 0.98f);
+                        top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFF4F5FA, pAcc, clamp01(0.20f * st)), maxS * 0.72f, 0.86f + br * 0.1f, 0.95f);
+                        mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFFFAFAFC, sAcc, clamp01(0.12f * st)), maxS * 0.55f, 0.91f + br * 0.08f, 0.98f);
                         bottom = 0xFFFFFFFF;
-                        bar = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.primaryAccent, clamp01(0.06f * st)) | 0xFF000000;
-                        card = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, palette.secondaryAccent, clamp01(0.04f * st)) | 0xFF000000;
+                        bar = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, pAcc, clamp01(0.06f * st)) | 0xFF000000;
+                        card = WidgetPaletteExtractor.lerpArgb(0xFFFFFFFF, sAcc, clamp01(0.04f * st)) | 0xFF000000;
                         tintStr = clamp01(0.16f * st);
                     } else if (ThemeConfig.STYLE_AMOLED.equals(cfg.gradientStyle)) {
-                        top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, clamp01(0.28f * st)), maxS, clamp01(0.10f + br * 0.14f), clamp01(0.17f + br * 0.18f));
-                        mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, palette.secondaryAccent, clamp01(0.12f * st)), maxS * 0.75f, clamp01(0.035f + br * 0.08f), clamp01(0.075f + br * 0.12f));
+                        top = clampHsl(WidgetPaletteExtractor.lerpArgb(gTint, pAcc, clamp01(0.28f * st)), maxS, clamp01(0.10f + br * 0.14f), clamp01(0.17f + br * 0.18f));
+                        mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, sAcc, clamp01(0.12f * st)), maxS * 0.75f, clamp01(0.035f + br * 0.08f), clamp01(0.075f + br * 0.12f));
                         bottom = bar = 0xFF000000;
                         card = VisualizerConfig.lerpColor(mid, Color.WHITE, cfg.surfaceContrast);
                         tintStr = clamp01(0.34f * st);
                         amoledBottom = true;
                     } else if (ThemeConfig.STYLE_SUBTLE.equals(cfg.gradientStyle)) {
-                        top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0B0B0F, palette.primaryAccent, clamp01(0.14f * st)), maxS * 0.75f, clamp01(0.07f + br * 0.10f), clamp01(0.11f + br * 0.14f));
-                        mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF08080B, palette.secondaryAccent, clamp01(0.09f * st)), maxS * 0.58f, clamp01(0.04f + br * 0.07f), clamp01(0.07f + br * 0.10f));
-                        bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, palette.primaryAccent, clamp01(0.04f * st)), maxS * 0.5f, clamp01(0.015f + br * 0.05f), clamp01(0.035f + br * 0.08f));
+                        top = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF0B0B0F, pAcc, clamp01(0.14f * st)), maxS * 0.75f, clamp01(0.07f + br * 0.10f), clamp01(0.11f + br * 0.14f));
+                        mid = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF08080B, sAcc, clamp01(0.09f * st)), maxS * 0.58f, clamp01(0.04f + br * 0.07f), clamp01(0.07f + br * 0.10f));
+                        bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF040406, pAcc, clamp01(0.04f * st)), maxS * 0.5f, clamp01(0.015f + br * 0.05f), clamp01(0.035f + br * 0.08f));
                         bar = 0xFF050507;
                         card = VisualizerConfig.lerpColor(mid, Color.WHITE, cfg.surfaceContrast);
                         tintStr = clamp01(0.24f * st);
                     } else {
-                        top = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.primaryAccent, clamp01(0.30f * st)), maxS, clamp01(0.12f + br * 0.15f), clamp01(0.19f + br * 0.20f));
-                        mid = clampHsl(WidgetPaletteExtractor.lerpArgb(palette.glassTint, palette.secondaryAccent, clamp01(0.18f * st)), maxS * 0.85f, clamp01(0.065f + br * 0.10f), clamp01(0.115f + br * 0.15f));
-                        bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF060608, palette.secondaryAccent, clamp01(0.10f * st)), maxS * 0.70f, clamp01(0.025f + br * 0.06f), clamp01(0.055f + br * 0.10f));
-                        bar = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF050507, palette.primaryAccent, clamp01(0.09f * st)), maxS * 0.65f, clamp01(0.02f + br * 0.05f), clamp01(0.05f + br * 0.08f));
+                        top = clampHsl(WidgetPaletteExtractor.lerpArgb(gTint, pAcc, clamp01(0.30f * st)), maxS, clamp01(0.12f + br * 0.15f), clamp01(0.19f + br * 0.20f));
+                        mid = clampHsl(WidgetPaletteExtractor.lerpArgb(gTint, sAcc, clamp01(0.18f * st)), maxS * 0.85f, clamp01(0.065f + br * 0.10f), clamp01(0.115f + br * 0.15f));
+                        bottom = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF060608, sAcc, clamp01(0.10f * st)), maxS * 0.70f, clamp01(0.025f + br * 0.06f), clamp01(0.055f + br * 0.10f));
+                        bar = clampHsl(WidgetPaletteExtractor.lerpArgb(0xFF050507, pAcc, clamp01(0.09f * st)), maxS * 0.65f, clamp01(0.02f + br * 0.05f), clamp01(0.05f + br * 0.08f));
                         card = VisualizerConfig.lerpColor(mid, Color.WHITE, cfg.surfaceContrast);
                         tintStr = clamp01(0.42f * st);
                     }
@@ -1733,7 +1738,7 @@ public final class DynamicCoverThemeManager {
                         ? new WindowSpaceGradientDrawable(view, false, origColor, origColor, origColor)
                         : new WindowSpaceGradientDrawable(view, false, target.top, target.mid, target.bottom);
                 replaceSlotDrawable(view, slot, wgd);
-                targets.put(view, new GradientTarget(slot.parent == null ? wgd : mutatedOwner, mutatedOwner, wgd, origColor));
+                targets.put(view, new GradientTarget(slot.parent == null ? wgd : mutatedOwner, wgd, origColor));
             } else {
                 SolidTarget st = new SolidTarget(mutatedOwner, slot.inner, mutatedOwner, role, origColor);
                 if (!bindAtInitialColors) st.snapTo(target);
@@ -1753,7 +1758,7 @@ public final class DynamicCoverThemeManager {
                         ? new WindowSpaceGradientDrawable(view, false, origColor, origColor, origColor)
                         : new WindowSpaceGradientDrawable(view, false, target.top, target.mid, target.bottom);
                 replaceSlotDrawable(view, slot, wgd);
-                targets.put(view, new GradientTarget(slot.parent == null ? wgd : mutatedOwner, mutatedOwner, wgd, origColor));
+                targets.put(view, new GradientTarget(slot.parent == null ? wgd : mutatedOwner, wgd, origColor));
             }
         } else {
             SolidTarget st = new SolidTarget(mutatedOwner, gd, mutatedOwner, role, origColor);

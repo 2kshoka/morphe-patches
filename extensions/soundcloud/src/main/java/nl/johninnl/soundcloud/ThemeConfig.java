@@ -117,7 +117,25 @@ public final class ThemeConfig {
     private static volatile int versionCounter = 1;
     private static volatile boolean listenerRegistered;
 
+    // Patch-time defaults, used until the user changes a setting.
+    private static volatile String seedGradientStyle = STYLE_FULL;
+    private static volatile int seedTransitionMs = 650;
+    private static volatile boolean seedTintLight = true;
+    private static volatile boolean seedWaitPlayback = true;
+
     private ThemeConfig() {
+    }
+
+    public static void applySeedDefaults(String gradientStyle, int transitionMs,
+                                         boolean tintLightTheme, boolean waitForPlayback) {
+        synchronized (ThemeConfig.class) {
+            seedGradientStyle = STYLE_AMOLED.equals(gradientStyle) || STYLE_SUBTLE.equals(gradientStyle)
+                    ? gradientStyle : STYLE_FULL;
+            seedTransitionMs = clampInt(transitionMs, 150, 2000);
+            seedTintLight = tintLightTheme;
+            seedWaitPlayback = waitForPlayback;
+            cached = null;
+        }
     }
 
     public static final class Snapshot {
@@ -159,10 +177,10 @@ public final class ThemeConfig {
             this.version = version;
             if (p == null) {
                 enabled = true;
-                waitForPlayback = true;
-                tintLightTheme = true;
+                waitForPlayback = seedWaitPlayback;
+                tintLightTheme = seedTintLight;
                 bgMode = BG_COVER;
-                gradientStyle = STYLE_FULL;
+                gradientStyle = seedGradientStyle;
                 bgTintStrength = 1.0f;
                 bgBrightness = 0f;
                 bgMaxSat = 0.48f;
@@ -173,7 +191,7 @@ public final class ThemeConfig {
                 gradAngle = 90f;
                 surfaceContrast = 0.07f;
                 tintDividers = true;
-                transitionMs = 650;
+                transitionMs = seedTransitionMs;
                 accentMode = ACCENT_DEFAULT;
                 customAccentHex = "#FF5500";
                 accentSaturation = 1.0f;
@@ -189,12 +207,12 @@ public final class ThemeConfig {
                 return;
             }
             enabled = p.getBoolean(K_ENABLED, true);
-            waitForPlayback = p.getBoolean(K_WAIT_PLAYBACK, true);
-            tintLightTheme = p.getBoolean(K_TINT_LIGHT, true);
+            waitForPlayback = p.getBoolean(K_WAIT_PLAYBACK, seedWaitPlayback);
+            tintLightTheme = p.getBoolean(K_TINT_LIGHT, seedTintLight);
 
             bgMode = clampInt(p.getInt(K_BG_MODE, BG_COVER), BG_COVER, BG_GRADIENT);
-            String gs = p.getString(K_GRADIENT_STYLE, STYLE_FULL);
-            if (!STYLE_FULL.equals(gs) && !STYLE_AMOLED.equals(gs) && !STYLE_SUBTLE.equals(gs)) gs = STYLE_FULL;
+            String gs = p.getString(K_GRADIENT_STYLE, seedGradientStyle);
+            if (!STYLE_FULL.equals(gs) && !STYLE_AMOLED.equals(gs) && !STYLE_SUBTLE.equals(gs)) gs = seedGradientStyle;
             gradientStyle = gs;
             bgTintStrength = clamp(p.getFloat(K_BG_TINT_STRENGTH, 1.0f), 0f, 1.5f);
             bgBrightness = clamp(p.getFloat(K_BG_BRIGHTNESS, 0f), -0.5f, 0.5f);
@@ -206,7 +224,7 @@ public final class ThemeConfig {
             gradAngle = clamp(p.getFloat(K_GRAD_ANGLE, 90f), 0f, 360f);
             surfaceContrast = clamp(p.getFloat(K_SURFACE_CONTRAST, 0.07f), 0f, 0.20f);
             tintDividers = p.getBoolean(K_TINT_DIVIDERS, true);
-            transitionMs = clampInt(p.getInt(K_TRANSITION_MS, 650), 150, 2000);
+            transitionMs = clampInt(p.getInt(K_TRANSITION_MS, seedTransitionMs), 150, 2000);
 
             accentMode = clampInt(p.getInt(K_ACCENT_MODE, ACCENT_DEFAULT), ACCENT_DEFAULT, ACCENT_CUSTOM);
             customAccentHex = normalizeHex(p.getString(K_CUSTOM_ACCENT_HEX, "#FF5500"), "#FF5500");
@@ -346,8 +364,8 @@ public final class ThemeConfig {
     public static JSONObject buildPresetJson(String id) {
         JSONObject o = new JSONObject();
         try {
-            o.put("wait_playback", true);
-            o.put("tint_light", true);
+            o.put("wait_playback", seedWaitPlayback);
+            o.put("tint_light", seedTintLight);
             o.put("tint_dividers", true);
             o.put("tint_dialogs", true);
             o.put("tint_system_bars", true);
@@ -360,7 +378,7 @@ public final class ThemeConfig {
             o.put("bg_max_sat", 0.48);
             o.put("surface_contrast", 0.07);
             o.put("grad_angle", 90.0);
-            o.put("transition_ms", 650);
+            o.put("transition_ms", seedTransitionMs);
 
             if (PRESET_AMOLED_COVER.equals(id)) {
                 o.put("bg_mode", BG_COVER);
@@ -416,7 +434,7 @@ public final class ThemeConfig {
                 o.put("custom_accent_hex", "#F43F5E");
             } else {
                 o.put("bg_mode", BG_COVER);
-                o.put("gradient_style", STYLE_FULL);
+                o.put("gradient_style", seedGradientStyle);
                 o.put("accent_mode", ACCENT_COVER);
             }
         } catch (Throwable ignored) {

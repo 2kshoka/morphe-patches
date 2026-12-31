@@ -557,9 +557,8 @@ final class ThemeSettingsPage {
 
             ThemeConfig.Snapshot cfg = ThemeConfig.get();
             WidgetPaletteExtractor.PaletteColors pal = CoverPaletteTracker.getTargetPalette();
-            if (pal == null) {
-                pal = new WidgetPaletteExtractor.PaletteColors(0xFF7B2FF7, 0xFF00D2FF, 0xFF1A1432, 0xFF121212, 0xFFFFFFFF);
-            }
+            int art1 = pal != null ? pal.primaryAccent : 0xFF7B2FF7;
+            int art2 = pal != null ? pal.secondaryAccent : 0xFF00D2FF;
 
             DynamicCoverThemeManager.PreviewPalette colors =
                     DynamicCoverThemeManager.computePreviewPalette(getContext(), pal, dark, cfg);
@@ -591,7 +590,7 @@ final class ThemeSettingsPage {
             float ay = rect.centerY() - artSize * 0.5f;
             RectF artR = new RectF(ax, ay, ax + artSize, ay + artSize);
             paint.setShader(new LinearGradient(ax, ay, ax + artSize, ay + artSize,
-                    new int[]{pal.primaryAccent, pal.secondaryAccent}, null, Shader.TileMode.CLAMP));
+                    new int[]{art1, art2}, null, Shader.TileMode.CLAMP));
             canvas.drawRoundRect(artR, 8f * d, 8f * d, paint);
             paint.setShader(null);
 
