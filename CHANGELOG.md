@@ -1,3 +1,11 @@
+## [1.12.1-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.11...v1.12.1-dev.12) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* add theme settings ([6d422da](https://github.com/2kshoka/morphe-patches/commit/6d422da04799a3b7a017929855462a5f9cd2c1d5))
+* theme ([aba3337](https://github.com/2kshoka/morphe-patches/commit/aba3337886590368ab916daeefd328bc6e152491))
+* theme settings ([cd8b84c](https://github.com/2kshoka/morphe-patches/commit/cd8b84cc81aec1d71ef071f6b2150119d7c2edd4))
+
 ## [1.12.1-dev.11](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.10...v1.12.1-dev.11) (2026-12-29)
 
 ### 🐛 Bug Fixes

@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "1.12.1-dev.11",
+  "version": "1.12.1-dev.12",
   "patches": [
     {
       "name": "AMOLED theme & colors",
@@ -218,7 +218,7 @@
     },
     {
       "name": "Dynamic cover theme",
-      "description": "Dynamically themes SoundCloud's Compose design system, tab headers, tablet RailTabBar, track menus, dividers, scrims, and window-space gradients smoothly from the playing track's cover art.",
+      "description": "Live-configurable theme engine inside Patch settings → Theme: cover gradients, custom 3-stop gradients, AMOLED, Material You, custom accents, and custom fonts (.ttf/.otf) with size scaling.",
       "default": false,
       "category": "Interface",
       "compatiblePackages": [
@@ -248,52 +248,7 @@
           ]
         }
       ],
-      "options": [
-        {
-          "key": "gradientStyle",
-          "title": "Gradient style",
-          "description": "Controls how strongly the cover art colors tint dark theme surfaces and gradients.",
-          "required": true,
-          "type": "kotlin.String",
-          "default": "full",
-          "values": {
-            "Full gradient": "full",
-            "AMOLED fade (black bottom)": "amoled",
-            "Subtle tint": "subtle"
-          }
-        },
-        {
-          "key": "transitionSpeed",
-          "title": "Transition speed",
-          "description": "Duration of the smooth color crossfade when switching tracks.",
-          "required": true,
-          "type": "kotlin.String",
-          "default": "650",
-          "values": {
-            "Fast (350 ms)": "350",
-            "Smooth (650 ms)": "650",
-            "Slow (1100 ms)": "1100"
-          }
-        },
-        {
-          "key": "tintLightMode",
-          "title": "Tint light theme",
-          "description": "Apply soft pastel cover tints when SoundCloud uses the light theme.",
-          "required": false,
-          "type": "kotlin.Boolean",
-          "default": true,
-          "values": null
-        },
-        {
-          "key": "waitForPlayback",
-          "title": "Keep default theme until playback",
-          "description": "Wait until the first track plays before fading from the default or AMOLED background into the cover colors.",
-          "required": false,
-          "type": "kotlin.Boolean",
-          "default": true,
-          "values": null
-        }
-      ]
+      "options": []
     },
     {
       "name": "Enable SoundCloud Go",
