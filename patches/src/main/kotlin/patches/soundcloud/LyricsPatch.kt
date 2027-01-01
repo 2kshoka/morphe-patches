@@ -476,6 +476,78 @@ val syncedLyricsPatch = bytecodePatch(
                 }
             }
         }
+        // 8c. TranslateXAnimator.b(F)F -> return Math.abs(animated - target) so backward seeks work
+            val diffMethod = animMut.methods.singleOrNull { m ->
+                m.implementation != null &&
+                    m.returnType == "F" &&
+                    m.parameterTypes.map(CharSequence::toString) == listOf("F")
+            }
+            if (diffMethod != null) {
+                val retIndices = diffMethod.instructions.withIndex()
+                    .filter { it.value.opcode == Opcode.RETURN }
+                    .map { it.index }
+                    .sortedDescending()
+                for (idx in retIndices) {
+                    val reg = (diffMethod.getInstruction(idx) as OneRegisterInstruction).registerA
+                    diffMethod.replaceInstruction(
+                        idx,
+                        "invoke-static/range { v$reg .. v$reg }, Ljava/lang/Math;->abs(F)F",
+                    )
+                    diffMethod.addInstructions(
+                        idx + 1,
+                        """
+                            move-result v$reg
+                            return v$reg
+                        """.trimIndent(),
+                    )
+                }
+            }
+        }
+
+        // 8d. ProgressController.f(JJJ)V -> scale ObjectAnimator duration by playbackSpeed
+        val progressCtrlCls = "${SC_ROOT}player/progress/ProgressController;"
+        mutableClassDefByOrNull(progressCtrlCls)?.let { ctrlMut ->
+            val startAnimMethod = ctrlMut.methods.singleOrNull { m ->
+                m.implementation != null &&
+                    m.returnType == "V" &&
+                    m.parameterTypes.map(CharSequence::toString) == listOf("J", "J", "J")
+            }
+            if (startAnimMethod != null) {
+                val scaledRef = ImmutableMethodReference(
+                    ARTWORK_SMOOTH,
+                    "setScaledDuration",
+                    listOf("Landroid/animation/ObjectAnimator;", "J"),
+                    "Landroid/animation/ObjectAnimator;",
+                )
+                val insns = startAnimMethod.implementation!!.instructions.toList()
+                for (i in insns.lastIndex downTo 0) {
+                    val insn = insns[i]
+                    if (insn.opcode != Opcode.INVOKE_VIRTUAL && insn.opcode != Opcode.INVOKE_VIRTUAL_RANGE) continue
+                    val ref = insn.methodRefOrNull() ?: continue
+                    if (ref.definingClass == "Landroid/animation/ObjectAnimator;" && ref.name == "setDuration") {
+                        val replacement = when (insn) {
+                            is FiveRegisterInstruction -> BuilderInstruction35c(
+                                Opcode.INVOKE_STATIC,
+                                3,
+                                insn.registerC,
+                                insn.registerD,
+                                insn.registerE,
+                                0, 0,
+                                scaledRef,
+                            )
+                            is RegisterRangeInstruction -> BuilderInstruction3rc(
+                                Opcode.INVOKE_STATIC_RANGE,
+                                insn.startRegister,
+                                3,
+                                scaledRef,
+                            )
+                            else -> null
+                        }
+                        if (replacement != null) startAnimMethod.replaceInstruction(i, replacement)
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -386,6 +386,20 @@ private val BASE_MORPHE_STRINGS = linkedMapOf(
     "morphe_theme_tint_dialogs" to "Tint dialogs & bottom sheets",
     "morphe_theme_tint_bars" to "Tint status & navigation bars",
     "morphe_theme_tint_bars_sub" to "Applies on Android 14 and earlier",
+    "morphe_theme_sec_fonts" to "Fonts & text size",
+    "morphe_theme_font_sample" to "SoundCloud · The quick brown fox 123",
+    "morphe_theme_font_default" to "Default (Soehne)",
+    "morphe_theme_font_custom" to "Custom (.ttf / .otf)",
+    "morphe_theme_font_family" to "Font family",
+    "morphe_theme_font_pick" to "Load font file (.ttf / .otf)",
+    "morphe_theme_font_clear" to "Remove custom font",
+    "morphe_theme_font_scale" to "Text size scale",
+    "morphe_theme_font_scale_sub" to "Restart app to update Compose text everywhere",
+    "morphe_theme_font_invalid" to "Invalid font file",
+    "morphe_theme_font_applied" to "Font saved — restart app to apply everywhere",
+    "morphe_theme_font_loaded" to "Font loaded: %1\$s",
+    "morphe_theme_font_error" to "Failed to load font",
+    "morphe_theme_font_too_large" to "Font file is too large (max 25 MB)",
 )
 
 private fun readPatchesVersion(): String =

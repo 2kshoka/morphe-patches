@@ -79,6 +79,66 @@ private val COLOR_SDK_HOOKS = listOf(
         "Landroid/content/res/Resources;", "getColor", listOf("I", "Landroid/content/res/Resources\$Theme;"), "I",
         ImmutableMethodReference(DYNAMIC_THEME_MANAGER, "filterResourcesColorThemed", listOf("Landroid/content/res/Resources;", "I", "Landroid/content/res/Resources\$Theme;"), "I"),
     ),
+    SdkHookTarget(
+        owner = "Landroid/content/Context;",
+        name = "getColorStateList",
+        params = listOf("I"),
+        returnType = "Landroid/content/res/ColorStateList;",
+        replacementRef = ImmutableMethodReference(
+            DYNAMIC_THEME_MANAGER,
+            "filterContextColorStateList",
+            listOf("Landroid/content/Context;", "I"),
+            "Landroid/content/res/ColorStateList;",
+        ),
+    ),
+    SdkHookTarget(
+        owner = "Landroid/content/res/Resources;",
+        name = "getColorStateList",
+        params = listOf("I"),
+        returnType = "Landroid/content/res/ColorStateList;",
+        replacementRef = ImmutableMethodReference(
+            DYNAMIC_THEME_MANAGER,
+            "filterResourcesColorStateList",
+            listOf("Landroid/content/res/Resources;", "I"),
+            "Landroid/content/res/ColorStateList;",
+        ),
+    ),
+    SdkHookTarget(
+        owner = "Landroid/content/res/Resources;",
+        name = "getColorStateList",
+        params = listOf("I", "Landroid/content/res/Resources\$Theme;"),
+        returnType = "Landroid/content/res/ColorStateList;",
+        replacementRef = ImmutableMethodReference(
+            DYNAMIC_THEME_MANAGER,
+            "filterResourcesColorStateListThemed",
+            listOf("Landroid/content/res/Resources;", "I", "Landroid/content/res/Resources\$Theme;"),
+            "Landroid/content/res/ColorStateList;",
+        ),
+    ),
+    SdkHookTarget(
+        owner = "Landroid/content/res/TypedArray;",
+        name = "getColor",
+        params = listOf("I", "I"),
+        returnType = "I",
+        replacementRef = ImmutableMethodReference(
+            DYNAMIC_THEME_MANAGER,
+            "filterTypedArrayColor",
+            listOf("Landroid/content/res/TypedArray;", "I", "I"),
+            "I",
+        ),
+    ),
+    SdkHookTarget(
+        owner = "Landroid/content/res/TypedArray;",
+        name = "getColorStateList",
+        params = listOf("I"),
+        returnType = "Landroid/content/res/ColorStateList;",
+        replacementRef = ImmutableMethodReference(
+            DYNAMIC_THEME_MANAGER,
+            "filterTypedArrayColorStateList",
+            listOf("Landroid/content/res/TypedArray;", "I"),
+            "Landroid/content/res/ColorStateList;",
+        ),
+    ),
 )
 
 private val FONT_TYPEFACE_HOOKS = listOf(
@@ -86,11 +146,21 @@ private val FONT_TYPEFACE_HOOKS = listOf(
         "Landroid/graphics/Paint;", "setTypeface", listOf("Landroid/graphics/Typeface;"), "Landroid/graphics/Typeface;",
         ImmutableMethodReference(CUSTOM_FONT_MANAGER, "filterSetTypeface", listOf("Landroid/graphics/Paint;", "Landroid/graphics/Typeface;"), "Landroid/graphics/Typeface;"),
     ),
+    // TextPaint call sites name TextPaint as the owner, so they need their own entry.
+    SdkHookTarget(
+        "Landroid/text/TextPaint;", "setTypeface", listOf("Landroid/graphics/Typeface;"), "Landroid/graphics/Typeface;",
+        ImmutableMethodReference(CUSTOM_FONT_MANAGER, "filterSetTypeface", listOf("Landroid/graphics/Paint;", "Landroid/graphics/Typeface;"), "Landroid/graphics/Typeface;"),
+    ),
 )
 
 private val COMPOSE_TEXT_SIZE_HOOKS = listOf(
     SdkHookTarget(
         "Landroid/graphics/Paint;", "setTextSize", listOf("F"), "V",
+        ImmutableMethodReference(CUSTOM_FONT_MANAGER, "filterComposeTextSize", listOf("Landroid/graphics/Paint;", "F"), "V"),
+    ),
+    // TextPaint call sites name TextPaint as the owner, so they need their own entry.
+    SdkHookTarget(
+        "Landroid/text/TextPaint;", "setTextSize", listOf("F"), "V",
         ImmutableMethodReference(CUSTOM_FONT_MANAGER, "filterComposeTextSize", listOf("Landroid/graphics/Paint;", "F"), "V"),
     ),
 )
