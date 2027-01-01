@@ -208,6 +208,21 @@ public final class PlaybackBridge {
     public static Object getActiveBaseExo() {
         return activeBaseExo.get();
     }
+  /** Returns active AdvancedAudio speed, or -1f when AdvancedAudio is not managing speed. */
+    public static float getManagedSpeedOrNeg() {
+        try {
+            if (appContext == null || activeBaseExo.get() == null) return -1f;
+            if (AudioProfileStore.isAbBypass()) return 1.0f;
+            AudioSettingsSnapshot s = AudioProfileStore.getActiveSettings();
+            if (s != null && s.speed > 0.1f && s.speed < 4.0f) {
+                if (Math.abs(s.speed - 1.0f) >= 0.005f || Math.abs(lastAppliedSpeed - 1.0f) >= 0.005f) {
+                    return s.speed;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1f;
+    }
 
     public static Object getActivePlaybackItem() {
         return activePlaybackItem.get();
