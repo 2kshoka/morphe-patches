@@ -475,8 +475,8 @@ val syncedLyricsPatch = bytecodePatch(
                     createAnimMethod.addInstruction(idx + 1, "return-object v$reg")
                 }
             }
-        }
-        // 8c. TranslateXAnimator.b(F)F -> return Math.abs(animated - target) so backward seeks work
+
+            // 8c. TranslateXAnimator.b(F)F -> return Math.abs(animated - target) so backward seeks work
             val diffMethod = animMut.methods.singleOrNull { m ->
                 m.implementation != null &&
                     m.returnType == "F" &&
