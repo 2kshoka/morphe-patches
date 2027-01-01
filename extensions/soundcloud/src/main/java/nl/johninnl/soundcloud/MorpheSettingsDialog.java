@@ -147,7 +147,7 @@ final class MorpheSettingsDialog {
             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
                 refreshLiveTheme();
             } else {
-                this.activity.runOnUiThread(this::refreshLiveTheme);
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(this::refreshLiveTheme);
             }
         }
     };
