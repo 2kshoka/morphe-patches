@@ -13,7 +13,8 @@ import java.util.WeakHashMap;
 
 /**
  * Smoothly glides PlayerTrackArtworkView's artworkHolder on seek/jump while preserving
- * 1:1 finger tracking during rapid waveform scrubbing and exact logical values in ProgressAnimator.
+ * 1:1 finger tracking during real continuous scrubbing, exact logical values in ProgressAnimator,
+ * and playback-speed-scaled durations in ProgressController.
  */
 @SuppressWarnings("unused")
 public final class ArtworkSmoothHelper {
@@ -21,70 +22,18 @@ public final class ArtworkSmoothHelper {
     private static final long PAUSED_GLIDE_MS = 380L;
     private static final long PLAYING_GLIDE_MS = 400L;
     private static final long SCRUB_RAPID_MS = 85L;
-    private static final float MIN_GLIDE_PX = 6f;
+    private static final float MIN_GLIDE_PX = 10f;
 
-    private static final WeakHashMap<View, ValueAnimator> PAUSED_GLIDES = new WeakHashMap<>();
-    private static final WeakHashMap<View, Long> LAST_CALL_MS = new WeakHashMap<>();
-    private static final WeakHashMap<View, Float> LAST_TARGET_X = new WeakHashMap<>();
-    private static final DecelerateInterpolator EASE_OUT = new DecelerateInterpolator(2.2f);
-
-    private ArtworkSmoothHelper() {}
-
-    /** Replaces TranslateXHelper.c(View, float) -> View.setTranslationX(float). */
-    public static void setTranslationX(View view, float targetX) {
-        if (view == null) return;
-        long now = SystemClock.uptimeMillis();
-        Long prevMsObj = LAST_CALL_MS.get(view);
-        Float prevTargetObj = LAST_TARGET_X.get(view);
-        long prevMs = prevMsObj != null ? prevMsObj : 0L;
-        float prevTarget = prevTargetObj != null ? prevTargetObj : targetX;
-        LAST_CALL_MS.put(view, now);
-        LAST_TARGET_X.put(view, targetX);
-
-        float density = view.getResources().getDisplayMetrics().density;
-        float curX = view.getTranslationX();
-        float delta = Math.abs(targetX - curX);
-        float stepDelta = Math.abs(targetX - prevTarget);
-
-        // Rapid continuous scrubbing: follow finger 1:1 with zero lag
-        if (prevMs > 0L && (now - prevMs) < SCRUB_RAPID_MS && stepDelta < 34f * density) {
-            cancelPausedGlide(view);
-            view.setTranslationX(targetX);
-            return;
-        }
-
-        if (delta < MIN_GLIDE_PX || view.getWidth() <= 0) {
-            cancelPausedGlide(view);
-            view.setTranslationX(targetX);
-            return;
-        }
-
-        cancelPausedGlide(view);
-        ValueAnimator va = ValueAnimator.ofFloat(curX, targetX);
-        va.setDuration(PAUSED_GLIDE_MS);
-        va.setInterpolator(EASE_OUT);
-        va.addUpdateListener(a -> {
-            Object val = a.getAnimatedValue();
-            if (val instanceof Float) {
-                view.setTranslationX((Float) val);
-            }
-        });
-        va.addListener(new Animator.AnimatorListener() {
-            @Override public void onAnimationStart(Animator animation) {}
-            @Override public void onAnimationRepeat(Animator animation) {}
-            @Override public void onAnimationCancel(Animator animation) {
-                if (PAUSED_GLIDES.get(view) == va) PAUSED_GLIDES.remove(view);
-            }
-            @Override public void onAnimationEnd(Animator animation) {
-                if (PAUSED_GLIDES.get(view) == va) PAUSED_GLIDES.remove(view);
-            }
-        });
-        PAUSED_GLIDES.put(view, va);
-        va.start();
+    private static final class CallState {
+        long lastMs;
+        float lastTarget;
+        int rapidDragCount;
+        ValueAnimator pausedGlide;
+        float pausedTarget;
     }
 
     private static final class SmoothPanState {
-        float oldX;
+        final float oldX;
         float delta;
         long startMs;
         boolean initialized;
@@ -95,7 +44,9 @@ public final class ArtworkSmoothHelper {
         }
     }
 
+    private static final WeakHashMap<View, CallState> CALL_STATES = new WeakHashMap<>();
     private static final WeakHashMap<View, SmoothPanState> ACTIVE_PANS = new WeakHashMap<>();
+    private static final DecelerateInterpolator EASE_OUT = new DecelerateInterpolator(2.2f);
 
     private static final Property<View, Float> SMOOTH_TX =
             new FloatProperty<View>("smoothTranslationX") {
@@ -115,8 +66,8 @@ public final class ArtworkSmoothHelper {
                     if (!st.initialized) {
                         st.initialized = true;
                         float d = st.oldX - logicalX;
-                        // Skip tiny drift and huge cross-track resets
-                        if (Math.abs(d) < MIN_GLIDE_PX || Math.abs(d) > v.getWidth() * 1.25f) {
+                        float maxAllowed = Math.max(1200f, v.getWidth() * 2.0f);
+                        if (Math.abs(d) < MIN_GLIDE_PX || Math.abs(d) > maxAllowed) {
                             st.done = true;
                             ACTIVE_PANS.remove(v);
                             v.setTranslationX(logicalX);
@@ -141,13 +92,85 @@ public final class ArtworkSmoothHelper {
                 }
             };
 
+    private ArtworkSmoothHelper() {}
+
+    /** Replaces TranslateXHelper.c(View, float) -> View.setTranslationX(float). */
+    public static void setTranslationX(View view, float targetX) {
+        if (view == null) return;
+        CallState cs = CALL_STATES.get(view);
+        if (cs == null) {
+            cs = new CallState();
+            CALL_STATES.put(view, cs);
+        }
+
+        long now = SystemClock.uptimeMillis();
+        long dt = cs.lastMs > 0L ? (now - cs.lastMs) : Long.MAX_VALUE;
+        float stepDelta = cs.lastMs > 0L ? Math.abs(targetX - cs.lastTarget) : 0f;
+        cs.lastMs = now;
+        cs.lastTarget = targetX;
+
+        // If a glide is already heading to this exact target, let it finish!
+        if (cs.pausedGlide != null && cs.pausedGlide.isRunning()
+                && Math.abs(targetX - cs.pausedTarget) < 2f) {
+            return;
+        }
+
+        float density = view.getResources().getDisplayMetrics().density;
+        if (dt < SCRUB_RAPID_MS && stepDelta > 0.5f && stepDelta < 34f * density) {
+            cs.rapidDragCount++;
+        } else if (dt >= SCRUB_RAPID_MS || stepDelta >= 34f * density) {
+            cs.rapidDragCount = 0;
+        }
+
+        // Only snap 1:1 after genuine consecutive drag frames (never on a tap's duplicate call)
+        if (cs.rapidDragCount >= 2) {
+            cancelPausedGlide(cs);
+            view.setTranslationX(targetX);
+            return;
+        }
+
+        float curX = view.getTranslationX();
+        float delta = Math.abs(targetX - curX);
+        if (delta < MIN_GLIDE_PX || view.getWidth() <= 0) {
+            cancelPausedGlide(cs);
+            view.setTranslationX(targetX);
+            return;
+        }
+
+        cancelPausedGlide(cs);
+        cs.pausedTarget = targetX;
+        final CallState stateRef = cs;
+        ValueAnimator va = ValueAnimator.ofFloat(curX, targetX);
+        va.setDuration(PAUSED_GLIDE_MS);
+        va.setInterpolator(EASE_OUT);
+        va.addUpdateListener(a -> {
+            Object val = a.getAnimatedValue();
+            if (val instanceof Float) {
+                view.setTranslationX((Float) val);
+            }
+        });
+        va.addListener(new Animator.AnimatorListener() {
+            @Override public void onAnimationStart(Animator animation) {}
+            @Override public void onAnimationRepeat(Animator animation) {}
+            @Override public void onAnimationCancel(Animator animation) {
+                if (stateRef.pausedGlide == va) stateRef.pausedGlide = null;
+            }
+            @Override public void onAnimationEnd(Animator animation) {
+                if (stateRef.pausedGlide == va) stateRef.pausedGlide = null;
+            }
+        });
+        cs.pausedGlide = va;
+        va.start();
+    }
+
     /** Called right before returning ObjectAnimator from TranslateXAnimator.a(float, float). */
     public static void attachSmoothPan(ObjectAnimator anim) {
         if (anim == null) return;
         Object target = anim.getTarget();
         if (!(target instanceof View)) return;
         final View view = (View) target;
-        cancelPausedGlide(view);
+        CallState cs = CALL_STATES.get(view);
+        if (cs != null) cancelPausedGlide(cs);
         if (view.getWidth() <= 0) return;
 
         final SmoothPanState state = new SmoothPanState(view.getTranslationX());
@@ -165,9 +188,20 @@ public final class ArtworkSmoothHelper {
         });
     }
 
-    private static void cancelPausedGlide(View view) {
-        ValueAnimator prev = PAUSED_GLIDES.remove(view);
-        if (prev != null) {
+    /** Replaces ObjectAnimator.setDuration(long) in ProgressController.f(JJJ)V for speed sync. */
+    public static ObjectAnimator setScaledDuration(ObjectAnimator anim, long remainingMs) {
+        float sp = LyricsBridge.getPlaybackSpeed();
+        long clamped = Math.max(0L, remainingMs);
+        long scaled = (sp > 0.1f && sp < 4.0f && Math.abs(sp - 1.0f) > 0.01f)
+                ? Math.max(0L, Math.round(clamped / sp))
+                : clamped;
+        return anim.setDuration(scaled);
+    }
+
+    private static void cancelPausedGlide(CallState cs) {
+        if (cs.pausedGlide != null) {
+            ValueAnimator prev = cs.pausedGlide;
+            cs.pausedGlide = null;
             prev.cancel();
         }
     }

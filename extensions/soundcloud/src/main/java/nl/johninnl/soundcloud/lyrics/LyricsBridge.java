@@ -113,13 +113,23 @@ public final class LyricsBridge {
     public static boolean isPlaying() {
         return isPlaying;
     }
+    public static float getPlaybackSpeed() {
+        try {
+            float adv = nl.johninnl.soundcloud.audio.PlaybackBridge.getManagedSpeedOrNeg();
+            if (adv > 0.1f && adv < 4.0f) {
+                return adv;
+            }
+        } catch (Throwable ignored) {
+        }
+        return playbackSpeed;
+    }
 
     public static long getCurrentPositionMs() {
         long base = lastPositionMs;
         if (isPlaying && lastUpdateElapsedMs > 0L) {
             long delta = SystemClock.elapsedRealtime() - lastUpdateElapsedMs;
             if (delta > 0L && delta < 3500L) {
-                base += Math.round(delta * playbackSpeed);
+                base += Math.round(delta * getPlaybackSpeed());
             }
         }
         return base;
