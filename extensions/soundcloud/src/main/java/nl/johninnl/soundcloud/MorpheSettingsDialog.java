@@ -91,19 +91,21 @@ final class MorpheSettingsDialog {
     final Activity activity;
     final boolean dark;
     private final float density;
-    final int accent;
-    final int bgColor;
-    final int cardColor;
-    final int cardStroke;
-    final int ink;
-    final int subInk;
-    final int dividerColor;
+    int accent;
+    int bgColor;
+    int cardColor;
+    int cardStroke;
+    int ink;
+    int subInk;
+    int dividerColor;
 
     private final Dialog dialog;
     private final FrameLayout backdrop;
     private final ColorDrawable backdropBg;
     private final LinearLayout sheet;
     private int sheetHeight;
+    private GradientDrawable sheetBg;
+    private final ArrayList<Runnable> themeUpdaters = new ArrayList<>();
     int bottomInsetPx;
     private final TextView titleView;
     private final TextView navBtn;
@@ -137,6 +139,16 @@ final class MorpheSettingsDialog {
         }
         if (themePreview != null && key.startsWith(ThemeConfig.KEY_PREFIX)) {
             themePreview.onConfigChanged();
+        }
+        if (key.startsWith(ThemeConfig.KEY_PREFIX)
+                && !ThemeConfig.K_USER_PRESETS.equals(key)
+                && !ThemeConfig.K_HIDDEN_BUILTINS.equals(key)) {
+            ThemeConfig.reload();
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                refreshLiveTheme();
+            } else {
+                this.activity.runOnUiThread(this::refreshLiveTheme);
+            }
         }
     };
 
@@ -263,7 +275,7 @@ final class MorpheSettingsDialog {
         this.sheet = new LinearLayout(activity);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setClickable(true);
-        GradientDrawable sheetBg = new GradientDrawable();
+        this.sheetBg = new GradientDrawable();
         sheetBg.setColor(bgColor);
         float r = dp(24);
         sheetBg.setCornerRadii(new float[]{r, r, r, r, 0f, 0f, 0f, 0f});
@@ -436,10 +448,32 @@ final class MorpheSettingsDialog {
         });
     }
 
+    void addThemeUpdater(Runnable r) {
+        themeUpdaters.add(r);
+    }
+
+    void refreshLiveTheme() {
+        this.accent = MorpheSettingsMenu.resolveAccentColor(activity);
+        this.bgColor = MorpheSettingsMenu.resolveSurfaceBg(activity, dark);
+        this.cardColor = MorpheSettingsMenu.resolveCardBg(bgColor, dark);
+        this.cardStroke = dark ? 0x1EFFFFFF : 0x14000000;
+        this.ink = dark ? Color.WHITE : 0xFF141416;
+        this.subInk = dark ? 0xFF9E9EA8 : 0xFF63636B;
+        this.dividerColor = dark ? 0x16FFFFFF : 0x12000000;
+
+        if (sheetBg != null) sheetBg.setColor(bgColor);
+        if (titleView != null) titleView.setTextColor(ink);
+        if (navBtn != null) navBtn.setTextColor(ink);
+        for (int i = 0; i < themeUpdaters.size(); i++) {
+            try { themeUpdaters.get(i).run(); } catch (Throwable ignored) {}
+        }
+    }
+
     void clearBindings() {
         sliderBindings.clear();
         switchBindings.clear();
         selectorBindings.clear();
+        themeUpdaters.clear();
     }
 
     void animateSliderTo(String key, float value) {
@@ -2468,6 +2502,10 @@ final class MorpheSettingsDialog {
         bg.setCornerRadius(dp(16));
         bg.setStroke(Math.max(1, dp(0.75f)), cardStroke);
         card.setBackground(bg);
+        themeUpdaters.add(() -> {
+            bg.setColor(cardColor);
+            bg.setStroke(Math.max(1, dp(0.75f)), cardStroke);
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(4);
@@ -2484,11 +2522,13 @@ final class MorpheSettingsDialog {
         tv.setLetterSpacing(0.05f);
         tv.setPadding(dp(12), dp(14), dp(12), dp(6));
         parent.addView(tv);
+        themeUpdaters.add(() -> tv.setTextColor(accent));
     }
 
     private void addDivider(LinearLayout card) {
         View v = new View(activity);
         v.setBackgroundColor(dividerColor);
+        themeUpdaters.add(() -> v.setBackgroundColor(dividerColor));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.75f)));
         lp.leftMargin = dp(16);
@@ -2543,6 +2583,11 @@ final class MorpheSettingsDialog {
         arrow.setTextColor(subInk);
         arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         arrow.setPadding(dp(8), 0, dp(2), 0);
+        themeUpdaters.add(() -> {
+            t.setTextColor(ink);
+            st.setTextColor(subInk);
+            arrow.setTextColor(subInk);
+        });
         row.addView(arrow);
 
         card.addView(row);
@@ -2584,6 +2629,15 @@ final class MorpheSettingsDialog {
         sw.setTrackTintList(new ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}},
                 new int[]{WidgetPaletteExtractor.withAlpha(accent, 0x66), dark ? 0x33FFFFFF : 0x22000000}));
+        themeUpdaters.add(() -> {
+            t.setTextColor(ink);
+            sw.setThumbTintList(new ColorStateList(
+                    new int[][]{{android.R.attr.state_checked}, {}},
+                    new int[]{accent, dark ? 0xFFB0B0BA : 0xFFCCCCCC}));
+            sw.setTrackTintList(new ColorStateList(
+                    new int[][]{{android.R.attr.state_checked}, {}},
+                    new int[]{WidgetPaletteExtractor.withAlpha(accent, 0x66), dark ? 0x33FFFFFF : 0x22000000}));
+        });
         sw.setOnCheckedChangeListener((b, on) -> {
             if (suppress[0]) return;
             b.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -2658,6 +2712,10 @@ final class MorpheSettingsDialog {
         valTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         valTv.setTypeface(Typeface.DEFAULT_BOLD);
         valTv.setPadding(dp(10), dp(4), dp(4), dp(4));
+        themeUpdaters.add(() -> {
+            t.setTextColor(ink);
+            valTv.setTextColor(accent);
+        });
         top.addView(valTv);
         box.addView(top);
 
@@ -2775,13 +2833,24 @@ final class MorpheSettingsDialog {
             bar.setThumb(thumb);
             bar.setPadding(dp(10), dp(6), dp(10), dp(6));
         }
+        final Drawable thumbDrawable = bar.getThumb();
+        themeUpdaters.add(() -> {
+            trackFill.setColors(new int[]{WidgetPaletteExtractor.withAlpha(accent, 0xCC), accent});
+            if (thumbDrawable instanceof GlassThumbDrawable) {
+                ((GlassThumbDrawable) thumbDrawable).setAccent(accent);
+            } else if (thumbDrawable instanceof GradientDrawable) {
+                ((GradientDrawable) thumbDrawable).setColor(accent);
+                ((GradientDrawable) thumbDrawable).setStroke(dp(2), cardColor);
+            }
+            bar.invalidate();
+        });
         return bar;
     }
 
     private static final class GlassThumbDrawable extends Drawable {
         private final float density;
         private final boolean dark;
-        private final int accent;
+        private int accent;
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint chromaPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2799,6 +2868,11 @@ final class MorpheSettingsDialog {
             rimPaint.setStyle(Paint.Style.STROKE);
             chromaPaint.setStyle(Paint.Style.STROKE);
             shadowPaint.setStyle(Paint.Style.FILL);
+        }
+
+        void setAccent(int color) {
+            accent = color;
+            invalidateSelf();
         }
 
         void animatePress(float target) {

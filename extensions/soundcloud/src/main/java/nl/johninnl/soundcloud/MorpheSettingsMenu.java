@@ -163,7 +163,7 @@ public final class MorpheSettingsMenu {
 
     public static int resolveSurfaceBg(Context c, boolean dark) {
         if (MorpheSettingsRegistry.isDynamicThemeEnabled()) {
-            int live = DynamicCoverThemeManager.getLiveSurfaceColor(0);
+            int live = DynamicCoverThemeManager.resolveLiveSurfaceColorNow(c, dark, 0);
             if (live != 0) return live | 0xFF000000;
         }
         if (!dark) return 0xFFF2F2F7;

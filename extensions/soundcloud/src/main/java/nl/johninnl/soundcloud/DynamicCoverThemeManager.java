@@ -237,6 +237,15 @@ public final class DynamicCoverThemeManager {
         return currentBgArgb;
     }
 
+    public static int resolveLiveSurfaceColorNow(Context ctx, boolean dark, int fallback) {
+        ThemeConfig.Snapshot cfg = ThemeConfig.get();
+        if (!cfg.enabled || cfg.bgMode == ThemeConfig.BG_DEFAULT || (!dark && !cfg.tintLightTheme)) {
+            return fallback;
+        }
+        ThemeColors tc = deriveThemeColors(ctx, resolveEffectivePalette(cfg), dark, cfg, false);
+        return tc.bgEnabled ? tc.composeSurface : fallback;
+    }
+
     static final class PreviewPalette {
         final int top, mid, bottom, card, divider, accent, link;
 
@@ -294,11 +303,13 @@ public final class DynamicCoverThemeManager {
                 shouldWaitForPlayback()
         );
         loadColorTokens(app);
+        CustomFontManager.reload(); // restore the saved font and scale on app start
 
         MorphePrefs.addListener(key -> {
             if (key == null || !key.startsWith(ThemeConfig.KEY_PREFIX)) return;
             if (ThemeConfig.K_USER_PRESETS.equals(key) || ThemeConfig.K_HIDDEN_BUILTINS.equals(key)) return;
             ThemeConfig.reload();
+            CustomFontManager.reload();
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 onConfigChangedOnMain();
             } else {
@@ -607,6 +618,49 @@ public final class DynamicCoverThemeManager {
 
     public static int filterResourcesColorThemed(Resources res, int resId, Resources.Theme theme) {
         return filterResolvedColor(resId, res.getColor(resId, theme));
+    }
+
+    public static ColorStateList filterContextColorStateList(Context ctx, int resId) {
+        return filterResolvedColorStateList(resId, ctx.getColorStateList(resId));
+    }
+
+    @SuppressWarnings("deprecation")
+    public static ColorStateList filterResourcesColorStateList(Resources res, int resId) {
+        return filterResolvedColorStateList(resId, res.getColorStateList(resId));
+    }
+
+    public static ColorStateList filterResourcesColorStateListThemed(Resources res, int resId, Resources.Theme theme) {
+        return filterResolvedColorStateList(resId, res.getColorStateList(resId, theme));
+    }
+
+    public static int filterTypedArrayColor(TypedArray ta, int index, int defValue) {
+        int orig = ta.getColor(index, defValue);
+        if (!enabledCached || !accentActive || !ThemeConfig.get().accentViews) return orig;
+        return isAccentMatchAnyAlpha(orig) ? ((Color.alpha(orig) << 24) | (currentAccentArgb & 0x00FFFFFF)) : orig;
+    }
+
+    public static ColorStateList filterTypedArrayColorStateList(TypedArray ta, int index) {
+        ColorStateList orig = ta.getColorStateList(index);
+        if (!enabledCached || !accentActive || orig == null || !ThemeConfig.get().accentViews) return orig;
+        if (orig.isStateful()) return orig;
+        int c = orig.getDefaultColor();
+        return isAccentMatchAnyAlpha(c)
+                ? ColorStateList.valueOf((Color.alpha(c) << 24) | (currentAccentArgb & 0x00FFFFFF))
+                : orig;
+    }
+
+    private static ColorStateList filterResolvedColorStateList(int resId, ColorStateList orig) {
+        if (!enabledCached || (!bgActive && !accentActive) || orig == null) return orig;
+        int kind = classifyColorResId(resId);
+        if (kind == RES_NONE) return orig;
+        if (orig.isStateful()) return orig;
+        int c = filterResolvedColor(resId, orig.getDefaultColor());
+        return c != orig.getDefaultColor() ? ColorStateList.valueOf(c) : orig;
+    }
+
+    private static boolean isAccentMatchAnyAlpha(int argb) {
+        if (Color.alpha(argb) < 20) return false;
+        return isAccentMatch(0xFF000000 | (argb & 0x00FFFFFF));
     }
 
     private static int filterResolvedColor(int resId, int orig) {
@@ -1506,12 +1560,31 @@ public final class DynamicCoverThemeManager {
     }
 
     private static final class AccentImageTintTarget implements AccentTarget {
-        final WeakReference<ImageView> ref; final ColorStateList origTint;
-        AccentImageTintTarget(ImageView iv, ColorStateList origTint) { this.ref = new WeakReference<>(iv); this.origTint = origTint; }
-        @Override public void apply(int accentArgb, boolean enabled) {
+        final WeakReference<ImageView> ref;
+        final ColorStateList origTint;
+        int lastApplied;
+
+        AccentImageTintTarget(ImageView iv, ColorStateList origTint) {
+            this.ref = new WeakReference<>(iv);
+            this.origTint = origTint;
+            this.lastApplied = origTint.getDefaultColor();
+        }
+
+        @Override
+        public void apply(int accentArgb, boolean enabled) {
             ImageView iv = ref.get();
             if (iv == null) return;
-            iv.setImageTintList(enabled ? ColorStateList.valueOf(accentArgb) : origTint);
+            ColorStateList cur = iv.getImageTintList();
+            if (cur == null || cur.isStateful()) return;
+            int curCol = cur.getDefaultColor();
+            if (curCol != lastApplied && !isAccentMatch(curCol)) return;
+            if (enabled) {
+                lastApplied = accentArgb;
+                iv.setImageTintList(ColorStateList.valueOf(accentArgb));
+            } else {
+                lastApplied = origTint.getDefaultColor();
+                iv.setImageTintList(origTint);
+            }
         }
     }
 
@@ -1600,7 +1673,8 @@ public final class DynamicCoverThemeManager {
         } else if (view instanceof ImageView) {
             ImageView iv = (ImageView) view;
             ColorStateList tint = iv.getImageTintList();
-            if (tint != null && isAccentMatch(tint.getDefaultColor())) {
+            // Stateful lists (liked/unliked selectors) must not be flattened.
+            if (tint != null && !tint.isStateful() && isAccentMatch(tint.getDefaultColor())) {
                 AccentImageTintTarget t = new AccentImageTintTarget(iv, tint);
                 t.apply(target.accent, target.accentEnabled);
                 out.put(view, t);
