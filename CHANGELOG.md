@@ -1,3 +1,11 @@
+## [1.12.1-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.12...v1.12.1-dev.13) (2027-01-01)
+
+### 🐛 Bug Fixes
+
+* Replace runOnUiThread with Handler for UI refresh ([68639a0](https://github.com/2kshoka/morphe-patches/commit/68639a0a025d307ed0097d1714aefd2338d2cf0a))
+* theme and artwork view ([30d9b09](https://github.com/2kshoka/morphe-patches/commit/30d9b09cceacc186aec08e8a1d8e5c0e995527f7))
+* update lyrics patch ([46fd995](https://github.com/2kshoka/morphe-patches/commit/46fd9952cad392221903528403bbf88047ed25c5))
+
 ## [1.12.1-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.11...v1.12.1-dev.12) (2026-12-31)
 
 ### 🐛 Bug Fixes

@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-31T00:38:18",
-  "description": "## [1.12.1-dev.12](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.11...v1.12.1-dev.12) (2026-12-31)\n\n### 🐛 Bug Fixes\n\n* add theme settings ([6d422da](https://github.com/2kshoka/morphe-patches/commit/6d422da04799a3b7a017929855462a5f9cd2c1d5))\n* theme ([aba3337](https://github.com/2kshoka/morphe-patches/commit/aba3337886590368ab916daeefd328bc6e152491))\n* theme settings ([cd8b84c](https://github.com/2kshoka/morphe-patches/commit/cd8b84cc81aec1d71ef071f6b2150119d7c2edd4))",
-  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.1-dev.12/patches-1.12.1-dev.12.mpp",
+  "created_at": "2027-01-01T21:48:36",
+  "description": "## [1.12.1-dev.13](https://github.com/2kshoka/morphe-patches/compare/v1.12.1-dev.12...v1.12.1-dev.13) (2027-01-01)\n\n### 🐛 Bug Fixes\n\n* Replace runOnUiThread with Handler for UI refresh ([68639a0](https://github.com/2kshoka/morphe-patches/commit/68639a0a025d307ed0097d1714aefd2338d2cf0a))\n* theme and artwork view ([30d9b09](https://github.com/2kshoka/morphe-patches/commit/30d9b09cceacc186aec08e8a1d8e5c0e995527f7))\n* update lyrics patch ([46fd995](https://github.com/2kshoka/morphe-patches/commit/46fd9952cad392221903528403bbf88047ed25c5))",
+  "download_url": "https://github.com/2kshoka/morphe-patches/releases/download/v1.12.1-dev.13/patches-1.12.1-dev.13.mpp",
   "signature_download_url": "",
-  "version": "1.12.1-dev.12",
+  "version": "1.12.1-dev.13",
   "public_key": "UtXeYzYn2/mL7DG+3nn7wveUbOmGAX7TIeKtvsuGO6I="
 }
