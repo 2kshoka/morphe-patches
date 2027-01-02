@@ -18,6 +18,7 @@ import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
@@ -26,6 +27,11 @@ import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodRefere
 private const val DYNAMIC_THEME_MANAGER = "Lnl/johninnl/soundcloud/DynamicCoverThemeManager;"
 private const val CUSTOM_FONT_MANAGER = "Lnl/johninnl/soundcloud/CustomFontManager;"
 private const val COVER_PALETTE_TRACKER = "Lnl/johninnl/soundcloud/CoverPaletteTracker;"
+private const val TOGGLE_BTN = "Lcom/soundcloud/android/ui/components/buttons/ToggleActionButton;"
+private const val TOGGLE_STATE = "Lcom/soundcloud/android/ui/components/buttons/ToggleActionButton\$ViewState;"
+private const val TOGGLE_TYPE = "Lcom/soundcloud/android/ui/components/buttons/ToggleActionButton\$Type;"
+private const val WAVEFORM_VIEW = "Lcom/soundcloud/android/player/progress/waveform/WaveformView;"
+private const val APPCOMPAT_RES = "Landroidx/appcompat/content/res/AppCompatResources;"
 
 private const val COMPOSER = "Landroidx/compose/runtime/Composer;"
 private const val STATE = "Landroidx/compose/runtime/State;"
@@ -643,6 +649,240 @@ private fun BytecodePatchContext.hookPaletteSdkCalls() {
     if (replaced == 0 && !alreadyHooked) throw PatchException("Could not hook MediaSession.setMetadata or Notification.Builder.setLargeIcon.")
 }
 
+private fun BytecodePatchContext.hookAccentWidgets() {
+    val managerCls = mutableClassDefBy(DYNAMIC_THEME_MANAGER)
+
+    // 1. ToggleActionButton (Like / Comment / Repost): live text + iconTint + exact heart state
+    val toggleCls = mutableClassDefByOrNull(TOGGLE_BTN)
+    val stateCls = mutableClassDefByOrNull(TOGGLE_STATE)
+    if (toggleCls != null && stateCls != null) {
+        val typeField = stateCls.fields.firstOrNull { !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == TOGGLE_TYPE }
+        val stateCtor = stateCls.methods.firstOrNull {
+            it.name == "<init>" && it.parameters.size == 5 && it.parameters[0].type == TOGGLE_TYPE
+        }
+        var activeBoolField: String? = null
+        if (stateCtor != null) {
+            for (insn in stateCtor.instructions) {
+                if (insn.opcode == Opcode.IPUT_BOOLEAN) {
+                    val fRef = (insn as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+                    if (fRef.definingClass == TOGGLE_STATE && fRef.type == "Z") {
+                        // First boolean field assigned in <init>(Type, Z isActive, ...)
+                        activeBoolField = fRef.name
+                        break
+                    }
+                }
+            }
+        }
+
+        if (typeField != null && activeBoolField != null) {
+            managerCls.replaceStaticStub(
+                name = "isToggleHeartState",
+                params = listOf("Ljava/lang/Object;"),
+                returnType = "Z",
+                registerCount = 3,
+                bodySmali = """
+                    instance-of v0, p0, $TOGGLE_STATE
+                    if-eqz v0, :ret_false
+                    check-cast p0, $TOGGLE_STATE
+                    iget-object v0, p0, $TOGGLE_STATE->${typeField.name}:$TOGGLE_TYPE
+                    if-eqz v0, :ret_false
+                    invoke-virtual {v0}, Ljava/lang/Enum;->name()Ljava/lang/String;
+                    move-result-object v0
+                    const-string v1, "HEART"
+                    invoke-virtual {v0, v1}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
+                    move-result v0
+                    return v0
+                    :ret_false
+                    const/4 v0, 0x0
+                    return v0
+                """,
+            )
+            managerCls.replaceStaticStub(
+                name = "isToggleActiveState",
+                params = listOf("Ljava/lang/Object;"),
+                returnType = "Z",
+                registerCount = 3,
+                bodySmali = """
+                    instance-of v0, p0, $TOGGLE_STATE
+                    if-eqz v0, :ret_false
+                    check-cast p0, $TOGGLE_STATE
+                    iget-boolean v0, p0, $TOGGLE_STATE->$activeBoolField:Z
+                    return v0
+                    :ret_false
+                    const/4 v0, 0x0
+                    return v0
+                """,
+            )
+        }
+
+        // Find T0 (active accent int field set after colorButtonTextActionActive in <init>)
+        val tCtor = toggleCls.methods.firstOrNull {
+            it.name == "<init>" && it.parameters.size == 3 && it.parameters[2].type == "I"
+        }
+        var activeColorField: String? = null
+        if (tCtor != null) {
+            val insns = tCtor.instructions.toList()
+            for ((idx, insn) in insns.withIndex()) {
+                val fRef = (insn as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+                if (insn.opcode == Opcode.SGET && fRef.name == "colorButtonTextActionActive") {
+                    for (j in (idx + 1)..minOf(idx + 5, insns.lastIndex)) {
+                        val next = insns[j]
+                        if (next.opcode == Opcode.IPUT) {
+                            val outRef = (next as? ReferenceInstruction)?.reference as? FieldReference ?: continue
+                            if (outRef.definingClass == TOGGLE_BTN && outRef.type == "I") {
+                                activeColorField = outRef.name
+                                break
+                            }
+                        }
+                    }
+                    if (activeColorField != null) break
+                }
+            }
+        }
+
+        val bindZ = toggleCls.methods.firstOrNull {
+            AccessFlags.PUBLIC.isSet(it.accessFlags) && it.parameters.map { p -> p.type } == listOf(TOGGLE_STATE)
+        }
+        if (bindZ != null) {
+            bindZ.addInstructions(
+                0,
+                "invoke-static/range { p0 .. p1 }, $DYNAMIC_THEME_MANAGER->onToggleActionBind(Landroid/view/View;Ljava/lang/Object;)V",
+            )
+            if (activeColorField != null) {
+                val insns = bindZ.instructions.toList()
+                val igetIndices = insns.withIndex().filter { (_, insn) ->
+                    insn.opcode == Opcode.IGET
+                        && ((insn as? ReferenceInstruction)?.reference as? FieldReference)?.let {
+                            it.definingClass == TOGGLE_BTN && it.name == activeColorField && it.type == "I"
+                        } == true
+                }.map { it.index }.sortedDescending()
+                for (idx in igetIndices) {
+                    val reg = (insns[idx] as com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction).registerA
+                    if (reg in 0..255) {
+                        bindZ.addInstructions(
+                            idx + 1,
+                            """
+                                invoke-static/range { v$reg .. v$reg }, $DYNAMIC_THEME_MANAGER->filterAccentColor(I)I
+                                move-result v$reg
+                            """.trimIndent(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. WaveformView: capture Paints (above, below, orange) dynamically from <init>
+    val wfCls = mutableClassDefByOrNull(WAVEFORM_VIEW)
+    val wfCtor = wfCls?.methods?.firstOrNull {
+        it.name == "<init>" && it.parameters.size == 2 && it.parameters[1].type == "Landroid/util/AttributeSet;"
+    }
+    if (wfCtor != null) {
+        val paintPuts = wfCtor.instructions.withIndex().mapNotNull { (_, insn) ->
+            if (insn.opcode != Opcode.IPUT_OBJECT) return@mapNotNull null
+            val fRef = (insn as? ReferenceInstruction)?.reference as? FieldReference ?: return@mapNotNull null
+            if (fRef.definingClass == WAVEFORM_VIEW && fRef.type == "Landroid/graphics/Paint;") fRef.name else null
+        }
+        // Verified order in WaveformView.<init>: x=above, y=below, o0=unplayedAbove, p0=unplayedBelow, q0=white60, r0=soundcloud_orange
+        if (paintPuts.size >= 6) {
+            val aboveF = paintPuts[0]
+            val belowF = paintPuts[1]
+            val orangeF = paintPuts[5]
+            managerCls.replaceStaticStub(
+                name = "applyWaveformColors",
+                params = listOf("Landroid/view/View;", "I", "I", "Z"),
+                returnType = "V",
+                registerCount = 6,
+                bodySmali = """
+                    instance-of v0, p0, $WAVEFORM_VIEW
+                    if-eqz v0, :done
+                    check-cast p0, $WAVEFORM_VIEW
+                    iget-object v0, p0, $WAVEFORM_VIEW->$aboveF:Landroid/graphics/Paint;
+                    if-eqz v0, :skip_a
+                    invoke-virtual {v0, p1}, Landroid/graphics/Paint;->setColor(I)V
+                    :skip_a
+                    iget-object v0, p0, $WAVEFORM_VIEW->$belowF:Landroid/graphics/Paint;
+                    if-eqz v0, :skip_b
+                    invoke-virtual {v0, p2}, Landroid/graphics/Paint;->setColor(I)V
+                    :skip_b
+                    iget-object v0, p0, $WAVEFORM_VIEW->$orangeF:Landroid/graphics/Paint;
+                    if-eqz v0, :skip_o
+                    invoke-virtual {v0, p1}, Landroid/graphics/Paint;->setColor(I)V
+                    :skip_o
+                    invoke-virtual {p0}, $WAVEFORM_VIEW->getLeftLine()Landroid/widget/ImageView;
+                    move-result-object v0
+                    if-eqz v0, :skip_l
+                    if-eqz p3, :clear_cf
+                    sget-object v1, Landroid/graphics/PorterDuff\$Mode;->SRC_IN:Landroid/graphics/PorterDuff\$Mode;
+                    invoke-virtual {v0, p1, v1}, Landroid/widget/ImageView;->setColorFilter(ILandroid/graphics/PorterDuff\$Mode;)V
+                    goto :skip_l
+                    :clear_cf
+                    invoke-virtual {v0}, Landroid/widget/ImageView;->clearColorFilter()V
+                    :skip_l
+                    invoke-virtual {p0}, $WAVEFORM_VIEW->getLeftWaveform()Lcom/soundcloud/android/player/progress/waveform/WaveformCanvas;
+                    move-result-object v0
+                    if-eqz v0, :skip_wl
+                    invoke-virtual {v0}, Landroid/view/View;->invalidate()V
+                    :skip_wl
+                    invoke-virtual {p0}, $WAVEFORM_VIEW->getRightWaveform()Lcom/soundcloud/android/player/progress/waveform/WaveformCanvas;
+                    move-result-object v0
+                    if-eqz v0, :done
+                    invoke-virtual {v0}, Landroid/view/View;->invalidate()V
+                    :done
+                    return-void
+                """,
+            )
+        }
+        val rets = wfCtor.instructions.withIndex().filter { it.value.opcode == Opcode.RETURN_VOID }.map { it.index }.sortedDescending()
+        for (idx in rets) {
+            wfCtor.replaceInstruction(idx, "invoke-static/range { p0 .. p0 }, $DYNAMIC_THEME_MANAGER->onWaveformViewCreated(Landroid/view/View;)V")
+            wfCtor.addInstructions(idx + 1, "return-void")
+        }
+    }
+
+    // 3. AppCompatResources drawable hook for heart_active / bell / inbox badge / follower exclusive
+    val acCls = mutableClassDefByOrNull(APPCOMPAT_RES)
+    val getDrw = acCls?.methods?.firstOrNull {
+        AccessFlags.STATIC.isSet(it.accessFlags)
+            && it.returnType == "Landroid/graphics/drawable/Drawable;"
+            && it.parameters.map { p -> p.type } == listOf("I", "Landroid/content/Context;")
+    }
+    if (getDrw != null) {
+        val wrapper = "morpheGetDrawable"
+        if (acCls.methods.none { it.name == wrapper }) {
+            val m = ImmutableMethod(
+                APPCOMPAT_RES,
+                wrapper,
+                listOf(ImmutableMethodParameter("I", null, null), ImmutableMethodParameter("Landroid/content/Context;", null, null)),
+                "Landroid/graphics/drawable/Drawable;",
+                AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                null,
+                null,
+                MutableMethodImplementation(4),
+            ).toMutable()
+            m.addInstructions(
+                0,
+                """
+                    invoke-static {p0, p1}, $APPCOMPAT_RES->${getDrw.name}(ILandroid/content/Context;)Landroid/graphics/drawable/Drawable;
+                    move-result-object v0
+                    invoke-static {p0, v0}, $DYNAMIC_THEME_MANAGER->filterAppCompatDrawable(ILandroid/graphics/drawable/Drawable;)Landroid/graphics/drawable/Drawable;
+                    move-result-object v0
+                    return-object v0
+                """.trimIndent(),
+            )
+            acCls.methods.add(m)
+        }
+        replaceStaticCallsGlobal(
+            owner = APPCOMPAT_RES,
+            name = getDrw.name,
+            params = listOf("I", "Landroid/content/Context;"),
+            returnType = "Landroid/graphics/drawable/Drawable;",
+            replacementRef = ImmutableMethodReference(APPCOMPAT_RES, wrapper, listOf("I", "Landroid/content/Context;"), "Landroid/graphics/drawable/Drawable;"),
+            skipClass = { it == APPCOMPAT_RES || it.startsWith("Lnl/johninnl/soundcloud/") || it.startsWith("Landroid/") },
+        )
+    }
+}
+
 @Suppress("unused")
 val dynamicCoverThemePatch = bytecodePatch(
     name = "Dynamic cover theme",
@@ -669,6 +909,7 @@ val dynamicCoverThemePatch = bytecodePatch(
         hookDialogShow()
         hookPaletteSdkCalls()
         hookFontPickerResult()
+        hookAccentWidgets()
 
         // Classic View resource color lookups (fast path when disabled).
         replaceVirtualCallsGlobal(
