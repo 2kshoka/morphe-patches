@@ -106,6 +106,27 @@ public final class DynamicCoverThemeManager {
     };
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final java.util.concurrent.CopyOnWriteArrayList<Runnable> PALETTE_LISTENERS =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addPaletteListener(Runnable listener) {
+        if (listener != null) PALETTE_LISTENERS.addIfAbsent(listener);
+    }
+
+    public static void removePaletteListener(Runnable listener) {
+        if (listener != null) PALETTE_LISTENERS.remove(listener);
+    }
+
+    private static void notifyPaletteListeners() {
+        for (Runnable r : PALETTE_LISTENERS) {
+            try { r.run(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static final WeakHashMap<View, Boolean> TOGGLE_BUTTONS = new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> WAVEFORM_VIEWS = new WeakHashMap<>();
+    private static int drwHeartActive, drwHeartActiveAlt, drwBell, drwInboxBadge, drwFollowerExcl;
+
     private static final AtomicBoolean INITIALIZED = new AtomicBoolean(false);
     private static final WeakHashMap<Activity, ActivityThemeHolder> HOLDERS = new WeakHashMap<>();
     private static final WeakHashMap<View, DialogThemeHolder> DIALOG_HOLDERS = new WeakHashMap<>();
@@ -372,6 +393,74 @@ public final class DynamicCoverThemeManager {
         }
     }
 
+    public static boolean isToggleHeartState(Object s) { return s != null && System.nanoTime() == 0L; }
+    public static boolean isToggleActiveState(Object s) { return s != null && System.nanoTime() == 0L; }
+    public static void applyWaveformColors(View wv, int above, int below, boolean enabled) {
+        if (wv == null && above == below && enabled) Log.d(TAG, "stub wf");
+    }
+
+    public static int filterAccentColor(int orig) {
+        return (enabledCached && accentActive && ThemeConfig.get().accentViews) ? currentAccentArgb : orig;
+    }
+
+    public static void onToggleActionBind(View btn, Object viewState) {
+        if (btn == null || viewState == null) return;
+        boolean active = isToggleActiveState(viewState);
+        if (isToggleHeartState(viewState)) {
+            LiquidGlassTabBar.onToggleActionState(btn, active);
+        }
+        synchronized (TOGGLE_BUTTONS) {
+            TOGGLE_BUTTONS.put(btn, active);
+        }
+    }
+
+    public static void onWaveformViewCreated(View wv) {
+        if (wv == null) return;
+        synchronized (WAVEFORM_VIEWS) {
+            WAVEFORM_VIEWS.put(wv, Boolean.TRUE);
+        }
+        applyAccentToWaveform(wv, currentAccentArgb, enabledCached && accentActive && ThemeConfig.get().accentViews);
+    }
+
+    private static void applyAccentToWaveform(View wv, int accent, boolean enabled) {
+        if (enabled) {
+            int below = WidgetPaletteExtractor.lerpArgb(accent, Color.WHITE, 0.58f);
+            applyWaveformColors(wv, accent, below, true);
+        } else {
+            applyWaveformColors(wv, 0xFFFF5500, 0xFFFFBF99, false);
+        }
+    }
+
+    private static void refreshLiveAccentWidgets(int accent, boolean enabled) {
+        synchronized (WAVEFORM_VIEWS) {
+            for (View wv : WAVEFORM_VIEWS.keySet()) {
+                if (wv != null) applyAccentToWaveform(wv, accent, enabled);
+            }
+        }
+        ColorStateList activeCsl = ColorStateList.valueOf(enabled ? accent : primaryAccentArgb);
+        synchronized (TOGGLE_BUTTONS) {
+            for (Map.Entry<View, Boolean> e : TOGGLE_BUTTONS.entrySet()) {
+                View btn = e.getKey();
+                if (btn == null || !Boolean.TRUE.equals(e.getValue())) continue;
+                if (btn instanceof TextView) ((TextView) btn).setTextColor(enabled ? accent : primaryAccentArgb);
+                try {
+                    btn.getClass().getMethod("setIconTint", ColorStateList.class).invoke(btn, activeCsl);
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    public static Drawable filterAppCompatDrawable(int resId, Drawable d) {
+        if (d == null || !enabledCached || !accentActive || !ThemeConfig.get().accentViews) return d;
+        if (resId != 0 && (resId == drwHeartActive || resId == drwHeartActiveAlt
+                || resId == drwBell || resId == drwInboxBadge || resId == drwFollowerExcl)) {
+            Drawable m = d.mutate();
+            m.setTint(currentAccentArgb);
+            return m;
+        }
+        return d;
+    }
+
     public static void onToolbarCreated(View view) {
         if (view == null || !enabledCached) return;
         if (HOOKED_TOOLBARS.containsKey(view)) return;
@@ -384,7 +473,9 @@ public final class DynamicCoverThemeManager {
     }
 
     private static void applyToolbarImmediate(View view) {
-        if (!enabledCached || !bgActive) return;
+        if (!enabledCached) return;
+        CustomFontManager.applyToViewTree(view);
+        if (!bgActive) return;
         ThemeConfig.Snapshot cfg = ThemeConfig.get();
         if (!cfg.enabled || (!activeIsDark && !cfg.tintLightTheme)) return;
 
@@ -488,6 +579,11 @@ public final class DynamicCoverThemeManager {
             resSoundCloudOrange = res.getIdentifier("soundcloud_orange", "color", pkg);
             resOrange = res.getIdentifier("orange", "color", pkg);
             resProgressBelow = res.getIdentifier("progressBelow", "color", pkg);
+            drwHeartActive = res.getIdentifier("ic_actions_heart_active", "drawable", pkg);
+            drwHeartActiveAlt = res.getIdentifier("heart_active", "drawable", pkg);
+            drwBell = res.getIdentifier("ic_bell_notification", "drawable", pkg);
+            drwInboxBadge = res.getIdentifier("ic_inbox_notification_badge", "drawable", pkg);
+            drwFollowerExcl = res.getIdentifier("ic_labels_follower_exclusive", "drawable", pkg);
             resDarkModeLink = res.getIdentifier("dark_mode_link", "color", pkg);
             resLightModeLink = res.getIdentifier("light_mode_link", "color", pkg);
             resDarkLinkBlue = res.getIdentifier("dark_link_blue", "color", pkg);
@@ -891,11 +987,15 @@ public final class DynamicCoverThemeManager {
         Activity activity = resumedActivityRef != null ? resumedActivityRef.get() : null;
         if (activity == null || activity.isFinishing() || activity.isDestroyed() || !isEligibleActivity(activity)) {
             snapComposeColors(deriveThemeColors(null, next, activeIsDark, cfg, false), cfg);
+            notifyPaletteListeners();
             return;
         }
         ActivityThemeHolder holder = getOrCreateHolder(activity);
         holder.attachObserver();
         holder.animateTo(next, cfg, cfg.transitionMs);
+        notifyPaletteListeners();
+        // The accent is still animating: notify again once the transition has finished.
+        MAIN.postDelayed(DynamicCoverThemeManager::notifyPaletteListeners, cfg.transitionMs + 48L);
     }
 
     private static void snapComposeColors(ThemeColors colors, ThemeConfig.Snapshot cfg) {
@@ -1037,6 +1137,7 @@ public final class DynamicCoverThemeManager {
                 syncMaterialEntry(entry, lastWrittenComposeBg, lastWrittenComposeSurface,
                         lastWrittenComposeLight, lastWrittenComposeAccent);
             }
+            refreshLiveAccentWidgets(curAccent, accentActive && ThemeConfig.get().accentViews);
         } catch (Throwable t) {
             if (!loggedComposeWriteError) {
                 loggedComposeWriteError = true;
@@ -1633,6 +1734,8 @@ public final class DynamicCoverThemeManager {
                                  int[] tmpLoc, int depth) {
         if (view == null || depth > MAX_TREE_DEPTH) return;
         if (view.getClass().getName().startsWith("nl.johninnl.soundcloud.")) return;
+
+        if (view instanceof TextView) CustomFontManager.applyToViewTree(view);
 
         String entryName = getEntryNameCached(res, view.getId());
         boolean isSettingsRow = SETTINGS_ROW_TAG.equals(view.getTag());

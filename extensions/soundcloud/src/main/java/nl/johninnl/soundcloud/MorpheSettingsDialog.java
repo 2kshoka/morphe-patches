@@ -129,6 +129,21 @@ final class MorpheSettingsDialog {
     private LiquidGlassSettingsPage.PreviewHandle lgPreview;
     private ThemeSettingsPage.PreviewHandle themePreview;
 
+    private final android.os.Handler mainHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable paletteListener = () -> {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            onLivePaletteChanged();
+        } else {
+            mainHandler.post(this::onLivePaletteChanged);
+        }
+    };
+
+    private void onLivePaletteChanged() {
+        refreshLiveTheme();
+        if (themePreview != null) themePreview.onConfigChanged();
+    }
+
     private final MorphePrefs.Listener prefListener = key -> {
         if (key == null) return;
         if (previewView != null && key.startsWith(VisualizerConfig.KEY_PREFIX)) {
@@ -375,10 +390,12 @@ final class MorpheSettingsDialog {
 
         dialog.setOnDismissListener(d -> {
             MorphePrefs.removeListener(prefListener);
+            DynamicCoverThemeManager.removePaletteListener(paletteListener);
             stopAllPreviews();
         });
 
         MorphePrefs.addListener(prefListener);
+        DynamicCoverThemeManager.addPaletteListener(paletteListener);
         showPage(PAGE_MAIN, false);
     }
 
@@ -467,6 +484,7 @@ final class MorpheSettingsDialog {
         for (int i = 0; i < themeUpdaters.size(); i++) {
             try { themeUpdaters.get(i).run(); } catch (Throwable ignored) {}
         }
+        CustomFontManager.applyToViewTree(sheet);
     }
 
     void clearBindings() {
@@ -571,6 +589,7 @@ final class MorpheSettingsDialog {
         if (!animate || bodyContainer.getChildCount() == 0) {
             bodyContainer.removeAllViews();
             bodyContainer.addView(newContent, matchParent());
+            CustomFontManager.applyToViewTree(sheet);
             return;
         }
 
@@ -581,6 +600,7 @@ final class MorpheSettingsDialog {
         newContent.setAlpha(0f);
         newContent.setTranslationX(shift);
         bodyContainer.addView(newContent, matchParent());
+        CustomFontManager.applyToViewTree(sheet);
 
         oldView.animate()
                 .alpha(0f)

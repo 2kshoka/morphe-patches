@@ -120,6 +120,58 @@ public final class CustomFontManager {
         }
     }
 
+    // What the app itself set (original) and what we set last. If the current value differs
+    // from the last applied one, the app has restyled the view and that is the new original.
+    private static final java.util.WeakHashMap<android.widget.TextView, Typeface> ORIG_TF = new java.util.WeakHashMap<>();
+    private static final java.util.WeakHashMap<android.widget.TextView, Typeface> LAST_TF = new java.util.WeakHashMap<>();
+    private static final java.util.WeakHashMap<android.widget.TextView, Float> ORIG_PX = new java.util.WeakHashMap<>();
+    private static final java.util.WeakHashMap<android.widget.TextView, Float> LAST_PX = new java.util.WeakHashMap<>();
+    private static final java.util.WeakHashMap<android.widget.TextView, Boolean> FIXED_SIZE = new java.util.WeakHashMap<>();
+
+    /** For views whose size is enforced elsewhere (LiquidGlass tab labels). */
+    public static void excludeFromScaling(android.widget.TextView tv) {
+        FIXED_SIZE.put(tv, Boolean.TRUE);
+    }
+
+    public static void applyToViewTree(android.view.View root) {
+        if (root == null) return;
+        applyFontNode(root, 0);
+    }
+
+    private static void applyFontNode(android.view.View v, int depth) {
+        if (v == null || depth > 40) return;
+        if (v instanceof android.widget.TextView) {
+            android.widget.TextView tv = (android.widget.TextView) v;
+            Typeface curTf = tv.getTypeface();
+            if (!ORIG_TF.containsKey(tv) || curTf != LAST_TF.get(tv)) ORIG_TF.put(tv, curTf);
+            Typeface origTf = ORIG_TF.get(tv);
+            Typeface base = activeTypeface;
+            Typeface target = origTf;
+            if (base != null && origTf != Typeface.MONOSPACE) {
+                target = Build.VERSION.SDK_INT >= 28
+                        ? Api28FontHelper.matchWeight(base, origTf)
+                        : getStyledTypeface(origTf != null ? origTf.getStyle() : Typeface.NORMAL);
+            }
+            if (tv.getTypeface() != target) tv.setTypeface(target);
+            LAST_TF.put(tv, tv.getTypeface());
+
+            if (!FIXED_SIZE.containsKey(tv)) {
+                float curPx = tv.getTextSize();
+                Float last = LAST_PX.get(tv);
+                if (last == null || Math.abs(curPx - last) > 0.25f) ORIG_PX.put(tv, curPx);
+                float targetPx = ORIG_PX.get(tv) * fontScaleCached;
+                if (targetPx > 0f && Math.abs(curPx - targetPx) > 0.25f) {
+                    tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, targetPx);
+                }
+                LAST_PX.put(tv, tv.getTextSize());
+            }
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) applyFontNode(vg.getChildAt(i), depth + 1);
+        }
+    }
+
     /** Hooked on Paint.setTypeface(Typeface) in SoundCloud & Compose text classes. */
     public static Typeface filterSetTypeface(Paint paint, Typeface tf) {
         Typeface custom = activeTypeface;

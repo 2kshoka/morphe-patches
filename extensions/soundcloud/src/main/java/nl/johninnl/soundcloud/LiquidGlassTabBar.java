@@ -110,6 +110,14 @@ public final class LiquidGlassTabBar {
     private static final WeakHashMap<View, MiniPlayState> MINI_PLAY_STATES = new WeakHashMap<>();
     private static final WeakHashMap<View, MiniPlayPauseDrawable> MINI_PLAY_DRAWABLES = new WeakHashMap<>();
     private static final WeakHashMap<View, MiniHeartDrawable> MINI_HEART_DRAWABLES = new WeakHashMap<>();
+    private static final WeakHashMap<View, Boolean> TOGGLE_ACTIVE_STATES = new WeakHashMap<>();
+
+    public static void onToggleActionState(View btn, boolean isActive) {
+        if (btn == null) return;
+        synchronized (TOGGLE_ACTIVE_STATES) {
+            TOGGLE_ACTIVE_STATES.put(btn, isActive);
+        }
+    }
     private static WeakReference<Controller> ACTIVE_CONTROLLER = new WeakReference<>(null);
     private static volatile WeakReference<Object> QUEUE_MANAGER_REF = new WeakReference<>(null);
 
@@ -2543,6 +2551,8 @@ public final class LiquidGlassTabBar {
                 if (Math.abs(tv.getTextSize() - wantPx) > 0.05f) tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
                 if (tv.getMaxLines() != 1 || !(tv.getTransformationMethod() instanceof SingleLineTransformationMethod)) tv.setSingleLine(true);
                 if (tv.getCurrentTextColor() != textColor) tv.setTextColor(textColor);
+                CustomFontManager.excludeFromScaling(tv);
+                CustomFontManager.applyToViewTree(tv);
             } else if (v instanceof ViewGroup) {
                 ViewGroup vg = (ViewGroup) v;
                 for (int i = 0; i < vg.getChildCount(); i++) styleTabLabels(vg.getChildAt(i), textColor);
@@ -2861,7 +2871,12 @@ public final class LiquidGlassTabBar {
             }
 
             LiquidGlassConfig.Snapshot lg = LiquidGlassConfig.get();
-            int uiAccent = lg.accentControls ? MorpheSettingsMenu.resolveAccentColor(page.getContext()) : 0xFFFF5500;
+            boolean themeAccentOn = DynamicCoverThemeManager.isEnabled()
+                    && ThemeConfig.get().enabled
+                    && ThemeConfig.get().accentMode != ThemeConfig.ACCENT_DEFAULT;
+            int uiAccent = (lg.accentControls || themeAccentOn)
+                    ? MorpheSettingsMenu.resolveAccentColor(page.getContext())
+                    : 0xFFFF5500;
             if (views.followBtn != null) {
                 if (lg.miniHideFollow) {
                     if (views.followBtn.getVisibility() != View.GONE) {
@@ -2921,7 +2936,13 @@ public final class LiquidGlassTabBar {
                 Drawable nativeIcon = getMaterialButtonIcon(likeBtn);
                 if (nativeIcon != null && nativeIcon.getAlpha() != 0) nativeIcon.setAlpha(0);
                 boolean liked = false;
-                if (likeBtn instanceof TextView) {
+                Boolean knownState;
+                synchronized (TOGGLE_ACTIVE_STATES) {
+                    knownState = TOGGLE_ACTIVE_STATES.get(likeBtn);
+                }
+                if (knownState != null) {
+                    liked = knownState;
+                } else if (likeBtn instanceof TextView) {
                     int tc = ((TextView) likeBtn).getCurrentTextColor();
                     liked = Color.red(tc) > Color.blue(tc) + 50;
                 }
