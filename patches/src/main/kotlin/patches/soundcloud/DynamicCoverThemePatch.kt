@@ -813,8 +813,8 @@ private fun BytecodePatchContext.hookAccentWidgets() {
                     move-result-object v0
                     if-eqz v0, :skip_l
                     if-eqz p3, :clear_cf
-                    sget-object v1, Landroid/graphics/PorterDuff\$Mode;->SRC_IN:Landroid/graphics/PorterDuff\$Mode;
-                    invoke-virtual {v0, p1, v1}, Landroid/widget/ImageView;->setColorFilter(ILandroid/graphics/PorterDuff\$Mode;)V
+                    sget-object v1, Landroid/graphics/PorterDuff${'$'}Mode;->SRC_IN:Landroid/graphics/PorterDuff${'$'}Mode;
+                    invoke-virtual {v0, p1, v1}, Landroid/widget/ImageView;->setColorFilter(ILandroid/graphics/PorterDuff${'$'}Mode;)V
                     goto :skip_l
                     :clear_cf
                     invoke-virtual {v0}, Landroid/widget/ImageView;->clearColorFilter()V
